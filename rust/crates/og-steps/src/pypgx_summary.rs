@@ -469,7 +469,8 @@ impl Observation {
 /// Genes whose pypgx 0.26.0 phenotype rests on allele functions CPIC has
 /// since changed (CYP2B6 `*22`, `*24`, `*35`, `*37`; SLCO1B1 `*39`, `*41`,
 /// `*45`). Step 32 marks their label in its table; og-pgx's comparison and
-/// step 27's warning read the same mark (its `LEGACY_PYPGX_LABEL`).
+/// step 27's warning read the same mark (its `LEGACY_PYPGX_LABEL`). A result
+/// with no diplotype gets no mark: its label rests on no allele function.
 pub const LEGACY_PYPGX_GENES: [&str; 2] = ["CYP2B6", "SLCO1B1"];
 /// The mark on such a label.
 pub const LEGACY_PYPGX_LABEL: &str = "legacy pypgx 0.26.0 label";
@@ -1145,10 +1146,23 @@ impl Vcf {
             .map(|mut rows| rows.pop().map(|row| row.site))
     }
 
-    /// What the records at defining variant `v` say: `Alt` when a sample
-    /// GT names its ALT, `Reference` when a passing record has a complete
-    /// GT at the GQ floor whose alleles are REF or ALTs in `explained` (the
-    /// diplotype's own variants), `Unassessed` otherwise.
+    /// What the records over defining variant `v` say.
+    ///
+    /// `Alt`: a sample GT names its ALT at its position and REF.
+    ///
+    /// `Reference`: every base of its REF is read as reference. Each base
+    /// lies in a passing record: FILTER and FT pass, GQ at the floor, a
+    /// complete GT whose alleles are REF or ALTs in `explained` (the
+    /// diplotype's own variants). A record covers the bases of its own REF,
+    /// and a reference block (no ALT but `<*>` or `<NON_REF>`) those up to
+    /// its END. So one record with the whole REF, one block or one record
+    /// per base can settle a deletion, and a one-base record alone cannot.
+    ///
+    /// `Unassessed`: anything else. A record over any of these bases that is
+    /// not such a call (a no-call, a low GQ, a failed filter, an ALT the
+    /// diplotype does not explain, another reference base) undoes the
+    /// reference calls beside it, in any order, as does a file that does not
+    /// have exactly one sample.
     fn reference_call(
         &mut self,
         v: &str,
@@ -1168,23 +1182,22 @@ impl Vcf {
         } else {
             return Ok(OtherSites::Unassessed);
         };
-        let Ok(at) = pos.parse::<u64>() else {
+        let Some(at) = pos.parse::<u64>().ok().filter(|&at| at > 0) else {
             return Ok(OtherSites::Unassessed);
         };
-        let mut out = OtherSites::Unassessed;
-        for line in self.reader.query(&c, at.saturating_sub(1), at) {
+        let mut covered = vec![false; r.len()];
+        let mut undone = false;
+        for line in self.reader.query(&c, at - 1, at - 1 + r.len() as u64) {
             let line = line?;
             let line = String::from_utf8_lossy(&line);
             let f: Vec<&str> = line.split('\t').collect();
-            if f.len() < 10 || f[1].parse::<u64>().ok() != Some(at) {
-                continue;
+            if f.len() != 10 {
+                return Ok(OtherSites::Unassessed);
             }
-            // A record at the site reads the same reference base.
-            if f[3].as_bytes().first().map(u8::to_ascii_uppercase)
-                != r.as_bytes().first().map(u8::to_ascii_uppercase)
-            {
+            let Ok(start) = f[1].parse::<u64>() else {
+                undone = true;
                 continue;
-            }
+            };
             let alts: Vec<&str> = f[4].split(',').collect();
             let format_index = |key: &str| f[8].split(':').position(|k| k == key);
             let sample = |key: &str| f[9].split(':').nth(format_index(key)?);
@@ -1193,8 +1206,9 @@ impl Vcf {
                 .split(['/', '|'])
                 .map(|x| x.parse::<usize>().ok())
                 .collect();
-            let names_alt =
-                |i: usize| i > 0 && f[3] == *r && alts.get(i - 1).is_some_and(|x| x == a);
+            let names_alt = |i: usize| {
+                i > 0 && start == at && f[3] == *r && alts.get(i - 1).is_some_and(|x| x == a)
+            };
             if alleles.iter().flatten().any(|&i| names_alt(i)) {
                 return Ok(OtherSites::Alt);
             }
@@ -1207,15 +1221,40 @@ impl Vcf {
                 && alleles.iter().all(|x| match x {
                     Some(0) => true,
                     Some(i) => alts.get(i - 1).is_some_and(|x| {
-                        explained.contains(&format!("{chrom}-{pos}-{}-{x}", f[3]))
+                        explained.contains(&format!("{chrom}-{start}-{}-{x}", f[3]))
                     }),
                     None => false,
                 });
-            if passing && reference {
-                out = OtherSites::Reference;
+            if !(passing && reference) {
+                undone = true;
+                continue;
+            }
+            let block = alts.iter().all(|x| matches!(*x, "." | "<*>" | "<NON_REF>"));
+            let end = f[7]
+                .split(';')
+                .find_map(|kv| kv.strip_prefix("END="))
+                .filter(|_| block)
+                .and_then(|e| e.parse::<u64>().ok())
+                .unwrap_or(0);
+            for (i, base) in r.bytes().enumerate() {
+                let here = at + i as u64;
+                if here < start {
+                    continue;
+                }
+                match f[3].as_bytes().get((here - start) as usize) {
+                    Some(read) if read.eq_ignore_ascii_case(&base) => covered[i] = true,
+                    // Another reference: this file is not on this assembly.
+                    Some(_) => undone = true,
+                    None if here <= end => covered[i] = true,
+                    None => {}
+                }
             }
         }
-        Ok(out)
+        Ok(if !undone && covered.iter().all(|&x| x) {
+            OtherSites::Reference
+        } else {
+            OtherSites::Unassessed
+        })
     }
 
     /// A clinical marker lookup checks single-sample records. CYP2C19
@@ -1456,7 +1495,11 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                     }
                     if no_rule.contains(gene) {
                         phenotype = "no pypgx phenotype rule".to_owned();
-                    } else if LEGACY_PYPGX_GENES.contains(&gene) && phenotype != na() {
+                    } else if LEGACY_PYPGX_GENES.contains(&gene)
+                        && phenotype != na()
+                        && is_call(&diplotype)
+                    {
+                        // Without a diplotype the label rests on no allele.
                         phenotype = format!("{phenotype} ({LEGACY_PYPGX_LABEL})");
                     }
                     // Copy number is called from read depth: meaningful only for
