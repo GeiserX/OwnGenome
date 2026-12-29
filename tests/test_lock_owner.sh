@@ -188,6 +188,21 @@ new taken-in-mkdir
 lib "$TAKEN"'mkdir() { taken; command mkdir "$@"; }; make_new_dir "$LOCK"'
 check "the folder is made" exits 0
 check "the claim of the other run stays" test "$(cat "${LOCK}.claim")" = 99999999
+# The same while a step puts the lock of a cut-off run back: at the first move, and with the lock taken too after it.
+KEEP='LOCK_KEEP=true lock_acquire "$LOCK"; [ -n "$LOCK_KEPT" ]
+'
+new taken-in-hand-back
+mkdir "$LOCK"; echo 88888888 > "${LOCK}/pid"
+lib "$TAKEN$KEEP"'mv() { taken; command mv "$@"; }; lock_hand_back "$LOCK"'
+check "the step ends well" exits 0
+check "the claim of the other run stays" test "$(cat "${LOCK}.claim")" = 99999999
+check "the kept lock is back, and nothing else is left" test "$(cat "${LOCK}/pid") $(cd "$DIR" && echo .[!.]*)" = "88888888 .run-all.lock .run-all.lock.claim"
+new taken-between-moves
+mkdir "$LOCK"; echo 88888888 > "${LOCK}/pid"
+lib "$TAKEN$KEEP"'mv() { command mv "$@" || return 1; [ ! -d "$LOCK" ] || return 0; taken; mkdir "$LOCK"; builtin echo 77777777 > "$LOCK/pid"; }; lock_hand_back "$LOCK"'
+check "the lock of the other run is as it was" test "$(cat "${LOCK}/pid") $(ls -A "$LOCK")" = "77777777 pid"
+check "the claim of the other run stays" test "$(cat "${LOCK}.claim")" = 99999999
+check "the kept lock stays beside it" test "$(cat "${LOCK}.before/pid")" = 88888888
 
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} check(s) failed"; exit 1; }
 echo "A lock says whose it is, or nobody has it."
