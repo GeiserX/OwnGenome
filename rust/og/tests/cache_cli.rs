@@ -1254,24 +1254,28 @@ fn memo_says_whether_a_digest_is_kept_from_run_to_run() {
     let f = d.0.join("a.bam");
     fs::write(&f, b"reads").unwrap();
     let memo = d.0.join("memo");
-    let run = |on: &str, files: &[&Path]| {
+    let run_in = |dir: &Path, on: &str, files: &[&Path]| {
         let o = Command::new(env!("CARGO_BIN_EXE_og"))
             .args(["cache", "memo"])
             .args(files)
-            .env("OG_CACHE_DIR", &memo)
+            .env("OG_CACHE_DIR", dir)
             .env("OG_CACHE_MEMO", on)
             .output()
             .unwrap();
         assert!(o.stdout.is_empty());
         o.status.code().unwrap()
     };
+    let run = |on: &str, files: &[&Path]| run_in(&memo, on, files);
     assert_eq!(run("off", &[&f]), 1);
     assert_eq!(run("on", &[&f]), i32::from(!og_cache_memo_works(&f)));
     // A file system that cannot be asked keeps nothing.
     assert_eq!(run("on", &[&d.0.join("gone")]), 1);
     assert_eq!(run("on", &[]), 2);
     assert_eq!(run("on", &[&f, &f]), 2);
-    assert!(!memo.exists());
+    let kept = fs::read_dir(memo.join("memo")).map_or(0, Iterator::count);
+    assert_eq!(kept, 0, "it records nothing");
+    // Nobody can make a folder below a file, not even root.
+    assert_eq!(run_in(&f.join("cache"), "on", &[&f]), 1);
 }
 
 /// Whether this host's og keeps a memo for `p`: not in a container.
