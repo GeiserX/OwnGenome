@@ -2390,7 +2390,7 @@ fn annotsv_reports_list_rule_downgrades_separately() {
             html,
             &[
                 "<h3>Set aside by step 05's rules (not reclassified)</h3>",
-                "<td>DEL 20:20000000-20450000</td><td>4</td><td>G9</td><td>ig_tr_locus</td>",
+                "<td>DEL 20:20000000-20450000</td><td>4</td><td>not called</td><td>G9</td><td>ig_tr_locus</td>",
                 "inside the IGFIX locus",
             ],
         );
