@@ -1518,6 +1518,164 @@ fn tpmt_phenotypes_come_from_the_cpic_snapshot_not_pypgx_labels() {
     );
 }
 
+/// pypgx 0.26.0's NUDT15 `*1` and `*9`, a six-base deletion.
+const NUDT15_STAR9: &str =
+    "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV
+NUDT15,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE
+NUDT15,*9,N/A,No Function,N/A,N/A,13-48037782-AGGAGTC-A,N/A,FALSE
+";
+
+/// Step 32's phenotype of a NUDT15 `*1/*1` with these VCF records (without
+/// `chr13`) and samples.
+fn nudt15_star1(name: &str, samples: &str, records: &[&str]) -> String {
+    let tmp = Scratch::new(&format!("nudt15-ref-{name}"));
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::copy(
+        fixtures().join("summary/gene-table.csv"),
+        data.join("gene-table.csv"),
+    )
+    .unwrap();
+    fs::write(data.join("allele-table.csv"), NUDT15_STAR9).unwrap();
+    let mut text = format!(
+        "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr13,length=114364328>\n\
+         ##INFO=<ID=END,Number=1,Type=Integer,Description=\"e\">\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{samples}\n"
+    );
+    for r in records {
+        text.push_str(&format!("chr13\t{r}\n"));
+    }
+    let vcf = tmp.0.join("nudt15.vcf.gz");
+    write_indexed_vcf(&vcf, &text);
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join("NUDT15/results.zip"),
+        "*1/*1",
+        "Normal Metabolizer",
+        "Normal",
+    );
+    let out = tmp.path("nudt15.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec!["NUDT15".to_owned()],
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        depth_check: None,
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    let table = fs::read_to_string(out).unwrap();
+    table
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .nth(2)
+        .unwrap()
+        .to_owned()
+}
+
+const STAR1_NORMAL: &str = "Normal Metabolizer";
+const STAR1_NOT_VERIFIED: &str =
+    "Indeterminate (*1 not verified: a defining site has no passing reference call)";
+/// A passing reference call over the whole REF of `*9`.
+const STAR9_REF: &str = "48037782\t.\tAGGAGTC\tA\t50\tPASS\t.\tGT:GQ\t0/0:50";
+
+/// A deletion is ruled out only by reads over every base it removes. A
+/// reference call at its first base alone says nothing of the others.
+#[test]
+fn a_deletion_site_needs_a_reference_call_over_its_whole_ref() {
+    let base = |i: usize| {
+        format!(
+            "{}\t.\t{}\t.\t50\tPASS\t.\tGT:GQ\t0/0:50",
+            48_037_782 + i,
+            &"AGGAGTC"[i..=i]
+        )
+    };
+    let every: Vec<String> = (0..7).map(base).collect();
+    let every: Vec<&str> = every.iter().map(String::as_str).collect();
+    for (name, records, want) in [
+        ("whole-ref", vec![STAR9_REF], STAR1_NORMAL),
+        ("every-base", every.clone(), STAR1_NORMAL),
+        (
+            "block",
+            vec!["48037700\t.\tT\t<*>\t.\tPASS\tEND=48037800\tGT:GQ\t0/0:50"],
+            STAR1_NORMAL,
+        ),
+        ("first-base", every[..1].to_vec(), STAR1_NOT_VERIFIED),
+        ("last-base-missing", every[..6].to_vec(), STAR1_NOT_VERIFIED),
+        (
+            "block-ends-inside",
+            vec!["48037700\t.\tT\t<*>\t.\tPASS\tEND=48037787\tGT:GQ\t0/0:50"],
+            STAR1_NOT_VERIFIED,
+        ),
+        // END of a symbolic deletion that is not there is no read of the bases.
+        (
+            "symbolic-deletion",
+            vec!["48037782\t.\tA\t<DEL>\t.\tPASS\tEND=48037900\tGT:GQ\t0/0:50"],
+            STAR1_NOT_VERIFIED,
+        ),
+        (
+            "other-reference-base",
+            vec!["48037782\t.\tAGGAGTT\tA\t50\tPASS\t.\tGT:GQ\t0/0:50"],
+            STAR1_NOT_VERIFIED,
+        ),
+    ] {
+        assert_eq!(nudt15_star1(name, "S", &records), want, "{name}");
+    }
+}
+
+/// The first of several samples is not this person's call.
+#[test]
+fn a_reference_call_needs_a_vcf_of_one_sample() {
+    let two = format!("{STAR9_REF}\t0/1:50");
+    assert_eq!(
+        nudt15_star1("two-samples", "S\tT", &[&two]),
+        STAR1_NOT_VERIFIED
+    );
+}
+
+/// A reference call does not stand beside another record over the same bases
+/// that is no passing reference call, whichever comes first.
+#[test]
+fn a_reference_call_is_undone_by_another_record_over_the_site() {
+    for (name, other) in [
+        ("no-call", "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t./.:50"),
+        ("low-gq", "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:3"),
+        ("failed", "48037782\t.\tA\tG\t50\tRefCall\t.\tGT:GQ\t0/0:50"),
+        ("other-alt", "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:50"),
+    ] {
+        for (order, records) in [
+            ("after", [STAR9_REF, other]),
+            ("before", [other, STAR9_REF]),
+        ] {
+            assert_eq!(
+                nudt15_star1(&format!("{name}-{order}"), "S", &records),
+                STAR1_NOT_VERIFIED,
+                "{name}, {order}"
+            );
+        }
+    }
+    // Inside the deleted bases, at a later position.
+    let inside = "48037785\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:50";
+    assert_eq!(
+        nudt15_star1("inside", "S", &[STAR9_REF, inside]),
+        STAR1_NOT_VERIFIED
+    );
+    // Control: two passing reference calls stand.
+    let same = "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:50";
+    assert_eq!(
+        nudt15_star1("both-pass", "S", &[STAR9_REF, same]),
+        STAR1_NORMAL
+    );
+}
+
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
 const MARK: &str = "\u{1e}og-child\u{1e}";
 
@@ -3655,6 +3813,12 @@ fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
         phenotype("SLCO1B1").1,
         "Possible Decreased Function (legacy pypgx 0.26.0 label)"
     );
+    // No diplotype, so no allele whose function CPIC could have changed.
+    let none = step32_rows(
+        &Scratch::new("step32-legacy-none"),
+        &[("CYP2B6", "Indeterminate", "Indeterminate")],
+    );
+    assert_eq!(none[0][1..3], ["Indeterminate", "Indeterminate"]);
     // Another gene keeps pypgx's label as it is.
     assert_eq!(phenotype("CYP2C9").1, "Intermediate Metabolizer");
     // NUDT15 *2 is retired: no phenotype from the snapshot's legacy rows.
