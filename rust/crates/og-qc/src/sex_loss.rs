@@ -45,16 +45,17 @@
 //! **Extent (women only).** A loss of one X moves every part of chrX. A
 //! change in one part, such as a deletion, moves only that part, and the
 //! pooled estimates above cannot tell the two apart. So each estimate is
-//! also made on three stretches far apart ([`X_BINS`]: Xp, proximal Xq,
-//! distal Xq), each a shift read as the share of the cells it would be if
-//! one X were lost there ([`extent`]). The estimate that made the call is
-//! `detected`, a loss of one X, only when all three stretches have the data
-//! to read, each reads a shift of its own (its 95% range lies above zero),
-//! and none of their 95% ranges lies wholly outside the whole-chromosome
-//! range. When one stretch reads a shift above the floor
-//! and another reads none, the call is `regional`: a change in part of
-//! chrX, not a whole-X loss above the floor, and the share of the cells is
-//! not given. Otherwise (a stretch with too little data, as in a sliced or
+//! also made on five stretches along chrX ([`X_BINS`]: distal Xp, proximal Xp,
+//! proximal Xq, mid Xq, distal Xq), each a shift read as the share of the
+//! cells it would be if one X were lost there (`extent`). Once the pooled
+//! estimate puts a shift above [`FLOOR`], depth gives `detected`, a loss of
+//! one X, only when all five stretches have the data to read, each reads a
+//! shift of its own (its 95% range lies above zero), their 95% ranges and the
+//! pooled range share at least one value, and allele fractions (if present) do
+//! not read as `regional`. When one stretch's range lies above [`FLOOR`] and
+//! another's lies below [`FLOOR`], the call is `regional`: a regional shift in
+//! chrX (the data do not show a loss along the whole X), and the share of the
+//! cells is not given. Otherwise (a stretch with too little data, as in a sliced or
 //! targeted input, a stretch whose range is too wide to show a shift or its
 //! absence, or every stretch shifted by different amounts, as a whole-X
 //! loss with a change in part would also give) the call is
@@ -1137,13 +1138,33 @@ pub fn estimate(
         && let Some(call) = not_whole(&mut why, "depth", false, &dep_extent)
     {
         call
-    } else if dep_lo.is_some_and(|l| l > FLOOR) {
+    } else if dep_lo.is_some_and(|l| l > FLOOR)
+        && let Extent::Part(each) = &af_extent
+    {
         why.insert(
             0,
             format!(
-                "the low end of the 95% range is above {floor}: a share of the cells lost {what}"
+                "chrX depth is shifted across all five stretches, but chrX allele fractions moved \
+                 only in part of the chromosome (each stretch's shift as the share of the cells it \
+                 would be if one X were lost there, and 95% range: {each}): extent is unresolved \
+                 between a loss of one X and a change in part of chrX; the pooled shares are what \
+                 the shift would be if it were a loss of a whole X"
             ),
         );
+        "extent_unresolved"
+    } else if dep_lo.is_some_and(|l| l > FLOOR) {
+        let note = if sex == Sex::Female {
+            format!(
+                "the low end of the 95% range is above {floor}: a share of the cells lost {what} \
+                 (checked across five stretches of chrX; a large change that spares only the ends \
+                 can read the same)"
+            )
+        } else {
+            format!(
+                "the low end of the 95% range is above {floor}: a share of the cells lost {what}"
+            )
+        };
+        why.insert(0, note);
         "detected"
     } else if af_lo.is_some_and(|l| l > FLOOR)
         && matches!(af_extent, Extent::Part(_))
@@ -1272,20 +1293,20 @@ fn not_whole(
         (Extent::Part(each), false) => (
             "regional",
             format!(
-                "chrX {what} moved in part of the chromosome, not along all of it (each stretch's \
-                 shift as the share of the cells it would be if one X were lost there, and 95% \
-                 range: {each}): a change in part of chrX, such as a deletion, not a loss of a \
-                 whole X in more than {floor} of the cells; the share of the cells is not estimated"
+                "chrX {what} moved unevenly across the chromosome (each stretch's shift as the \
+                 share of the cells it would be if one X were lost there, and 95% range: {each}): \
+                 a regional shift in chrX (such as a deletion); the data do not show a loss along \
+                 the whole X above {floor}, and the share of the cells is not estimated"
             ),
         ),
         (Extent::Part(each), true) => (
             "regional",
             format!(
-                "chrX {what} moved in part of the chromosome, not along all of it (each stretch's \
-                 shift as the share of the cells it would be if one X were lost there, and 95% \
-                 range: {each}): a change in part of chrX (such as a deletion, copy-neutral loss \
-                 of heterozygosity, or gain), not a whole-X shift in more than {floor} of the \
-                 cells; the share of the cells is not estimated"
+                "chrX {what} moved unevenly across the chromosome (each stretch's shift as the \
+                 share of the cells it would be if one X were lost there, and 95% range: {each}): \
+                 a regional shift in chrX (such as a deletion, copy-neutral loss of heterozygosity, \
+                 or gain); the data do not show a shift along the whole X above {floor}, and the \
+                 share of the cells is not estimated"
             ),
         ),
         (Extent::Unresolved(each), false) => (
