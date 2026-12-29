@@ -133,13 +133,14 @@ by_command() {
 BAM="${G}/sample1/aligned/sample1_sorted.bam"
 N=0
 # STEP|the call of its tool|its VCF|its run record|the function that writes the
-# record a step wrote before receipts, when it writes none now.
-[ -n "${SPECS+x}" ] || SPECS=(
+# record a step wrote before receipts, when it writes none now. A file that sources
+# this one sets SPECS first. An empty list runs no loop, and ${SPECS+x} misses it.
+declare -p SPECS > /dev/null 2>&1 || SPECS=(
   '03a-gatk-haplotypecaller| HaplotypeCaller |vcf_gatk/sample1|vcf_gatk/sample1.run|'
   '03b-freebayes| freebayes |vcf_freebayes/sample1|vcf_freebayes/sample1.run|'
   '03d-octopus| octopus -R |vcf_octopus/sample1|vcf_octopus/sample1.run|'
   '29-mutect2-somatic| Mutect2 |somatic/sample1_somatic_filtered|somatic/sample1_somatic_filtered.run|')
-for spec in "${SPECS[@]}"; do
+for spec in ${SPECS[@]+"${SPECS[@]}"}; do
   IFS='|' read -r STEP CALL OUT RECORD OLD_RECORD <<< "$spec"
   s=${STEP%%-*}
   SEX=male
