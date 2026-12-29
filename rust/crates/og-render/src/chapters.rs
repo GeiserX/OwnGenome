@@ -111,7 +111,7 @@ pub const CHAPTERS: [Chapter; 7] = [
     Chapter {
         id: "ancestry",
         title: "Ancestry",
-        question: "Which reference groups do I resemble? Which lineages do I carry?",
+        question: "Which reference groups and lineages do I match?",
         sections: &[
             sec("ancestry-fine", "Fine-grained ancestry", &["ancestry_fine"]),
             sec("mt-haplogroup", "Mitochondrial haplogroup", &["haplogroup"]),
