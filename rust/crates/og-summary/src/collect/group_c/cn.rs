@@ -262,6 +262,20 @@ fn smn1_reading(smn1: &CnAt) -> String {
     smn_reading(smn1.cn)
 }
 
+/// Words an older step 35 or 35b wrote for two or more SMN1 copies: a
+/// non-carrier result that copy number cannot give.
+pub const LEGACY_SMN_READING: &str = "not a carrier by copy number";
+
+/// Step 35b's detail of a gene with today's words. A table or a summary
+/// written while two or more SMN1 copies read "not a carrier by copy number"
+/// says what step 35 says of the same count; the rest of the detail stays.
+pub fn paraphase_detail(detail: &str) -> String {
+    detail.replace(
+        LEGACY_SMN_READING,
+        "reduced carrier risk by copy number, not a non-carrier result",
+    )
+}
+
 /// What an SMN1 copy number means for SMA, in one line.
 pub fn smn_reading(smn1: Option<i128>) -> String {
     match smn1 {
@@ -345,22 +359,40 @@ pub(super) fn read_marker_table(
     // from the pooled reads, reads with today's wording.
     if key == "SMN1_27134" {
         let field = |k: &str| kv.get(k).map_or("", String::as_str);
+        // A table that says why there is no reading keeps its reason.
+        let kept = field("status") == Status::NotAssessed.as_str()
+            && !field("message").is_empty()
+            && !legacy_smn1_marker_message(field("message"));
         // Counts that cannot belong to the status leave no reading.
         if !marker_counts_fit(field("status"), field("alt_reads"), field("depth")) {
             out.insert("status", Status::NotAssessed.as_str().to_owned());
         }
-        if let Some(msg) = smn1_marker_message(
-            field("status"),
-            field("alt_reads"),
-            field("depth"),
-            field("copies"),
-            field("agcn"),
-            field("smn1_pscn"),
-        ) {
+        if !kept
+            && let Some(msg) = smn1_marker_message(
+                field("status"),
+                field("alt_reads"),
+                field("depth"),
+                field("copies"),
+                field("agcn"),
+                field("smn1_pscn"),
+            )
+        {
             out.insert("message", msg);
         }
     }
     done(out)
+}
+
+/// Whether an SMN1 marker message is one of an older step 35 that read a
+/// risk of 2+0, or the promise of one, from reads that pool SMN1 and SMN2.
+pub fn legacy_smn1_marker_message(message: &str) -> bool {
+    [
+        "this marker goes with a higher chance",
+        "and no marker, the chance of 2+0 is lower",
+        "the marker would refine the chance of 2+0",
+    ]
+    .iter()
+    .any(|w| message.contains(w))
 }
 
 /// Whether a stored marker reading's counts can belong to its status
@@ -966,7 +998,7 @@ pub fn paralogs(c: &Ctx<'_>) -> Out {
                         .set("gene", cell("gene"))
                         .set("copy_number", cell("copy_number"))
                         .set("status", cell("status"))
-                        .set("detail", s(&or_dot(r, "detail")))
+                        .set("detail", s(&paraphase_detail(&or_dot(r, "detail"))))
                         .val(),
                     r.get("gene").flatten().map(str::to_owned),
                     r.get("copy_number").flatten().map(str::to_owned),
@@ -1286,6 +1318,8 @@ mod smn1_marker_counts_tests {
             ("present", "5", ""),
             ("present", "0", "0"),
             ("present", "9", "4"),
+            ("present", "0", "40"),
+            ("not seen", "10", "40"),
             ("not seen", "", ""),
             ("not seen", "0", "0"),
             ("uncertain", ".", "40"),
@@ -1320,7 +1354,22 @@ mod smn1_marker_counts_tests {
 
 #[cfg(test)]
 mod smn_reading_tests {
-    use super::smn_reading;
+    use super::{paraphase_detail, smn_reading};
+
+    /// The old words of step 35b go; what follows them stays, and so does a
+    /// detail that never held them.
+    #[test]
+    fn an_older_paraphase_detail_reads_as_step_35_does() {
+        let tail =
+            "; a 2+0 carrier (both SMN1 copies on one chromosome) is not ruled out; counted twice";
+        assert_eq!(
+            paraphase_detail(&format!("not a carrier by copy number{tail}")),
+            format!("reduced carrier risk by copy number, not a non-carrier result{tail}")
+        );
+        for same in [".", "", "genotype -a/aa (3 alpha-globin genes)"] {
+            assert_eq!(paraphase_detail(same), same);
+        }
+    }
 
     /// Two or more SMN1 copies lower the carrier risk; they do not make a
     /// non-carrier. Small variants inside SMN1 and the copies' phase stay

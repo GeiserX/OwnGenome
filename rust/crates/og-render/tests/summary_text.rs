@@ -1766,6 +1766,97 @@ fn an_older_summary_with_a_non_carrier_smn1_reading_is_read_again() {
 }
 
 #[test]
+fn an_older_paraphase_table_or_summary_reads_as_step_35_does() {
+    // Step 35b wrote "not a carrier by copy number" for two SMN1 copies. An
+    // old table that is collected today, and an old summary that is only
+    // rendered, must not say it beside step 35's "not a non-carrier result".
+    let old = "not a carrier by copy number; a 2+0 carrier (both SMN1 copies on one chromosome) or an intragenic SMN1 variant is not ruled out; Paraphase counted one SMN1 haplotype twice";
+    let check = |txt: &str, html: &str| {
+        for report in [txt, html] {
+            assert!(!report.contains("not a carrier by copy number"), "{report}");
+            has(
+                report,
+                &[
+                    "reduced carrier risk by copy number, not a non-carrier result; a 2+0 carrier (both SMN1 copies on one chromosome) or an intragenic SMN1 variant is not ruled out; Paraphase counted one SMN1 haplotype twice",
+                    "two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result",
+                ],
+            );
+        }
+    };
+    let d = Sample::new("report-legacy-paraphase-detail", "S");
+    d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
+    d.put(
+        PARAPHASE_CN,
+        format!("{PARAPHASE_HEADER}smn1\tSMN1\t2\tcalled\t{old}\t4\t90\t31\n{HBA1}"),
+    );
+    with_reports(&d, |txt, html| check(txt, html));
+    let mut summary = d.collect();
+    let mut v = &mut summary;
+    for k in ["sections", "paralogs", "data", "genes"] {
+        let Value::Object(o) = v else { panic!("{k}") };
+        v = o.get_mut(k).expect(k);
+    }
+    let Value::Array(genes) = v else {
+        panic!("the genes")
+    };
+    let Some(Value::Object(smn1)) = genes.iter_mut().find(
+        |g| matches!(g, Value::Object(o) if o.get("gene") == Some(&Value::Str("SMN1".into()))),
+    ) else {
+        panic!("the SMN1 row")
+    };
+    smn1.insert("detail".into(), Value::Str(old.into()));
+    render_value(&d, &summary, check);
+}
+
+#[test]
+fn a_marker_message_agrees_with_its_state() {
+    // The reason step 35 wrote for a check that failed stays.
+    let d = Sample::new("report-marker-message-state", "S");
+    d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
+    d.put(MARKER, "metric\tvalue\nmarker\tSMN1 g.27134T>G\nrsid\trs143838139\nstatus\tnot assessed\nalt_reads\t.\ndepth\t.\nfraction\t.\ncopies\t.\nsmn1_pscn\t.\nagcn\t.\nmessage\tSMN1 g.27134T>G (rs143838139): not assessed, the check failed; see the log of step 35. This marker does not prove 2+0, and its absence does not rule 2+0 out.\n");
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(report, &["the check failed; see the log of step 35"]);
+        }
+    });
+    // A stored reading whose counts cannot belong to its status is not
+    // assessed in its message too, whatever the message said.
+    let fresh = d.collect();
+    for (status, alt, depth) in [
+        ("present", Value::Null, Value::Null),
+        ("present", Value::Str("0".into()), Value::Str("40".into())),
+        ("uncertain", Value::Str(".".into()), Value::Str(".".into())),
+        ("not seen", Value::Str("10".into()), Value::Str("40".into())),
+    ] {
+        let mut summary = fresh.clone();
+        let mut v = &mut summary;
+        for k in ["sections", "parascopy", "data", "smn1_marker"] {
+            let Value::Object(o) = v else { panic!("{k}") };
+            v = o.get_mut(k).expect(k);
+        }
+        let Value::Object(o) = v else {
+            panic!("the marker")
+        };
+        o.insert("status".into(), Value::Str(status.into()));
+        o.insert("alt_reads".into(), alt);
+        o.insert("depth".into(), depth);
+        o.insert(
+            "message".into(),
+            Value::Str("a stored reading. SMN1 has 3 copies here".into()),
+        );
+        render_value(&d, &summary, |txt, html| {
+            for report in [txt, html] {
+                has(
+                    report,
+                    &["not assessed, the stored reading has no usable read counts"],
+                );
+                assert!(!report.contains("a stored reading. SMN1"), "{status}");
+            }
+        });
+    }
+}
+
+#[test]
 fn an_older_marker_reading_without_usable_counts_is_not_assessed() {
     // Reworded from its stored counts, an older summary's marker reading
     // with no counts printed ". of . reads", and one with zeros "0 of 0
