@@ -189,6 +189,42 @@ else
 fi
 if [ "$added" -gt 0 ] && [ "$added" -le 2000 ]; then ok "the sections appended after the notes fit the reserve (${added} of 2,000 characters)"; else bad "release.yml appends ${added} characters after the notes, over the 2,000 the limit keeps for it"; fi
 
+# A re-run of the workflow keeps the notes of a release that is already
+# published: they can have corrections made by hand. The step runs here as the
+# workflow has it, with a stand-in for gh that answers as GitHub does.
+K="${T}/keep"
+mkdir -p "${K}/bin" "${K}/approved"
+step=$(yq -r '.jobs."create-release".steps[] | select(.name == "Keep the notes of a published release") | .run' "$WF")
+order=$(yq -r '.jobs."create-release".steps[].name' "$WF" | grep -nxE 'Keep the notes of a published release|Create GitHub Release' | cut -d: -f2 | paste -sd '|' -)
+if [ "$order" = "Keep the notes of a published release|Create GitHub Release" ]; then ok "release.yml: the notes are kept before the release is written"; else bad "release.yml: steps in the order '${order}'"; fi
+cat > "${K}/bin/gh" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = "api repos/o/r/releases/tags/v9.9.9" ] || { echo "unexpected: gh $*" >&2; exit 9; }
+case $GH_CASE in
+  published) jq -n --rawfile body "$GH_BODY" '{draft: false, body: $body}' ;;
+  empty) echo '{"draft": false, "body": null}' ;;
+  none) echo '{"message": "Not Found", "status": "404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  down) echo "gh: Service Unavailable (HTTP 503)" >&2; exit 1 ;;
+esac
+SH
+chmod +x "${K}/bin/gh"
+# shellcheck disable=SC2016 # the notes hold these characters as they are
+printf 'Corrected by hand: "quotes", $HOME and `code`.\n\nLast line' > "${K}/edited"
+printf 'The notes of the tag.\n' > "${K}/tagged"
+keep() {  # keep CASE: the step's exit code in rc, the notes it leaves in approved/notes.md
+  cp "${K}/tagged" "${K}/approved/notes.md"; rc=0
+  (cd "$K" && PATH="${K}/bin:${PATH}" GH_CASE=$1 GH_BODY="${K}/edited" GH_TOKEN=x GITHUB_REPOSITORY=o/r TAG=v9.9.9 RUNNER_TEMP="$K" \
+    bash --noprofile --norc -eo pipefail -c "${step:-exit 99}") > "${K}/out" 2>&1 || rc=$?
+}
+keep published
+if [ "$rc" = 0 ] && cmp -s "${K}/edited" "${K}/approved/notes.md" && grep -q '^::notice' "${K}/out"; then ok "a re-run keeps the published notes, and says so"; else bad "a re-run replaces published notes (exit ${rc}): $(cat "${K}/out" "${K}/approved/notes.md")"; fi
+for c in none empty; do
+  keep "$c"
+  if [ "$rc" = 0 ] && cmp -s "${K}/tagged" "${K}/approved/notes.md"; then ok "with ${c/none/no release} the notes of the tag are used"; else bad "notes with case ${c} (exit ${rc}): $(cat "${K}/out")"; fi
+done
+keep down
+if [ "$rc" != 0 ] && [ "$rc" != 99 ]; then ok "a failed lookup stops the job"; else bad "a failed lookup of the release (exit ${rc}) does not stop the job: $(cat "${K}/out")"; fi
+
 # The real page: the 1.0.0 cut needs this section, and its anchor is the one the notes link.
 if grep -qxF "## Upgrading to 1.0" "${REPO}/UPGRADING.md"; then ok "UPGRADING.md has '## Upgrading to 1.0'"; else bad "UPGRADING.md has no '## Upgrading to 1.0' line"; fi
 cp "${REPO}/UPGRADING.md" "${T}/UPGRADING.md"
