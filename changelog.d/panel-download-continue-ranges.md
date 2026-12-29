@@ -1,0 +1,1 @@
+- Docs: the PRS guide describes how the measured download of the 1000 Genomes panel continues a cut range from where it stopped, how long it waits after a refused connection, and the limits at which it stops. A slow server that keeps sending now ends as `external-slow` instead of a failure.

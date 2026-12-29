@@ -9,10 +9,11 @@
 # the time table keeps its row at 0 s and the one traced leg stays in its limit.
 #
 #   --download   (started in the background by case prs-1, so the download
-#                runs while other cases do) fetches the panel with up to 8 byte
+#                runs while other cases do) fetches the panel with 8 byte
 #                ranges at once: EBI serves one connection at about 1.2 MB/s
-#                to a runner, 100 minutes for the whole file. The parts are
-#                joined and checked against the md5 the PGS Catalog lists.
+#                to a runner, 100 minutes for the whole file. A range that was
+#                cut continues from where it stopped. The parts are joined and
+#                checked against the md5 the PGS Catalog lists.
 #                Environment overrides (honoured in any run):
 #                  PANEL_DOWNLOAD_MAX_SECONDS     hard total cap in seconds (default 1980)
 #                  PANEL_DOWNLOAD_RESERVE_SECONDS finalize reserve before cap (default 120)
@@ -65,7 +66,7 @@ if [ "${1:-}" = --download ]; then
   url="${RES}/${PGSC_PANEL}.tar.zst"
   stage=setup
   scratch=
-  pids=()
+  job=()
   bytes_done=0
   refused=0
   last_connect_fail=0
@@ -83,11 +84,17 @@ if [ "${1:-}" = --download ]; then
     esac
   }
   finish_download() {
-    local rc=$1 result elapsed rate_secs rate_bps rate_mb out_rc=$1
+    local rc=$1 new result elapsed rate_secs rate_bps rate_mb out_rc=$1
     trap - EXIT TERM INT
-    if (( ${#pids[@]} )); then
-      kill "${pids[@]}" 2>/dev/null || true
+    if (( ${#job[@]} )); then
+      kill "${!job[@]}" 2>/dev/null || true
       wait || true
+    fi
+    # What the stopped requests had brought counts for the rate.
+    if [ -n "$scratch" ]; then
+      for new in "$scratch"/*.new; do
+        if [ -f "$new" ]; then bytes_done=$((bytes_done + $(wc -c < "$new"))); fi
+      done
     fi
     if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
     elapsed=$(elapsed_seconds)
@@ -149,7 +156,7 @@ if [ "${1:-}" = --download ]; then
     fi
     if (( rem < want )); then echo "$rem"; else echo "$want"; fi
   }
-  sleep_within_budget() {
+  wait_fits_budget() {
     local delay=$1 reserve=${2:-0} now rem
     now=$(elapsed_seconds)
     rem=$((max_seconds - reserve - now))
@@ -157,12 +164,21 @@ if [ "${1:-}" = --download ]; then
       echo "panel download: budget of ${max_seconds}s exhausted at ${now}s (needed ${delay}s backoff, reserve ${reserve}s)"
       return 1
     fi
-    sleep "$delay"
   }
-  # A refused or broken connection does not use up one of the 16 attempts: it
-  # is tried again until too little time is left to download any range.
+  sleep_within_budget() { wait_fits_budget "$@" && sleep "$1"; }
+  # EBI refuses a connection and takes the next one seconds later, so the first
+  # wait is 2 s. It doubles up to 60 s, and 30 connection errors in a row end
+  # the download: a server that stays down gets about one request a minute from
+  # each of the 8 ranges, for about 25 minutes.
+  connect_errors_max=30
+  connect_wait() {
+    local seconds=2 i
+    for ((i=1; i<$1 && seconds<60; i++)); do seconds=$((seconds * 2)); done
+    echo $((seconds < 60 ? seconds : 60))
+  }
+  # A refused or broken connection does not use up one of the 16 attempts.
   metadata() {
-    local attempt=1 max rc
+    local attempt=1 errors=0 max rc
     while (( attempt <= 16 )); do
       max=$(curl_timeout 30) || return 1
       last_connect_fail=0
@@ -172,10 +188,13 @@ if [ "${1:-}" = --download ]; then
       if (( rc == 0 )); then return 0; fi
       if is_connection_error "$rc"; then
         refused=$((refused + 1))
+        errors=$((errors + 1))
         last_connect_fail=1
-        sleep_within_budget 30 "$reserve_seconds" || return 1
+        (( errors < connect_errors_max )) || return 1
+        sleep_within_budget "$(connect_wait "$errors")" "$reserve_seconds" || return 1
         continue
       fi
+      errors=0
       (( attempt == 16 )) || sleep_within_budget 30 || return 1
       attempt=$((attempt + 1))
     done
@@ -193,101 +212,145 @@ if [ "${1:-}" = --download ]; then
   want=$(awk -v f="${PGSC_PANEL}.tar.zst" '$2 == f {print tolower($1)}' "$scratch/md5s") || exit 1
   [[ "$want" =~ ^[0-9a-f]{32}$ ]] || exit 1
 
-  # Only accept the final response after redirects. A successful curl can
-  # still return the wrong range, a short body or an entire archive (200).
-  valid_part() {
-    local part="$scratch/$1"
-    [ "$(wc -c < "$part")" -eq "$2" ] &&
-      tr -d '\r' < "$part.headers" | awk -v expected="$1/$size" '
-        /^HTTP\// { code = $2; range = "" }
-        tolower($1) == "content-range:" && tolower($2) == "bytes" { range = $3 }
-        END { exit !(code == 206 && range == expected) }'
+  # The final response after redirects must be a 206 for exactly the bytes
+  # asked for: a 200 or another offset must not get into a part.
+  right_answer() {
+    [ -f "$1" ] && tr -d '\r' < "$1" | awk -v expected="$2/$size" '
+      /^HTTP\// { code = $2; range = "" }
+      tolower($1) == "content-range:" && tolower($2) == "bytes" { range = $3 }
+      END { exit !(code == 206 && range == expected) }'
   }
 
-  # About 55 MiB per request for the 7.4 GB panel. Requeue only failed or
-  # short ranges in each group with exponential backoff (5/15/45/135/180 s),
-  # keeping the other parts until assembly in order. A round whose only
-  # failures are refused or broken connections is not one of the 6 attempts:
-  # EBI can do that for longer than those last, so it is tried again every
-  # 20 s until the budget ends.
+  # About 55 MiB per range for the 7.4 GB panel, 8 at a time: when one is
+  # complete, the next starts. A request goes to its own file, and what came of
+  # it is added to the part once the headers are right, also when the transfer
+  # was cut or ran out of its 120 s. The next request asks for the rest only.
+  #   connection error        connect_wait (above); the count starts again when
+  #                           new bytes came
+  #   120 s or a stall, with  2 s; whether EBI is too slow is for the time
+  #   new bytes               budget and the floor to say
+  #   anything else           5/15/45/135/180 s, 6 without a new byte in between
+  # A range gets 60 requests at most, whatever they give.
   chunk=$(( (size + 127) / 128 ))
-  declare -A lengths
-  stage=ranges
-  # When the budget ends before the first range, refusals took it.
-  (( refused == 0 )) || last_connect_fail=1
-  echo "panel download: $size bytes in ranges of $chunk, up to 8 at a time"
-  for ((base=0; base<size; base+=8*chunk)); do
-    ranges=()
-    for ((a=base; a<size && a<base+8*chunk; a+=chunk)); do
-      b=$((a + chunk - 1)); (( b < size )) || b=$((size - 1))
-      ranges+=("$a-$b")
-      lengths["$a-$b"]=$((b - a + 1))
+  requests_max=60
+  declare -A length have requests errors others failure
+  ranges=()
+  for ((a=0; a<size; a+=chunk)); do
+    b=$((a + chunk - 1)); (( b < size )) || b=$((size - 1))
+    range="$a-$b"
+    ranges+=("$range")
+    length[$range]=$((b - a + 1))
+    have[$range]=0 requests[$range]=0 errors[$range]=0 others[$range]=0 failure[$range]=
+  done
+  # The time budget ended. EBI is the cause when a missing range last met a
+  # connection error and no missing range last met another one, which must stay
+  # visible. Before the first range, refusals of the size or the list took it.
+  end_of_budget() {
+    local r connect=0 other=0
+    for r in "${ranges[@]}"; do
+      case "${failure[$r]}" in connect) connect=1 ;; other) other=1 ;; esac
     done
-    now=$(elapsed_seconds)
-    if (( max_seconds - now < reserve_seconds )); then
-      echo "panel download: stopping before batch ${ranges[0]} at ${now}s (under ${reserve_seconds}s finalize reserve of ${max_seconds}s cap)"
-      stage="budget-range-${ranges[0]}"
-      exit 1
+    if (( ${requests[${ranges[0]}]} == 0 )); then
+      last_connect_fail=$((refused > 0))
+    else
+      last_connect_fail=$((connect && ! other))
     fi
-    pending=("${ranges[@]}")
-    backoff=5
-    attempt=1
-    while (( attempt <= 6 )); do
-      max=$(curl_timeout 120 "$reserve_seconds") || { stage="budget-range-${pending[0]}"; exit 1; }
-      pids=()
-      for range in "${pending[@]}"; do
-        curl "${transport[@]}" --max-time "$max" --max-filesize "${lengths[$range]}" \
-          -r "$range" -D "$scratch/$range.headers" -o "$scratch/$range" "$url" &
-        pids+=($!)
-      done
-      retry=()
-      attempt_connect_fail=0
-      attempt_other_fail=0
-      connect_fail_range=
-      for i in "${!pending[@]}"; do
-        range=${pending[i]}
-        rc=0
-        wait "${pids[i]}" || rc=$?
-        unset 'pids[i]'
-        if (( rc != 0 )) || ! valid_part "$range" "${lengths[$range]}"; then
-          if (( rc != 0 )) && is_connection_error "$rc"; then
-            refused=$((refused + 1))
-            attempt_connect_fail=1
-            [ -n "$connect_fail_range" ] || connect_fail_range=$range
-          else
-            attempt_other_fail=1
-          fi
-          echo "panel download: failed range $range/$size attempt $attempt/6 at $(elapsed_seconds)s (curl exit $rc)"
-          rm -f "$scratch/$range" "$scratch/$range.headers" || exit 1
-          retry+=("$range")
-        else
-          bytes_done=$((bytes_done + lengths[$range]))
-        fi
-      done
-      last_connect_fail=$((attempt_connect_fail && ! attempt_other_fail))
-      (( ${#retry[@]} )) || break
-      if (( last_connect_fail == 1 )); then
-        pending=("${retry[@]}")
-        sleep_within_budget 20 "$reserve_seconds" || { stage="budget-range-${retry[0]}"; exit 1; }
-        continue
-      fi
-      if (( attempt == 6 )); then
-        last_connect_fail=$attempt_connect_fail
-        stage="range-${connect_fail_range:-${retry[0]}}"
-        exit 1
-      fi
-      pending=("${retry[@]}")
-      sleep_within_budget "$backoff" "$reserve_seconds" || { stage="budget-range-${retry[0]}"; exit 1; }
-      backoff=$((backoff * 3))
-      (( backoff <= 180 )) || backoff=180
-      attempt=$((attempt + 1))
+    stage="budget-range-$1"
+    exit 1
+  }
+  # A range used up its tries. Name a range EBI refuses, when there is one.
+  end_of_tries() {
+    local r
+    stage="range-$1"
+    last_connect_fail=0
+    for r in "$1" "${ranges[@]}"; do
+      [ "${failure[$r]}" = connect ] || continue
+      stage="range-$r"
+      last_connect_fail=1
+      break
     done
-    stage=assembly
-    for range in "${ranges[@]}"; do
-      cat "$scratch/$range" >> "$scratch/archive" && rm -f "$scratch/$range" || exit 1
+    exit 1
+  }
+  request() {
+    local range=$1 max from
+    max=$(curl_timeout 120 "$reserve_seconds") || end_of_budget "$range"
+    from=$((${range%-*} + ${have[$range]}))
+    requests[$range]=$((${requests[$range]} + 1))
+    curl "${transport[@]}" --max-time "$max" --max-filesize $((${length[$range]} - ${have[$range]})) \
+      -r "$from-${range#*-}" -D "$scratch/$range.headers" -o "$scratch/$range.new" "$url" &
+    job[$!]="request $range"
+  }
+  # Add what a request brought to its part, or set the wait before the next one.
+  take() {
+    local range=$1 rc=$2 new="$scratch/$1.new" headers="$scratch/$1.headers" missing from got=0 delay i
+    missing=$((${length[$range]} - ${have[$range]}))
+    from=$((${range%-*} + ${have[$range]}))
+    if (( rc == 0 || rc == 28 )) || is_connection_error "$rc"; then
+      if [ -f "$new" ]; then got=$(wc -c < "$new"); fi
+      if (( got > missing || (rc == 0 && got < missing) )) || ! right_answer "$headers" "$from-${range#*-}"; then
+        got=0
+      fi
+    fi
+    if (( got > 0 )); then
+      cat "$new" >> "$scratch/$range" || exit 1
+      have[$range]=$((${have[$range]} + got))
+      bytes_done=$((bytes_done + got))
+      errors[$range]=0 others[$range]=0
+    fi
+    # Nothing of this request may be left for the next one to take again.
+    rm -f "${new:?}" "${headers:?}" || exit 1
+    failure[$range]=
+    (( ${have[$range]} < ${length[$range]} )) || return 0
+    if (( rc != 0 )) && is_connection_error "$rc"; then
+      refused=$((refused + 1))
+      failure[$range]=connect
+      errors[$range]=$((${errors[$range]} + 1))
+      delay=$(connect_wait "${errors[$range]}")
+    elif (( rc == 28 && got > 0 )); then
+      delay=2
+    else
+      failure[$range]=other
+      others[$range]=$((${others[$range]} + 1))
+      delay=5
+      for ((i=1; i<${others[$range]}; i++)); do delay=$((delay * 3)); done
+      (( delay <= 180 )) || delay=180
+    fi
+    echo "panel download: failed range $range/$size request ${requests[$range]}/$requests_max at $(elapsed_seconds)s (curl exit $rc), has ${have[$range]} of ${length[$range]} bytes"
+    if (( ${errors[$range]} >= connect_errors_max || ${others[$range]} >= 6 || ${requests[$range]} >= requests_max )); then
+      end_of_tries "$range"
+    fi
+    wait_fits_budget "$delay" "$reserve_seconds" || end_of_budget "$range"
+    sleep "$delay" &
+    job[$!]="wait $range"
+  }
+  stage=ranges
+  echo "panel download: $size bytes in ranges of $chunk, 8 at a time"
+  next=0
+  joined=0
+  while (( joined < ${#ranges[@]} )); do
+    while (( ${#job[@]} < 8 && next < ${#ranges[@]} )); do
+      request "${ranges[next]}"
+      next=$((next + 1))
     done
-    echo "panel download: assembled $(wc -c < "$scratch/archive")/$size bytes at $(elapsed_seconds)s"
-    stage=ranges
+    rc=0
+    pid=
+    wait -n -p pid "${!job[@]}" || rc=$?
+    [ -n "$pid" ] || exit 1
+    read -r what range <<< "${job[$pid]}"
+    unset "job[$pid]"
+    if [ "$what" = wait ]; then request "$range"; else take "$range" "$rc"; fi
+    # Join in order as soon as the next part is complete, to hold the panel
+    # on the disk once and not twice.
+    while (( joined < ${#ranges[@]} )); do
+      range=${ranges[joined]}
+      part="$scratch/$range"
+      (( ${have[$range]} == ${length[$range]} )) || break
+      cat "$part" >> "$scratch/archive" && rm -f "${part:?}" || exit 1
+      joined=$((joined + 1))
+      if (( joined % 8 == 0 || joined == ${#ranges[@]} )); then
+        echo "panel download: assembled $(wc -c < "$scratch/archive")/$size bytes at $(elapsed_seconds)s"
+      fi
+    done
   done
   stage=md5
   got=$(md5sum "$scratch/archive" | cut -d' ' -f1) || exit 1
