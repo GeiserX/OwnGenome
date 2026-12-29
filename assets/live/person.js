@@ -238,7 +238,7 @@
 
   // CHIP: each call's VAF against its own gene's read-support limit, the VAF at which a clone has enough
   // reads with the change 8 times in 10 at this depth. It is an average over the gene's assessed bases, not
-  // what the caller detects: a well-covered site can still give a call below it.
+  // what the caller detects: a well-covered site, or chance, can still give a call below it.
   function vafChart(w) {
     var box = el('div', { 'class': 'widget w-vaf', 'data-widget': 'vaf' });
     var max = w.max || 0.5;
@@ -247,7 +247,8 @@
     var parts = [];
     if (lo !== null) { parts.push(band('w-blind', 0, lo, max, 'below the read-support limit of every gene at this depth')); }
     if (hi !== null && hi > lo) { parts.push(band('w-part', lo, hi, max, 'below the read-support limit of some genes at this depth')); }
-    // A call's own gene limit, in words: a call below it came from a site with more reads than the gene's average.
+    // A call's own gene limit, in words: a call below it came from a site with more reads than the gene's
+    // average, or showed enough changed reads by chance.
     var own = function (c) {
       return typeof c.limit === 'number' ? (c.vaf < c.limit ? 'below' : 'above') + ' the limit of ' + c.gene + ' at this depth (' + c.limit + ')'
         : 'no gene-wide read-support limit for ' + c.gene;
@@ -259,7 +260,7 @@
     var head = whead('Variant allele fraction', (w.calls || []).length ? (w.calls.length + ' call' + (w.calls.length > 1 ? 's' : ''))
       : 'no call');
     var legend = (lo !== null ? 'Hatched: below the smallest read-support limit of the ' + limits.length + ' genes (' + lo +
-      '), the VAF at which a clone has enough reads with the change 8 times in 10 at this depth. A smaller clone can still be called at a well-covered site, and the caller can miss more. ' +
+      '), the VAF at which a clone has enough reads with the change 8 times in 10 at this depth. A smaller clone can still be called, by chance or at a well-covered site, and the caller can miss more. ' +
       (hi > lo ? 'Shaded: up to ' + hi + ', below the limit of some genes and not others (the table below has each gene\'s limit). ' : '') : '') +
       'Scale VAF 0 to ' + max + '.';
     add(box, wrow(head, trackOf(max, parts), legend));
