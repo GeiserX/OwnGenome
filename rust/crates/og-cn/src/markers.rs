@@ -198,14 +198,21 @@ pub fn assess(m: &Marker, counts: Option<Counts>) -> Reading {
 
 /// Whether stored counts can belong to `status`: a reading other than
 /// `not assessed` has both counts, no more reads with the marker than
-/// reads, and at least one read unless it is `too little depth`.
+/// reads, and at least one read unless it is `too little depth`. `present`
+/// needs the reads with the marker that one of [`MARKERS`] asks for, and
+/// `not seen` allows no more than one of them does.
 pub fn counts_fit(status: Status, alt_reads: &str, depth: &str) -> bool {
     if status == Status::NotAssessed {
         return true;
     }
     let n = |v: &str| v.parse::<u64>().ok();
     match (n(alt_reads), n(depth)) {
-        (Some(a), Some(d)) => a <= d && (d > 0 || status == Status::TooLittleDepth),
+        (Some(a), Some(d)) if a <= d => match status {
+            Status::Present => MARKERS.iter().any(|m| a >= m.min_alt),
+            Status::NotSeen => d > 0 && MARKERS.iter().any(|m| a <= m.max_absent),
+            Status::Uncertain => d > 0,
+            Status::TooLittleDepth | Status::NotAssessed => true,
+        },
         _ => false,
     }
 }
@@ -459,7 +466,7 @@ pub fn smn1_message(
                     "not seen allows one read with G, and the reads cannot place a G on SMN1 or SMN2"
                 }
             ),
-            _ => " With two SMN1 copies the marker would refine the chance of 2+0; here it gives no reading.".to_owned(),
+            _ => " With two SMN1 copies, only a test specific to SMN1 can use this marker to refine the chance of 2+0; these pooled reads give no reading.".to_owned(),
         },
         Some(ps) => format!(
             " SMN1 has {ps} cop{} here; the marker refines the carrier risk of a two-copy result only.",

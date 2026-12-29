@@ -15,7 +15,8 @@
 mod chrm;
 mod cn;
 pub use cn::{
-    cyp21a2_called, cyp21a2_contradiction, dosage_called, marker_counts_fit, metric_table_called,
+    LEGACY_SMN_READING, cyp21a2_called, cyp21a2_contradiction, dosage_called,
+    legacy_smn1_marker_message, marker_counts_fit, metric_table_called, paraphase_detail,
     parascopy_called, smn_reading, smn1_marker_message,
 };
 mod hla;
