@@ -377,6 +377,20 @@ fn mark_legacy(gene: &str, phenotype: String) -> String {
     format!("{phenotype} ({LEGACY_PYPGX_LABEL})")
 }
 
+/// pypgx's phenotype of `gene` as a warning gives it. A legacy label may be
+/// stronger or weaker than CPIC's current phenotype of the same diplotype,
+/// so a warning leaves it out. A normal one stays: no diplotype that pypgx
+/// 0.26.0 calls normal in these genes holds an allele CPIC has changed.
+fn warned_phenotype<'a>(gene: &str, phenotype: &'a str) -> &'a str {
+    if phenotype.is_empty() {
+        "no phenotype"
+    } else if LEGACY_PYPGX_GENES.contains(&gene) && !is_normal(phenotype) {
+        "phenotype not shown: legacy pypgx 0.26.0 label; look the diplotype up in CPIC's current table"
+    } else {
+        phenotype
+    }
+}
+
 /// Rows for the genes either tool called, by gene name. The phenotypes sit
 /// beside the diplotypes so a gene pypgx has no phenotype rule for (step 32
 /// writes `no pypgx phenotype rule`) still shows the phenotype PharmCAT gave.
@@ -434,8 +448,13 @@ pub(crate) fn compare_with_core_hold(
         } else {
             (pg_dip, pg_phen)
         };
-        let pg_phen = mark_legacy(gene, pg_phen);
         let pg_ok = pypgx_called(gene, &pg_dip);
+        // Without a diplotype the label rests on no allele function.
+        let pg_phen = if pg_ok {
+            mark_legacy(gene, pg_phen)
+        } else {
+            pg_phen
+        };
         let (matched, called_by) = match (pc_ok, pg_ok) {
             (true, true) if held_call.is_some() => ("unresolved", "unresolved"),
             (false, false) => continue,
@@ -475,7 +494,8 @@ pub const PYPGX_NORMAL_UNCONFIRMED: &str = "unconfirmed: pypgx reads a position 
 
 /// Whether a disagreement leaves both phenotypes normal with no copy-number
 /// change in pypgx's call: the one rule for step 27's NOTE, the export and
-/// the family table. An empty phenotype is not a normal one.
+/// the family table. An empty phenotype is not a normal one. A normal legacy
+/// label is (`warned_phenotype`).
 ///
 /// The comparison holds PharmCAT's phenotype as the reports show it. The note
 /// of a phenotype taken from the drug annotations is no part of it.
@@ -510,7 +530,7 @@ fn conflict_line(r: &Comparison, guidance: &GuidanceMap, related: &Related) -> S
         }
     };
     let (pc, pc_phen) = (&r.pharmcat, phen(&r.pharmcat_phenotype));
-    let (pg, pg_phen) = (&r.pypgx, phen(&r.pypgx_phenotype));
+    let (pg, pg_phen) = (&r.pypgx, warned_phenotype(gene, &r.pypgx_phenotype));
     let structural = r
         .pypgx_structural
         .as_deref()
@@ -596,7 +616,6 @@ pub fn pypgx_warnings(
             "no result".to_owned()
         };
         let (dip, phen) = (&p.diplotype, p.phenotype.as_str());
-        let legacy = LEGACY_PYPGX_GENES.contains(&c.gene.as_str());
         if is_normal(phen) {
             // pypgx gives the default allele where the VCF has no record, so
             // a normal call cannot settle positions PharmCAT never read.
@@ -607,15 +626,7 @@ pub fn pypgx_warnings(
             ));
             continue;
         }
-        // A legacy label may be stronger or weaker than CPIC's current
-        // phenotype of the same diplotype: give the diplotype only.
-        let phen = if legacy {
-            "phenotype not shown: legacy pypgx 0.26.0 label; look the diplotype up in CPIC's current table"
-        } else if phen.is_empty() {
-            "no phenotype"
-        } else {
-            phen
-        };
+        let phen = warned_phenotype(&c.gene, phen);
         lines.push(format!(
             "  WARNING: PharmCAT has {what} for {gene}, but pypgx (step 32) called {dip} ({phen}). The medications above do not cover {gene}.",
             gene = c.gene
@@ -1788,6 +1799,73 @@ mod tests {
             text.contains("NOTE: PharmCAT has no result for SLCO1B1; pypgx (step 32) called *5/*41 (Normal Function (legacy pypgx 0.26.0 label)), unconfirmed:"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_conflict_leaves_a_legacy_label_out_and_keeps_a_normal_one() {
+        let conflict = |phenotype: &str| {
+            let calls = [GeneCall::single(
+                "SLCO1B1".to_owned(),
+                "*1/*5".to_owned(),
+                "Normal Function".to_owned(),
+                true,
+            )];
+            let pypgx = HashMap::from([(
+                "SLCO1B1".to_owned(),
+                PypgxCall {
+                    diplotype: "*5/*41".to_owned(),
+                    phenotype: phenotype.to_owned(),
+                    cnv: String::new(),
+                },
+            )]);
+            pypgx_warnings(
+                &calls,
+                &pypgx,
+                &GuidanceMap::default(),
+                &Related::default(),
+                &HashSet::new(),
+            )
+            .join("\n")
+        };
+        for label in [
+            "Possible Decreased Function",
+            "Possible Decreased Function (legacy pypgx 0.26.0 label)",
+        ] {
+            let text = conflict(label);
+            assert!(
+                text.contains("WARNING: PharmCAT and pypgx (step 32) disagree on SLCO1B1")
+                    && text.contains(
+                        "pypgx called *5/*41 (phenotype not shown: legacy pypgx 0.26.0 label"
+                    ),
+                "{text}"
+            );
+            assert!(!text.contains("Decreased"), "{text}");
+        }
+        let text = conflict("Normal Function");
+        assert!(
+            text.contains("NOTE: PharmCAT called SLCO1B1 *1/*5")
+                && text.contains("both phenotypes are normal"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_legacy_gene_without_a_diplotype_gets_no_mark() {
+        let calls = [GeneCall::single(
+            "CYP2B6".to_owned(),
+            "*1/*6".to_owned(),
+            "Intermediate Metabolizer".to_owned(),
+            true,
+        )];
+        let pypgx = HashMap::from([(
+            "CYP2B6".to_owned(),
+            PypgxCall {
+                diplotype: "Indeterminate".to_owned(),
+                phenotype: "Indeterminate".to_owned(),
+                cnv: String::new(),
+            },
+        )]);
+        assert_eq!(compare(&calls, &pypgx)[0].pypgx_phenotype, "Indeterminate");
     }
 
     #[test]
