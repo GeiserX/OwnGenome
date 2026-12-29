@@ -162,15 +162,18 @@ pub const SINGLE_COPY_X: &[(i128, i128)] = &[
     (116595566, 120879381),
     (120929381, 139870917),
     (139871081, 144425606),
-    (144475606, 155701383),
+    (144475606, 155701382),
 ];
 
-/// chrX's single-copy part cut into three stretches far apart, 0-based
-/// half-open: the p arm, and the q arm cut near its middle.
-pub const X_BINS: [(&str, i128, i128); 3] = [
-    ("Xp", 0, 58_100_000),
-    ("proximal Xq", 61_000_000, 108_000_000),
-    ("distal Xq", 108_000_000, i128::MAX),
+/// chrX's single-copy part cut into five stretches, 0-based half-open:
+/// distal and proximal Xp, and proximal, mid, and distal Xq, so an
+/// interstitial change that leaves both ends intact reads as regional.
+pub const X_BINS: [(&str, i128, i128); 5] = [
+    ("distal Xp", 0, 25_000_000),
+    ("proximal Xp", 25_000_000, 58_100_000),
+    ("proximal Xq", 61_000_000, 98_000_000),
+    ("mid Xq", 98_000_000, 135_000_000),
+    ("distal Xq", 135_000_000, i128::MAX),
 ];
 
 /// The [`X_BINS`] stretch `pos` falls in.
@@ -577,7 +580,7 @@ pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, Rea
 pub fn depth_estimate_bins(
     path: &str,
     sex: Sex,
-) -> Result<Result<(Depth, [BinRange; 3]), String>, ReadError> {
+) -> Result<Result<(Depth, [BinRange; X_BINS.len()]), String>, ReadError> {
     let b = depth_blocks(path, sex)?;
     let (auto, sx) = (&b.auto, &b.sex);
     if auto.len() < MIN_BLOCKS || sx.len() < MIN_BLOCKS {
@@ -615,7 +618,10 @@ pub(crate) fn depth_from_blocks(b: &Blocks, sex: Sex) -> Result<Depth, String> {
     depth_from_blocks_bins(b, sex).map(|(d, _)| d)
 }
 
-fn depth_from_blocks_bins(b: &Blocks, sex: Sex) -> Result<(Depth, [BinRange; 3]), String> {
+fn depth_from_blocks_bins(
+    b: &Blocks,
+    sex: Sex,
+) -> Result<(Depth, [BinRange; X_BINS.len()]), String> {
     let (auto, sx) = (&b.auto, &b.sex);
     let (ma, sea) = median_se(auto);
     let (ms, ses) = median_se(sx);
@@ -652,7 +658,7 @@ fn depth_from_blocks_bins(b: &Blocks, sex: Sex) -> Result<(Depth, [BinRange; 3])
         (r, f, sex.copies() * se_r / sex.expected())
     };
     let (r, f, se_f) = est(ms, ses, sx.len());
-    let mut bins: [BinRange; 3] = [None; 3];
+    let mut bins: [BinRange; X_BINS.len()] = [None; X_BINS.len()];
     if sex == Sex::Female {
         for (i, bin) in bins.iter_mut().enumerate() {
             let part: Vec<f64> = sx
@@ -835,7 +841,9 @@ pub fn af_estimate(path: &str) -> Result<Result<Af, String>, ReadError> {
 
 /// The allele-fraction estimate and the same estimate on each stretch of
 /// [`X_BINS`] that has `MIN_BIN_HETS` sites.
-pub fn af_estimate_bins(path: &str) -> Result<Result<(Af, [BinRange; 3]), String>, ReadError> {
+pub fn af_estimate_bins(
+    path: &str,
+) -> Result<Result<(Af, [BinRange; X_BINS.len()]), String>, ReadError> {
     let h = het_sites(path)?;
     if h.auto_n.len() < MIN_AUTO_HETS {
         return Ok(Err(format!(
@@ -889,7 +897,7 @@ pub fn af_estimate_bins(path: &str) -> Result<Result<(Af, [BinRange; 3]), String
         (d2, se)
     };
     let (d2, se) = est(&xn, &xs);
-    let mut bins: [BinRange; 3] = [None; 3];
+    let mut bins: [BinRange; X_BINS.len()] = [None; X_BINS.len()];
     for (i, bin) in bins.iter_mut().enumerate() {
         let (bn, bs): (Vec<i64>, Vec<f64>) = xn
             .iter()
@@ -934,7 +942,7 @@ enum Extent {
 }
 
 /// The [`Extent`] of a pooled estimate with 95% range `[low, high]`.
-fn extent(bins: &[BinRange; 3], low: f64, high: f64) -> Extent {
+fn extent(bins: &[BinRange; X_BINS.len()], low: f64, high: f64) -> Extent {
     let read: Vec<(f64, f64, f64)> = bins.iter().flatten().copied().collect();
     let shifted = read.iter().any(|&(_, lo, _)| lo > FLOOR);
     let flat = read.iter().any(|&(_, _, hi)| hi < FLOOR);
@@ -1126,7 +1134,7 @@ pub fn estimate(
         );
         "inconclusive"
     } else if dep_lo.is_some_and(|l| l > FLOOR)
-        && let Some(call) = not_whole(&mut why, "depth", &dep_extent)
+        && let Some(call) = not_whole(&mut why, "depth", false, &dep_extent)
     {
         call
     } else if dep_lo.is_some_and(|l| l > FLOOR) {
@@ -1139,11 +1147,11 @@ pub fn estimate(
         "detected"
     } else if af_lo.is_some_and(|l| l > FLOOR)
         && matches!(af_extent, Extent::Part(_))
-        && let Some(call) = not_whole(&mut why, "allele fractions", &af_extent)
+        && let Some(call) = not_whole(&mut why, "allele fractions", true, &af_extent)
     {
         call
     } else if af_neutral_lo.is_some_and(|l| l > FLOOR)
-        && let Some(call) = not_whole(&mut why, "allele fractions", &af_extent)
+        && let Some(call) = not_whole(&mut why, "allele fractions", true, &af_extent)
     {
         call
     } else if af_neutral_lo.is_some_and(|l| l > FLOOR) {
@@ -1201,8 +1209,10 @@ pub fn estimate(
     // (chrY in an XY sample, chrX in an XX one), it cannot raise it.
     let contaminated = get("contamination") == Some("warn");
     let unsure = get("contamination_confidence") == Some("uncertain");
-    let call = if matches!(call, "detected" | "imbalance" | "extent_unresolved")
-        && (contaminated || unsure)
+    let call = if matches!(
+        call,
+        "detected" | "imbalance" | "extent_unresolved" | "regional"
+    ) && (contaminated || unsure)
     {
         let cause = if contaminated {
             format!(
@@ -1251,10 +1261,15 @@ pub fn estimate(
 /// fractions) reads a loss above the floor pooled but its stretches do not
 /// show it along all of chrX: `regional` or `extent_unresolved`. `None`,
 /// and no reason, for [`Extent::Whole`].
-fn not_whole(why: &mut Vec<String>, what: &str, extent: &Extent) -> Option<&'static str> {
+fn not_whole(
+    why: &mut Vec<String>,
+    what: &str,
+    allele_only: bool,
+    extent: &Extent,
+) -> Option<&'static str> {
     let floor = fmt::percent(FLOOR, 0);
-    let (call, words) = match extent {
-        Extent::Part(each) => (
+    let (call, words) = match (extent, allele_only) {
+        (Extent::Part(each), false) => (
             "regional",
             format!(
                 "chrX {what} moved in part of the chromosome, not along all of it (each stretch's \
@@ -1263,7 +1278,17 @@ fn not_whole(why: &mut Vec<String>, what: &str, extent: &Extent) -> Option<&'sta
                  whole X in more than {floor} of the cells; the share of the cells is not estimated"
             ),
         ),
-        Extent::Unresolved(each) => (
+        (Extent::Part(each), true) => (
+            "regional",
+            format!(
+                "chrX {what} moved in part of the chromosome, not along all of it (each stretch's \
+                 shift as the share of the cells it would be if one X were lost there, and 95% \
+                 range: {each}): a change in part of chrX (such as a deletion, copy-neutral loss \
+                 of heterozygosity, or gain), not a whole-X shift in more than {floor} of the \
+                 cells; the share of the cells is not estimated"
+            ),
+        ),
+        (Extent::Unresolved(each), false) => (
             "extent_unresolved",
             format!(
                 "chrX {what}, pooled, read a loss above {floor}, but its stretches do not show \
@@ -1273,7 +1298,19 @@ fn not_whole(why: &mut Vec<String>, what: &str, extent: &Extent) -> Option<&'sta
                  pooled shares are what the shift would be if it were a loss of a whole X"
             ),
         ),
-        Extent::Whole => return None,
+        (Extent::Unresolved(each), true) => (
+            "extent_unresolved",
+            format!(
+                "chrX {what}, pooled, are shifted beyond {floor} of the cells under every copy \
+                 state, but depth does not show a loss and its stretches do not show that it runs \
+                 along all of chrX (each stretch's shift as the share of the cells it would be if \
+                 one X were lost there, and 95% range: {each}): copy state unresolved (one X lost, \
+                 one X lost and the other copied (copy-neutral), or an extra X in a share of the \
+                 cells) or a change in part of chrX; the pooled shares are what the shift would be \
+                 if it were a loss of a whole X"
+            ),
+        ),
+        (Extent::Whole, _) => return None,
     };
     why.insert(0, words);
     Some(call)
