@@ -82,9 +82,11 @@ rm "${WORK}/no_alt.fna.gz"
     copy=${WORK}/no_alt/${name}
     [ "$(wc -c 2>/dev/null < "$copy" | tr -d ' ')" = "$len" ] || { echo "ERROR: ${name}: the analysis set's copy has another length" >&2; exit 1; }
     no_alt=$(refget_of "$copy")
+    # Through a file: a failure inside < <( ) would not stop the script.
+    awk -v c="$name" '$1 == c {print $1, $2, $3}' "${WORK}/masked.bed" > "${WORK}/regions"
     while read -r _ start end; do
       head -c $((end - start)) /dev/zero | tr '\0' N | dd of="$copy" bs=1 seek="$start" conv=notrunc 2>/dev/null
-    done < <(awk -v c="$name" '$1 == c {print $1, $2, $3}' "${WORK}/masked.bed")
+    done < "${WORK}/regions"
     [ "$(wc -c < "$copy" | tr -d ' ')" = "$len" ] || { echo "ERROR: ${name}: a masked region ends past the chromosome" >&2; exit 1; }
     masked=$(refget_of "$copy")
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$acc" "$len" "$refget" "$md5" "$no_alt" "$masked"
