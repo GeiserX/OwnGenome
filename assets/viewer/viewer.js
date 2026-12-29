@@ -185,17 +185,57 @@
       root.dataset.pgpPending = text;
     }
     say(note);
+    let transientErrors = 0;
+    function stopWith(msg) {
+      say(msg);
+      delete root.dataset.pgpPending;
+      root.dataset.pgpStatus = "error";
+    }
     function again() {
       window.setTimeout(async function () {
         let cfg;
         try {
           const resp = await fetch("config.json", { cache: "no-store" });
           if (!resp.ok) {
+            if (resp.status === 401 || resp.status === 403) {
+              stopWith("Session expired. Reload the page to sign in again.");
+              return;
+            }
+            if (
+              resp.status >= 400 &&
+              resp.status < 500 &&
+              resp.status !== 408 &&
+              resp.status !== 429
+            ) {
+              const why = (await resp.text()).trim();
+              stopWith(
+                why ||
+                  "The viewer could not reload its configuration (" +
+                    resp.status +
+                    "). Reload the page."
+              );
+              return;
+            }
+            if (++transientErrors >= 5) {
+              stopWith(
+                "Could not reach the viewer (" +
+                  resp.status +
+                  "). Reload the page to try again."
+              );
+              return;
+            }
             again();
             return;
           }
           cfg = await resp.json();
+          transientErrors = 0;
         } catch (e) {
+          if (++transientErrors >= 5) {
+            stopWith(
+              "Lost connection to the viewer. Reload the page to try again."
+            );
+            return;
+          }
           again();
           return;
         }

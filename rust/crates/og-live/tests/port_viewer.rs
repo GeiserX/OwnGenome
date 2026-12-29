@@ -3250,3 +3250,134 @@ fn the_page_adds_the_reads_when_their_index_is_ready() {
         "every request of the page was served:\n{all}"
     );
 }
+
+/// Through the live site's HTTP routes, swapping the BAM to a symlink outside
+/// the run root makes both the reads URL and its index URL answer 404 (never
+/// leaking the outside file), and an outside `.bai` symlink beside the BAM is
+/// never opened for stale-sidecar comparison.
+#[test]
+fn live_viewer_route_refuses_swapped_reads_link_and_outside_bai_link() {
+    use std::os::unix::fs::symlink;
+    let _shared = shared_builds();
+    let scratch = Scratch::new(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "viewer-live-reads-confined",
+    );
+    let gd = scratch.path().join("genome");
+    let out = scratch.path().join("outside");
+    fs::create_dir_all(&out).unwrap();
+    let (fa, _) = make_sample(&gd);
+    let igv = fake_igv(scratch.path());
+    let cache = scratch.path().join("cache");
+    fs::create_dir_all(&cache).unwrap();
+    og_live::viewer::reads::set_cache_dir(&cache);
+
+    let bam = gd.join("S/aligned/S_sorted.bam");
+    let bai = gd.join("S/aligned/S_sorted.bam.bai");
+    let original_bam = fs::read(&bam).unwrap();
+    let _ = fs::remove_file(&bai);
+
+    let live = live_site(&gd, &fa, &igv);
+    let (url, index_url) = {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let (code, _, body) = get(live.port(), "GET", "/runs/S/viewer/config.json", &[]);
+            assert_eq!(code, 200, "config.json: {}", String::from_utf8_lossy(&body));
+            let text = String::from_utf8_lossy(&body).into_owned();
+            let mut found = None;
+            for part in text.split("\"type\": \"alignment\"") {
+                if let Some(u_start) = part.find("\"url\": \"") {
+                    let rest = &part[u_start + 8..];
+                    let u_val = rest.split('"').next().unwrap();
+                    if u_val.ends_with("S_sorted.bam")
+                        && let Some(i_start) = part.find("\"indexURL\": \"")
+                    {
+                        let irest = &part[i_start + 13..];
+                        let i_val = irest.split('"').next().unwrap();
+                        found = Some((
+                            format!("/runs/S/viewer/{u_val}"),
+                            format!("/runs/S/viewer/{i_val}"),
+                        ));
+                    }
+                }
+            }
+            if let Some(pair) = found {
+                break pair;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "reads track never became ready: {text}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+
+    // Sanity: both work before the swap.
+    let (code, _, body) = get(live.port(), "GET", &url, &[("Range", "bytes=0-15")]);
+    assert_eq!(code, 206, "reads range before swap");
+    assert_eq!(body, original_bam[..16]);
+    let (code, _, _) = get(live.port(), "GET", &index_url, &[]);
+    assert_eq!(code, 200, "reads index before swap");
+
+    // Swap the BAM to a symlink pointing outside the root.
+    let secret = out.join("secret.bam");
+    fs::write(&secret, b"OUTSIDE_SECRET_READS_DATA").unwrap();
+    let link_tmp = scratch.path().join("bam-link");
+    symlink(&secret, &link_tmp).unwrap();
+    fs::rename(&link_tmp, &bam).unwrap();
+
+    let (code, _, body) = get(live.port(), "GET", &url, &[("Range", "bytes=0-15")]);
+    assert_eq!(code, 404, "swapped BAM link must answer 404, got {code}");
+    assert!(
+        !body.windows(6).any(|w| w == b"SECRET"),
+        "outside bytes leaked"
+    );
+    let (code, _, body) = get(live.port(), "GET", &index_url, &[]);
+    assert_eq!(
+        code,
+        404,
+        "swapped BAM link index must answer 404, got {code}: {}",
+        String::from_utf8_lossy(&body)
+    );
+
+    // Restore the BAM, and place a stale `.bai` symlink pointing outside the root.
+    // Build a valid `.bai` with 0 reads (different counts) in `out/foreign.bai`.
+    let restored_tmp = gd.join("S/aligned/.restore.bam");
+    fs::write(&restored_tmp, &original_bam).unwrap();
+    fs::rename(&restored_tmp, &bam).unwrap();
+    let foreign_bai = out.join("foreign.bai");
+    let mut stale_bytes = Vec::new();
+    stale_bytes.extend_from_slice(b"BAI\x01");
+    stale_bytes.extend_from_slice(&1u32.to_le_bytes()); // 1 ref
+    stale_bytes.extend_from_slice(&1u32.to_le_bytes()); // 1 bin (pseudo-bin 37450)
+    stale_bytes.extend_from_slice(&37450u32.to_le_bytes());
+    stale_bytes.extend_from_slice(&2u32.to_le_bytes()); // 2 chunks
+    stale_bytes.extend_from_slice(&0u64.to_le_bytes());
+    stale_bytes.extend_from_slice(&0u64.to_le_bytes());
+    stale_bytes.extend_from_slice(&999u64.to_le_bytes()); // bogus mapped count
+    stale_bytes.extend_from_slice(&0u64.to_le_bytes());
+    stale_bytes.extend_from_slice(&0u32.to_le_bytes()); // 0 linear intervals
+    fs::write(&foreign_bai, &stale_bytes).unwrap();
+    symlink(&foreign_bai, &bai).unwrap();
+
+    // Wait for the restored BAM's index and check config.json: the outside
+    // `.bai` symlink must never be opened, so no stale-sidecar note appears.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let body_text = loop {
+        let (code, _, body) = get(live.port(), "GET", "/runs/S/viewer/config.json", &[]);
+        assert_eq!(code, 200);
+        let t = String::from_utf8_lossy(&body).into_owned();
+        if t.contains("\"type\": \"alignment\"") {
+            break t;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "restored BAM not ready: {t}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(
+        !body_text.contains("does not match it"),
+        "outside .bai symlink was opened and compared: {body_text}"
+    );
+}
