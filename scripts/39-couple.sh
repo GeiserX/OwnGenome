@@ -184,7 +184,9 @@ if [ -f "${OUT}/relationships.tsv" ] && [ -f "${OUT}/members.tsv" ]; then
   ARGS+=(--relationships "${OUT_C}/relationships.tsv" --members "${OUT_C}/members.tsv")
   echo "Relatedness: ${OUT}/relationships.tsv (step 38)"
 else
-  echo "No relationships.tsv in ${OUT}: the partners' relatedness is not measured (run step 38 first)."
+  MISSING=relationships.tsv
+  [ ! -f "${OUT}/relationships.tsv" ] || MISSING=members.tsv
+  echo "No ${MISSING} in ${OUT}: the partners' relatedness is not measured (run step 38 first)."
 fi
 
 mkdir -p "$OUT"

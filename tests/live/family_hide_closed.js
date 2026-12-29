@@ -164,6 +164,10 @@ async function closedChecks(core, label) {
     !shows(p.text, 'DEMO-003').length && !shows(p.text, 'DEMO-005').length, shows(p.text, 'DEMO-003').concat(shows(p.text, 'DEMO-005'))]);
   ok.push(['closed: no trio heading, count or row button (' + label + ')',
     !p.headings.some((h) => /De novo|Compound-het/.test(h)) && !/Show all|more rows/.test(p.text), p.headings]);
+  // The couple with DEMO-003 keeps its names only: not the relatedness, which is measured from his sample.
+  ok.push(['closed: the couple\'s line and the family view give no relatedness (' + label + ')',
+    p.main.querySelectorAll('[data-couple]').length === 1 && !/relatedness 0\.13|third degree/i.test(p.text) &&
+    d.state.couples.length === 1 && d.state.couples[0].relatedness === undefined, JSON.stringify(d.state && d.state.couples)]);
   // The page with the rows and the page without any row are the same: nothing on it says a row is there.
   const empty = load(core, files(NONE, true));
   await settle(empty);
