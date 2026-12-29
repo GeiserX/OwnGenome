@@ -2361,6 +2361,13 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
         "CYP3A5: a strong CYP3A inhibitor (ketoconazole) changes the reported column to a note"
     );
     assert!(
+        sec.contains(
+            "WARNING: CYP3A5 genotype phenotype Poor Metabolizer; on ketoconazole (strong CYP3A inhibitor, FDA class)."
+        ) && !sec.contains("CYP3A5 inhibitor)")
+            && !sec.contains("CYP3A4 inhibitor)"),
+        "CYP3A5: the FDA strength is the CYP3A pathway's, not the isozyme's: {sec}"
+    );
+    assert!(
         !sec.contains("can lower CYP3A5 activity") && sec.contains("can lower CYP2C9 activity"),
         "CYP3A5 *3/*3 (poor metabolizer): no line says the inhibitor can lower its activity; CYP2C9 keeps it"
     );
@@ -2381,7 +2388,7 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
     // name the isozyme or the pathway).
     assert!(
         section(&r.rec).contains(
-            "on lopinavir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat), ritonavir (strong CYP3A"
+            "on lopinavir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat, FDA class), ritonavir (strong CYP3A inhibitor, FDA class)"
         ),
         "{}",
         section(&r.rec)
@@ -2389,7 +2396,7 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
     let r = run_report(&work, "PHENOELVITEGRAVIR", &rep, &meds("elvitegravir\n"));
     assert!(
         section(&r.rec).contains(
-            "elvitegravir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat)"
+            "elvitegravir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat, FDA class)"
         ) && !section(&r.rec).contains("elvitegravir (strong CYP3A5 inhibitor)"),
         "elvitegravir alone is no strong CYP3A5 inhibitor: {}",
         section(&r.rec)
