@@ -914,6 +914,18 @@ fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
             false,
         ),
         (
+            "the file of a row's variable, named by cache_at",
+            "29",
+            format!("cache_at BAM \"$PON_USED\"\n{head}samtools view \"$BAM\"\n"),
+            false,
+        ),
+        (
+            "a cache_at of a variable that no row has",
+            "29",
+            format!("cache_at OTHER \"$PON_USED\"\n{head}"),
+            true,
+        ),
+        (
             "a presence test",
             "29",
             format!("{head}[ -f \"$CLINVAR\" ] || exit 1\n"),
