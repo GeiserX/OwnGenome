@@ -1742,7 +1742,7 @@ const JOURNAL: [(&str, &str, &str); 10] = [
     (
         "origins",
         "Origins",
-        "Which reference groups do I resemble? Which lineages do I carry?",
+        "Which reference groups and lineages do I match?",
     ),
     (
         "traits",
