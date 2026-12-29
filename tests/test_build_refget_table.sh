@@ -9,6 +9,7 @@
 #   - an md5 tool that fails stops the run, and OUT is not written;
 #   - so does an openssl or a base64 that fails, on the sequence, on the analysis
 #     set's copy or on its masked copy;
+#   - so does an awk that fails on the list of masked regions;
 #   - with working tools, OUT holds chr21's row and no staging file is left;
 #   - the row's identifiers are those of the sequence, of the analysis set's copy
 #     (N at its first base here) and of that copy with the listed region masked;
@@ -86,6 +87,18 @@ FAKE
   done
   rm "${WORK}/failing/$t"
 done
+
+cat > "${WORK}/failing/awk" <<FAKE
+#!/usr/bin/env bash
+case "\${*: -1}" in */masked.bed) echo x >> "\$CALLS"; exit 1 ;; esac
+exec "$(command -v awk)" "\$@"
+FAKE
+chmod +x "${WORK}/failing/awk"
+rm -f "${WORK}/calls"
+rc=0; CHROMS=21 CALLS="${WORK}/calls" PATH="${WORK}/failing:${WORK}/bin:$PATH" bash "$SCRIPT" "${WORK}/bad.tsv" >/dev/null 2>&1 || rc=$?
+[ -s "${WORK}/calls" ] || fail "the script did not read the masked regions with the failing awk"
+[ "$rc" -ne 0 ] && [ ! -e "${WORK}/bad.tsv" ] || fail "an awk that failed on the masked regions still wrote the table: $(tail -1 "${WORK}/bad.tsv")"
+rm "${WORK}/failing/awk"
 
 CHROMS=21 PATH="${WORK}/bin:$PATH" bash "$SCRIPT" "${WORK}/ok.tsv" >/dev/null
 row=$(awk -F'\t' '$1 == "chr21"' "${WORK}/ok.tsv"); [ -n "$row" ] || fail "no chr21 row"
