@@ -83,7 +83,7 @@ options:
   --igv-js FILE      igv.min.js (required)
   --assets DIR       the folder with the viewer's index.html and viewer.js
                      (required)
-  --reads BAM|CRAM   the reads, with their .bai or .crai beside them
+  --reads BAM|CRAM   the reads (the viewer builds its own index)
   --vcf VCF          the small-variant VCF
   --sv-vcf VCF       the structural-variant VCF
   --locus LOCUS      where it opens: chr17, chr17:43045000 or
@@ -572,11 +572,16 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
 
 /// The VCF at `vcf` as it is now: its generation, its size, and its index.
 pub fn vcf_index(vcf: &Path) -> io::Result<(String, u64, Index)> {
+    vcf_index_within(vcf, &[])
+}
+
+/// [`vcf_index`], confining every open of `vcf` inside `roots` when non-empty.
+pub fn vcf_index_within(vcf: &Path, roots: &[&Path]) -> io::Result<(String, u64, Index)> {
     // An unsettled build is tried again, up to 3 times in all, so a config
     // made just after a write names the file's new generation.
     let mut tries = 0;
     loop {
-        let o = open_vcf(vcf)?;
+        let o = open_vcf_within(vcf, roots)?;
         let b = build_of_open(vcf, &o);
         tries += 1;
         if tries < 3 && matches!(b.index, Index::Unsettled(_)) {
@@ -1058,7 +1063,7 @@ pub fn build_config_within(
         let label = format!("{sample} {name}");
         let fname = file_name(&at);
         let opened = if index_vcfs {
-            vcf_index(&at)
+            vcf_index_within(&at, roots)
         } else {
             Ok((String::new(), 0, Index::Unsettled(String::new())))
         };
