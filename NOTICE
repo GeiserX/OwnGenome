@@ -107,6 +107,11 @@ tests/fixtures/consumer_export/sites.tsv.gz
     licence (assets/licences/23andme2vcf-LICENSE.txt); NCBI dbSNP b157, no
     restriction on use (tests/fixtures/consumer_export/README.md).
 
+rust/crates/og-steps/src/sv/pangenie_biallelic.rs
+    Ported from pipelines/run-from-callset/scripts/convert-to-biallelic.py in
+    PanGenie (https://github.com/eblerjana/pangenie), Copyright (c) 2020
+    Jana Ebler, MIT licence (assets/licences/PanGenie-LICENSE.txt).
+
 tests/parity/inputs/str-catalog/STRchive-disease-loci-v2.28.0.hg38.expansionhunter.json.gz
 tests/parity/inputs/str-catalog/STRchive-loci-v2.28.0.json.gz
     STRchive v2.28.0 release files (Hiatt et al. 2025,
