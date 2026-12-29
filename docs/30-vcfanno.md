@@ -10,7 +10,7 @@ vcfanno annotates in a single streaming pass per database, making it much faster
 
 ## Prerequisites
 
-- VEP-annotated VCF from step 13 (`${SAMPLE}_vep.vcf.gz`). A plain `${SAMPLE}_vep.vcf`, which earlier versions of step 13 wrote, also works: this step makes the compressed file from it. When both files are there, they must hold the same calls and annotation. If they do not, the step stops, because no file time can show which one is right. Move the wrong one away and run the step again.
+- VEP-annotated VCF from step 13 (`${SAMPLE}_vep.vcf.gz`). A plain `${SAMPLE}_vep.vcf`, which earlier versions of step 13 wrote, also works: this step makes the compressed file from it. When both files are there, they must hold the same: every column of every record, and the header line that gives the order of the `CSQ` fields. The other header lines are not compared, because they name the programs that wrote the file. If the files differ, or if the compressed one is damaged, the step stops, because no file time can show which one is right. Move the wrong one away and run the step again.
 - One or more annotation databases in `${GENOME_DIR}/annotations/` (all optional)
 
 See [docs/00-reference-setup.md](00-reference-setup.md) for download instructions.
@@ -68,7 +68,7 @@ export GENOME_DIR=/path/to/your/data
 
 ## When the step runs again
 
-The step keeps a finished result only when it was made from the same VEP output and the same score tables. When you install, remove or replace a table or its index, the next run annotates again. The time of the VEP file and of its index does not count: each run makes the index again and replaces the one that is there only when it is another one.
+The step keeps a finished result only when it was made from the same VEP output and the same score tables. When you install, remove or replace a table or its index, the next run annotates again. The time of the VEP file and of its index does not count: each run makes the index again and replaces the one that is there only when that is another one or is damaged.
 
 - **On a disk where og keeps checksums from run to run**, the receipt beside the result (an `.ogkey` file) holds the checksum of every file. og reads each table whole the first time. The step says so and prints the total size, because this can take long. Later runs do not read an unchanged table again.
 - **On other disks, such as a network share**, reading up to 175 GB in every run only to skip would cost more than it saves. There the `.run` record names each table and its index with the size, the time and the first and last MiB. The step then prints "Score tables not read again". It does not see a table that changed only in the middle and kept its size and time. When only some tables are on such a disk, the record decides for all of them.
