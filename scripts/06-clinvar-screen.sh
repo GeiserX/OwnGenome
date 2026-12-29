@@ -390,7 +390,9 @@ fi
 # reviewed record ClinVar holds for the whole allele. bcftools norm -m +any joins
 # only records at the same position, so og clinvar join-adjacent builds, for
 # each pair of neighbours that can be one allele (the second starts at most 10
-# bases after the first ends, same phase set and GT, or the same unphased GT),
+# bases after the first ends, with the same phase set and GT, the same unphased
+# GT, or one of them a complete hom alt; or their REF spans overlap, both are
+# surely on one copy and they change different bases),
 # the allele from the first part's start to the second part's end, with the
 # reference bases between the parts read from the reference, left-aligned the
 # way ClinVar is. The candidates matched below are the split calls plus these.
