@@ -1,0 +1,4 @@
+# Intentional expectations after records that share only a padding base are joined.
+clinvar-join-adjacent	build-synthetic	stdout	a pair whose REF spans overlap and whose changes do not touch now gives its combined allele, when both parts are surely on one copy and no third call changes the span: 71 records more, every earlier record unchanged
+clinvar-join-adjacent	finish	stdout	finish writes its records lowest POS first: the fixture lists the candidate at 137 after three at 303 (same records)
+clinvar-join-adjacent	prepare-synthetic	stdout	a pair whose REF spans overlap now writes a candidate (REF is N over both REFs and one base on each side, ALT a lone N): 143 more, every earlier candidate unchanged
