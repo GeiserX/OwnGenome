@@ -1343,6 +1343,14 @@ fn a_change_to_printed_text_that_something_reads_needs_a_raise() {
         ("say() {\n  echo OLD\n}\nX=\"it's $(say)\"", true),
         ("say() {\n  echo OLD\n}\nX=\"$(tool \"a # it's\") $(say)\"", true),
         ("say() {\n  echo OLD\n}\ntool 'a' $(say) 'b'", true),
+        // Quotes and `#` follow other rules in these.
+        ("say() {\n  echo OLD\n}\ntool $'it\\'s' \"$(say)\" 'tail'", true),
+        ("say() {\n  echo OLD\n}\ntool ${x:- # $(say)}", true),
+        // Stderr that goes where the output goes.
+        ("say() {\n  echo OLD\n}\nboth() {\n  say 2>&1 >&2\n}\nX=$(both)", true),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say >&2\n}\nX=$(both 2>&1)", true),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say >&2\n}\nboth |& sort > out.txt", true),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say 2>out.txt >&2\n}\nX=$(both)", true),
         // The output of the call goes on, whatever else is sent away.
         ("say() {\n  echo OLD\n}\nboth() {\n  say 2>/dev/null\n}\nX=$(both)", true),
         ("say() {\n  echo OLD\n}\nboth() {\n  say $(tool >&2)\n}\nX=$(both)", true),
@@ -1367,6 +1375,7 @@ fn a_change_to_printed_text_that_something_reads_needs_a_raise() {
         ("say() {\n  echo OLD\n}\ntool \"\\$(say) \\`say\\`\"\nsay", false),
         ("say() {\n  echo OLD\n}\ntool  # not $(say)\nsay", false),
         // The call itself sends its output away.
+        ("say() {\n  echo OLD\n}\nboth() {\n  say >/dev/null 2>&1\n}\nX=$(both 2>&1)", false),
         (
             "say() {\n  echo OLD\n}\nboth() { say >&2; }\nX=$(both)",
             false,
