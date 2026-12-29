@@ -30,7 +30,7 @@
 //! out, as before; the comparison itself has no error to hide.
 
 use super::group_c::Others;
-use super::model::{Section, State, Summary};
+use super::model::{RunStatus, Section, State, Summary};
 use super::sections::Data;
 use super::{Folder, Input, declared, group_b, post_c, qc_declared, read_a, read_c, scan, time};
 use og_runlog::{delta, files};
@@ -251,7 +251,11 @@ pub(super) fn collect_folder(input: &Input, folder: Folder) -> Result<Value, Str
         folder.run.as_ref(),
         selected.as_mut(),
     );
-    let not_run = not_run(&sections, selected.as_deref().unwrap_or_default());
+    let not_run = not_run(
+        &sections,
+        selected.as_deref().unwrap_or_default(),
+        folder.run.as_ref(),
+    );
     let not_assessed = not_assessed(&sections, array);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -616,9 +620,14 @@ fn long_read_skips(
     }
 }
 
+/// The steps whose section has no result, each with why: " (step N failed)",
+/// " (selected, no result)" for one the run selected (`selected`, section
+/// keys), and " (skipped: why)" for one the last run skipped, with the
+/// reason `run_status.tsv` gives.
+///
 /// Unreadable results are gaps even on derived sections without a step.
 /// Never copy the file diagnostic into the list (it can contain a path).
-fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
+fn not_run(sections: &[Section], selected: &[&str], run: Option<&RunStatus>) -> Vec<String> {
     sections
         .iter()
         .filter_map(|s| {
@@ -633,6 +642,8 @@ fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
                         format!("{title} ({why})")
                     } else if selected.contains(&s.spec.key) {
                         format!("{title} ({})", super::sections::SELECTED_NO_RESULT)
+                    } else if let Some(why) = skip_reason(run, s.spec.step) {
+                        format!("{title} (skipped: {why})")
                     } else {
                         title.to_owned()
                     },
@@ -640,6 +651,16 @@ fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Why the last run skipped `step`: the text in brackets of its
+/// `skipped (...)` row in `run_status.tsv`.
+fn skip_reason<'a>(run: Option<&'a RunStatus>, step: &str) -> Option<&'a str> {
+    run?.steps
+        .get(step)?
+        .strip_prefix("skipped (")?
+        .strip_suffix(')')
+        .filter(|why| !why.is_empty())
 }
 
 /// What no step assessed for this sample; `array` when the sample VCF is a
