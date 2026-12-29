@@ -3974,7 +3974,7 @@ mod tests {
         assert_eq!(failures, 1, "{out}");
 
         // Both present: Path C, no failure.
-        put(&g.join("s1/vcf/s1.vcf.gz.tbi"), b"tbi");
+        put(&g.join("s1/vcf/s1.vcf.gz.tbi"), b"tbi"); // index-gate: not-an-open
         let (out, failures) = sample_output(&c, None);
         assert!(out.contains("Path C"), "{out}");
         assert_eq!(failures, 0, "{out}");
@@ -4011,7 +4011,7 @@ mod tests {
         let d = scratch("spot-missing");
         let g = d.0.join("genome");
         put(&g.join("s1/vcf/s1.vcf.gz"), b"vcf");
-        put(&g.join("s1/vcf/s1.vcf.gz.tbi"), b"tbi");
+        put(&g.join("s1/vcf/s1.vcf.gz.tbi"), b"tbi"); // index-gate: not-an-open
         let engine = fake_engine(&d.0);
         let c = check(&g, "s1", &[("CONTAINER_ENGINE", &engine)]);
         let (out, _) = sample_output(&c, None);
