@@ -678,29 +678,38 @@ const BESIDE_GENE_BP: u64 = 5_000;
 
 /// The rsIDs of a position, from the tables (`row`) and the sample's annotated
 /// variants there, and whether these are all: not when an annotated variant
-/// has no rsID, or when no file could say. With secondary findings off the
-/// annotated VCF is not read, so the answer never depends on it.
+/// has no rsID, or when no file could say. Then whether an indel is called
+/// there that no annotated record read here has: step 13 can write it at
+/// another position, under an rsID that is not in the list. With secondary
+/// findings off the annotated VCF is not read, so the answer never depends on
+/// it.
 fn position_rsids(
     row: Option<&resolve::Row>,
     inp: &Inputs,
     hide: bool,
-) -> Result<(Vec<String>, bool), Error> {
+) -> Result<(Vec<String>, bool, bool), Error> {
     let mut ids: Vec<String> = row.and_then(|row| row.rsid.clone()).into_iter().collect();
     let mut all = !ids.is_empty();
-    if let (Some(row), Some(path), false) = (row, &inp.annotated, hide) {
-        let shown = inp.annotated_name.as_deref().unwrap_or(path);
-        let chrom = query::norm_chrom(&row.chrom);
-        let span = Span {
-            chrom: &chrom,
-            start: row.start,
-            end: row.end,
-        };
-        // `answer` reads the same region again and gives its notes.
-        let ann = vcf::read(path, shown, span, &mut io::sink())?;
+    let Some(row) = row else {
+        return Ok((ids, all, false));
+    };
+    let chrom = query::norm_chrom(&row.chrom);
+    let span = Span {
+        chrom: &chrom,
+        start: row.start,
+        end: row.end,
+    };
+    // `answer` reads the same regions again and gives their notes.
+    let read = |path: &str, name: &Option<String>| {
+        vcf::read(path, name.as_deref().unwrap_or(path), span, &mut io::sink())
+    };
+    let mut ann = None;
+    if let (Some(path), false) = (&inp.annotated, hide) {
+        let region = read(path, &inp.annotated_name)?;
         all = true;
-        for r in &ann.records {
+        for r in &region.records {
             let own: Vec<String> = r
-                .ids(&ann.csq)
+                .ids(&region.csq)
                 .iter()
                 .map(|id| text::lower(id))
                 .filter(|id| query::is_rsid(id))
@@ -712,8 +721,11 @@ fn position_rsids(
                 }
             }
         }
+        ann = Some(region);
     }
-    Ok((ids, all))
+    let gvcf = read(inp.gvcf.as_deref().unwrap_or_default(), &inp.gvcf_name)?;
+    let moved = report::unmatched_indel(&gvcf, ann.as_ref())?;
+    Ok((ids, all, moved))
 }
 
 /// The lines for one query, which the tables resolved to `found`. With
@@ -768,8 +780,8 @@ fn why_not(
         (Some(why), Query::Gene(gene)) => why.gene(gene),
         (Some(why), Query::Rsid(rsid)) => why.rsid(rsid, true),
         (Some(why), Query::Site(..)) => {
-            let (rsids, all) = position_rsids(rows.first(), inp, hide)?;
-            why.position(&rsids, all)
+            let (rsids, all, moved) = position_rsids(rows.first(), inp, hide)?;
+            why.position(&rsids, all, moved)
         }
     };
     if let (Err(e), Query::Rsid(_)) = (&found, &parsed) {

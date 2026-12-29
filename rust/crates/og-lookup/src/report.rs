@@ -313,6 +313,35 @@ fn site_why(a: &Ask, chrom: &str, pos: u64, out: &mut String) -> Result<(), Erro
     }
 }
 
+/// Whether `gvcf` calls an insertion or a deletion that no record of `ann` has
+/// at the same position, both read for one site. A call that is held back
+/// counts too: a step can still name it.
+pub fn unmatched_indel(gvcf: &Region, ann: Option<&Region>) -> Result<bool, Error> {
+    let annotated: BTreeSet<_> = ann
+        .iter()
+        .flat_map(|ann| &ann.records)
+        .flat_map(|r| {
+            let alts = r.real_alts().into_iter();
+            alts.map(|alt| trimmed(r.pos, &r.ref_, alt))
+        })
+        .collect();
+    for r in &gvcf.records {
+        if r.is_block() {
+            continue;
+        }
+        let (real, (genotype, _)) = (r.real_alts(), r.gt()?);
+        for (n, alt) in (1..).zip(&r.alts) {
+            if genotype.contains(&Some(n)) && real.contains(&alt.as_str()) {
+                let allele = trimmed(r.pos, &r.ref_, alt);
+                if allele.1.len() != allele.2.len() && !annotated.contains(&allele) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The class of each annotated variant over a site. "Its class" is only said
 /// of the one allele that the genotype file calls there: any other annotated
 /// record is named with its own alleles, because it can be another variant
