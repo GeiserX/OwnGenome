@@ -830,7 +830,7 @@ pub fn prepare_reads(live: &Live) {
         let ok = in_run(live, &d);
         if let Some(reads) = viewer::sample_files(&d, &name).reads.filter(|p| ok(p)) {
             let at = std::path::absolute(&reads).unwrap_or(reads);
-            viewer::reads::prepare(&at);
+            viewer::reads::prepare_within(&at, &[&live.root, &d]);
         }
     }
 }
@@ -860,7 +860,7 @@ fn run_config(
         })
     };
     let fasta = live.cfg.viewer_fasta.clone().unwrap_or_default();
-    let cfg = viewer::build_config_with(
+    let cfg = viewer::build_config_within(
         run,
         &fasta,
         keep(sfiles.reads).as_deref(),
@@ -868,6 +868,7 @@ fn run_config(
         keep_vcf(sfiles.sv_vcf).as_deref(),
         None,
         index_vcfs,
+        &[&live.root, d],
     )?;
     let mut files: Vec<Option<viewer::Served>> = cfg
         .files
@@ -989,7 +990,12 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
         if let viewer::Served::File(p) = f {
             return viewer_file(req, data, open_data(live, &d, &files, p));
         }
-        return match viewer::open_slot(f, generation.as_deref(), req.header("range")) {
+        return match viewer::open_slot_within(
+            f,
+            generation.as_deref(),
+            req.header("range"),
+            &[&live.root, &d],
+        ) {
             Ok(mut b) => viewer_part(req, data, &mut b.reader, b.size),
             Err((code, why)) => viewer_send(req, code, TEXT, format!("{why}\n").as_bytes()),
         };

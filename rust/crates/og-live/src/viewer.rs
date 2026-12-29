@@ -403,11 +403,33 @@ struct Opened {
 /// Opens `vcf`, then checks that the path still names the file it opened:
 /// a VCF replaced between the open and that check is opened again, at most
 /// three times.
+fn open_confined(path: &Path, roots: &[&Path]) -> io::Result<(File, fs::Metadata)> {
+    if roots.is_empty() {
+        og_io::confined::open_regular(path)
+    } else {
+        og_io::confined::open_within(path, roots)
+    }
+}
+
 fn open_vcf(vcf: &Path) -> io::Result<Opened> {
+    open_vcf_within(vcf, &[])
+}
+
+fn open_vcf_within(vcf: &Path, roots: &[&Path]) -> io::Result<Opened> {
     for _ in 0..3 {
-        let file = File::open(vcf)?;
-        let key = key(&file.metadata()?);
-        let now = fs::metadata(vcf)?;
+        let (file, meta) = if roots.is_empty() {
+            let f = File::open(vcf)?;
+            let m = f.metadata()?;
+            (f, m)
+        } else {
+            og_io::confined::open_within(vcf, roots)?
+        };
+        let key = key(&meta);
+        let now = if roots.is_empty() {
+            fs::metadata(vcf)?
+        } else {
+            og_io::confined::open_within(vcf, roots)?.1
+        };
         if [now.dev() as i64, now.ino() as i64] == key.0[..2] {
             return Ok(Opened { file, key });
         }
@@ -730,14 +752,28 @@ pub fn open_slot(
     generation: Option<&str>,
     range: Option<&str>,
 ) -> Result<Body, (u16, &'static str)> {
+    open_slot_within(f, generation, range, &[])
+}
+
+/// [`open_slot`], confining every open of the served file inside `roots`
+/// when non-empty (used by the live site so a path swapped to an outside
+/// symlink after config generation is refused with 404).
+pub fn open_slot_within(
+    f: &Served,
+    generation: Option<&str>,
+    range: Option<&str>,
+    roots: &[&Path],
+) -> Result<Body, (u16, &'static str)> {
     if let Served::Reads(p) | Served::ReadsIndex(p) = f {
-        return open_reads(f, p, generation);
+        return open_reads_within(f, p, generation, roots);
     }
     let (Served::Vcf(vcf) | Served::PrivateTbi(vcf)) = f else {
         return Err((404, "not found"));
     };
-    let o = open_vcf(vcf).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => (404, "not found"),
+    let o = open_vcf_within(vcf, roots).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput => {
+            (404, "not found")
+        }
         _ => (503, UNSETTLED),
     })?;
     let size = o.key.size();
@@ -777,15 +813,22 @@ pub fn open_slot(
     }
 }
 
-/// [`open_slot`] of the reads `p` or of their index.
-fn open_reads(f: &Served, p: &Path, generation: Option<&str>) -> Result<Body, (u16, &'static str)> {
+/// [`open_slot_within`] of the reads `p` or of their index.
+fn open_reads_within(
+    f: &Served,
+    p: &Path,
+    generation: Option<&str>,
+    roots: &[&Path],
+) -> Result<Body, (u16, &'static str)> {
     let gone = |e: io::Error| match e.kind() {
-        io::ErrorKind::NotFound => (404, "not found"),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput => {
+            (404, "not found")
+        }
         _ => (503, UNSETTLED_READS),
     };
     if matches!(f, Served::Reads(_)) {
-        let file = File::open(p).map_err(gone)?;
-        let k = key(&file.metadata().map_err(gone)?);
+        let (file, meta) = open_confined(p, roots).map_err(gone)?;
+        let k = key(&meta);
         if generation != Some(reads::generation(&k).as_str()) {
             return Err((409, STALE_READS));
         }
@@ -795,7 +838,7 @@ fn open_reads(f: &Served, p: &Path, generation: Option<&str>) -> Result<Body, (u
         });
     }
     // A data request never starts a build: the config request does.
-    let (k, state) = reads::peek(p).map_err(gone)?;
+    let (k, state) = reads::peek_within(p, roots).map_err(gone)?;
     if generation != Some(reads::generation(&k).as_str()) {
         return Err((409, STALE_READS));
     }
@@ -905,6 +948,22 @@ pub fn build_config_with(
     locus: Option<&str>,
     index_vcfs: bool,
 ) -> Result<Config, String> {
+    build_config_within(sample, fasta, reads, vcf, sv_vcf, locus, index_vcfs, &[])
+}
+
+/// [`build_config_with`], confining every open of the sample's reads and
+/// sidecars inside `roots` when non-empty.
+#[allow(clippy::too_many_arguments)]
+pub fn build_config_within(
+    sample: &str,
+    fasta: &Path,
+    reads: Option<&Path>,
+    vcf: Option<&Path>,
+    sv_vcf: Option<&Path>,
+    locus: Option<&str>,
+    index_vcfs: bool,
+    roots: &[&Path],
+) -> Result<Config, String> {
     let inputs = Inputs {
         sample: sample.to_owned(),
         fasta: fasta.to_owned(),
@@ -956,7 +1015,7 @@ pub fn build_config_with(
         let at = file(reads).path().to_owned();
         let label = format!("{sample} reads");
         let fname = file_name(&at);
-        let state = reads::state(&at);
+        let state = reads::state_within(&at, roots);
         let g = state
             .as_ref()
             .map(|(k, _)| reads::generation(k))
@@ -977,7 +1036,7 @@ pub fn build_config_with(
                 notes.push(format!("{label} are not shown: {why}."));
             }
             Ok((_, reads::State::Ready(built))) => {
-                if let Some(side) = reads::stale_sidecar(&at, &built) {
+                if let Some(side) = reads::stale_sidecar_within(&at, &built, roots) {
                     notes.push(format!(
                         "The index file beside {fname} ({side}) does not match it (it may be \
                          stale); OwnGenome built its own."

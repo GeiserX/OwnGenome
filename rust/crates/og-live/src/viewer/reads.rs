@@ -66,9 +66,21 @@ pub enum State {
     Refused(&'static str),
 }
 
+/// Opens `path` as a regular file, confined inside every folder of `roots`
+/// when `roots` is non-empty.
+fn open_confined(path: &Path, roots: &[PathBuf]) -> io::Result<(File, fs::Metadata)> {
+    if roots.is_empty() {
+        og_io::confined::open_regular(path)
+    } else {
+        let rs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+        og_io::confined::open_within(path, &rs)
+    }
+}
+
 /// A build of one version of one reads file.
 struct Job {
     reads: PathBuf,
+    roots: Vec<PathBuf>,
     key: Key,
     done: AtomicU64,
     refused: Mutex<Option<&'static str>>,
@@ -122,6 +134,11 @@ pub(super) fn generation(k: &Key) -> String {
 /// there is one, or one is running.
 pub fn prepare(reads: &Path) {
     let _ = state(reads);
+}
+
+/// [`prepare`], confining every open of `reads` inside `roots`.
+pub fn prepare_within(reads: &Path, roots: &[&Path]) {
+    let _ = state_within(reads, roots);
 }
 
 /// The generation of `reads` as the file is now.
@@ -202,7 +219,13 @@ pub fn index_builds(reads: &Path) -> u64 {
 /// The key of `reads` as it is now, and what the viewer can send for that
 /// version. Starts its build when there is no index for it yet.
 pub(super) fn state(reads: &Path) -> io::Result<(Key, State)> {
-    let k = key(&File::open(reads)?.metadata()?);
+    state_within(reads, &[])
+}
+
+/// [`state`], confining every open of `reads` inside `roots` when non-empty.
+pub(super) fn state_within(reads: &Path, roots: &[&Path]) -> io::Result<(Key, State)> {
+    let roots_vec: Vec<PathBuf> = roots.iter().map(|r| r.to_path_buf()).collect();
+    let k = key(&open_confined(reads, &roots_vec)?.1);
     let dir = match cache_dir() {
         Ok(d) => d,
         Err(why) => return Ok((k, State::Refused(why))),
@@ -235,6 +258,7 @@ pub(super) fn state(reads: &Path) -> io::Result<(Key, State)> {
     jobs.retain(|j| j.reads != reads || !is_refused(j));
     let job = Arc::new(Job {
         reads: reads.to_owned(),
+        roots: roots_vec,
         key: k,
         done: AtomicU64::new(0),
         refused: Mutex::new(None),
@@ -260,8 +284,10 @@ fn job_state(jobs: &[Arc<Job>], reads: &Path, k: &Key) -> Option<State> {
 /// [`state`] without a build: for a request of the index itself. With no
 /// index and no build of this version, the answer is
 /// `Preparing(0)`: the page's next config request starts the build.
-pub(super) fn peek(reads: &Path) -> io::Result<(Key, State)> {
-    let k = key(&File::open(reads)?.metadata()?);
+/// [`peek`], confining the open of `reads` inside `roots` when non-empty.
+pub(super) fn peek_within(reads: &Path, roots: &[&Path]) -> io::Result<(Key, State)> {
+    let roots_vec: Vec<PathBuf> = roots.iter().map(|r| r.to_path_buf()).collect();
+    let k = key(&open_confined(reads, &roots_vec)?.1);
     let dir = match cache_dir() {
         Ok(d) => d,
         Err(why) => return Ok((k, State::Refused(why))),
@@ -316,11 +342,7 @@ impl Drop for Leave<'_> {
 /// new version).
 fn run(job: &Arc<Job>, dir: &Path, out: &Path) {
     let mut leave = Leave { job, refused: None };
-    let still = || {
-        File::open(&job.reads)
-            .and_then(|f| f.metadata())
-            .is_ok_and(|m| key(&m) == job.key)
-    };
+    let still = || open_confined(&job.reads, &job.roots).is_ok_and(|(_, m)| key(&m) == job.key);
     if !settle(&job.key, still) {
         return;
     }
@@ -394,10 +416,10 @@ fn has_end(f: &File, size: u64, cram: bool) -> bool {
 /// byte went through and the file is still the same version.
 fn build(job: &Job, dir: &Path, out: &Path) -> Ended {
     let reads = &job.reads;
-    let Ok(mut f) = File::open(reads) else {
+    let Ok((mut f, m)) = open_confined(reads, &job.roots) else {
         return Ended::Changed;
     };
-    if !f.metadata().is_ok_and(|m| key(&m) == job.key) {
+    if key(&m) != job.key {
         return Ended::Changed;
     }
     let size = job.key.size();
@@ -453,9 +475,7 @@ fn build(job: &Job, dir: &Path, out: &Path) -> Ended {
         let fed = feeder.join().ok().flatten();
         (built.is_ok(), fed)
     });
-    let same = File::open(reads)
-        .and_then(|g| g.metadata())
-        .is_ok_and(|m| key(&m) == job.key);
+    let same = open_confined(reads, &job.roots).is_ok_and(|(_, m)| key(&m) == job.key);
     let ended = match fed {
         (_, _) if !same => Ended::Changed,
         (true, Some(n)) if n == size => {
@@ -587,19 +607,23 @@ const SIDECAR_LIMIT: u64 = 256 << 20;
 /// `<stem>.bai`) when its counts differ from those of the index the viewer
 /// built, `built` ([`counts_differ`]): it may be stale. Never for a CRAM.
 /// Each version of a `.bai` is compared once.
-pub(crate) fn stale_sidecar(reads: &Path, built: &Path) -> Option<String> {
+/// [`stale_sidecar`], confining the open of any `.bai` sidecar inside `roots`
+/// when non-empty so a symlink out of the run folder is never opened.
+pub(crate) fn stale_sidecar_within(reads: &Path, built: &Path, roots: &[&Path]) -> Option<String> {
     if is_cram(reads) {
         return None;
     }
+    let roots_vec: Vec<PathBuf> = roots.iter().map(|r| r.to_path_buf()).collect();
     let mut beside = reads.as_os_str().to_owned();
     beside.push(".bai");
     let mut stem = reads.with_extension("").into_os_string();
     stem.push(".bai");
-    let side = [PathBuf::from(beside), PathBuf::from(stem)]
+    let (side, f, m) = [PathBuf::from(beside), PathBuf::from(stem)]
         .into_iter()
-        .find(|p| p.is_file())?;
-    let f = File::open(&side).ok()?;
-    let m = f.metadata().ok()?;
+        .find_map(|p| {
+            let (f, m) = open_confined(&p, &roots_vec).ok()?;
+            Some((p, f, m))
+        })?;
     let id = (side.clone(), key(&m), built.to_owned());
     let known = COMPARED
         .lock()
@@ -746,6 +770,7 @@ mod tests {
         fs::write(&out, b"kept").unwrap();
         let job = Arc::new(Job {
             reads: reads.clone(),
+            roots: Vec::new(),
             key: k,
             done: AtomicU64::new(0),
             refused: Mutex::new(None),
