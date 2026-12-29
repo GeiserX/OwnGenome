@@ -135,19 +135,22 @@ indexcov_sex() {
 # make_new_dir DIR: make DIR, and be true for exactly one of the runs that try at the same moment. mkdir alone is not:
 # the one of Ubuntu 26.04 (uutils) can say 0 to two of them. So the run first makes DIR.claim, which bash refuses when it
 # is there (noclobber), and only the run that has it looks for DIR and makes it. A killed run can leave DIR.claim: for a
-# lock, lock_acquire removes it, and a dated folder in previous/ gets the next number.
-make_new_dir() {
-  local rc=0
-  if [ -e "$1" ] || [ -L "$1" ]; then return 1; fi
-  # 2: the claim is this run's own and has no PID in it, as on a full disk. It goes. The claim of another run stays.
-  (set -C; exec 3> "${1}.claim" || exit 1; echo "$$" >&3 || exit 2) 2>/dev/null || rc=$?
-  [ "$rc" -ne 2 ] || rm -f "${1}.claim"
-  [ "$rc" -eq 0 ] || return 1
+# lock, lock_acquire removes it, and a dated folder in previous/ gets the next number. A run that stalls for that long can
+# find the claim of another run in the place of its own. So it holds its own open, and removes DIR.claim only when that is
+# still the same file. The PID in it does not say so: a full disk leaves it out, and two containers can have the same one.
+make_new_dir() (
+  if [ -e "$1" ] || [ -L "$1" ]; then exit 1; fi
   rc=1
-  if [ ! -e "$1" ] && [ ! -L "$1" ] && mkdir "$1" 2>/dev/null; then rc=0; fi
-  rm -f "${1}.claim"
-  return "$rc"
-}
+  set -C
+  exec 2>/dev/null
+  exec 3> "${1}.claim" || exit 1
+  # The PID cannot be written on a full disk: no folder then.
+  if echo "$$" >&3 && [ ! -e "$1" ] && [ ! -L "$1" ] && mkdir "$1"; then rc=0; fi
+  mine=$({ stat -c '%d:%i' - || stat -f '%d:%i'; } <&3) || mine=""
+  there=$(stat -c '%d:%i' "${1}.claim" || stat -f '%d:%i' "${1}.claim") || there=""
+  if [ -n "$mine" ] && [ "$mine" = "$there" ]; then rm -f "${1}.claim"; fi
+  exit "$rc"
+)
 
 # set_previous_aside FILE...: move an earlier run's files, which the reports
 # would show as current, together to a new folder previous/<UTC time>/ beside
