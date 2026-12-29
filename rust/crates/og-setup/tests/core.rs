@@ -1,11 +1,8 @@
-//! og setup install's frame against the bash it replaces: the argv parse
-//! against scripts/setup.sh's own (every form), the container argv against
-//! run_in, the pinned tag against pinned_tag, the missing list against
-//! print_missing, the pins og holds against setup.sh's, and the component
-//! table against the source table and versions.env.
-//!
-//! The bash side runs from this checkout; each test that reads setup.sh's
-//! text says so and goes once setup.sh is a wrapper.
+//! og setup install's frame: the argv parse, the missing list, the
+//! component table against the source table and versions.env, and the
+//! children it starts. The container argv, the container paths and the
+//! quoting are compared with bash: run_in and cpath of
+//! scripts/lib/common.sh, run from this checkout, and printf %q.
 
 use og_setup::components::{self, Component, Kind as CKind};
 use og_setup::engine::{Place, RunIn};
@@ -75,9 +72,6 @@ fn og_parse(args: &[&str], env: &[(&str, &str)]) -> Result<install::Parsed, inst
     install::parse(&args, &envf, &versions, &setup_sh().to_string_lossy())
 }
 
-/// The forms that stop in the parse: og prints and exits as setup.sh does.
-/// The first form (no arguments) compares the whole usage text, so a line
-/// setup.sh's usage gains that USAGE lacks turns this red.
 /// A flag setup.sh's bash runs, for the tests of a hand-back: `--og`
 /// stays setup.sh's (it builds og itself).
 const BASH_FLAG: &str = "--og";
@@ -249,9 +243,7 @@ fn the_second_flag_tests_hold_for_a_later_registry() {
     );
 }
 
-/// Every form setup.sh hands on: a fake og stands in for og, so setup.sh's
-/// own parse runs and its dispatch block shows what it hands on (the flag,
-/// the folder, SETUP_KEEP_DOWNLOADS). og's parse must give the same.
+/// The forms that are no single installer, each with the mode og reads.
 #[test]
 fn the_other_modes_parse() {
     let m = |a: &[&str]| og_parse(a, &[]).unwrap().mode;
@@ -835,8 +827,8 @@ fn every_retry_command_parses_to_its_row() {
     }
 }
 
-/// OPT_IN is the pattern of setup.sh's opt-in case, flag for flag and in
-/// its order, while setup.sh has the case; each one is an installer row.
+/// Every installer og runs is a row of the component table (or the default
+/// run), and og counts it as ported.
 #[test]
 fn every_ported_key_is_a_row() {
     for p in install::registry() {
@@ -977,7 +969,8 @@ fn a_variable_that_is_not_utf8_is_left_out() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("1 passed"));
 }
 
-/// A flag og hands back runs setup.sh in og's place (exec): setup.sh's
+/// An installer whose lock file is a symlink stops with exit 1 and leaves
+/// the link and its missing target as they were.
 #[test]
 fn an_installer_refuses_a_symlink_in_place_of_its_lock_file() {
     const CHILD: &str = "OG_INSTALL_TEST_DANGLING_LOCK";

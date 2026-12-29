@@ -123,9 +123,8 @@ fn every_panel_flag_is_ported_and_a_row() {
 
 /// The installed paths of each installer here that builds what it
 /// installs (a `made` row of [`p::PORTED`]), as its row of the component
-/// table names them, and the test of this file that builds each one from
-/// the setup.sh line that writes it. A row that names another path, or a
-/// test that is gone, fails here.
+/// table names them, and the test of this file that builds each one. A row
+/// that names another path, or a test that is gone, fails here.
 const MADE: [(&str, &[(&str, &str)]); 5] = [
     (
         "ancestry-fine-panel",
@@ -511,8 +510,8 @@ fn og_pins(name: &str, url: &str) -> (bool, String, String) {
     (ok, cat(&pins), String::from_utf8(err).unwrap())
 }
 
-/// A HEAD that misses once (no crc32c, or a 403) is asked again, by og and
-/// by setup.sh, and the pins are the bucket's.
+/// A HEAD that misses once (no crc32c, or a 403) is asked again, and
+/// the pins are the bucket's.
 #[test]
 fn fine_pins_ask_again_after_one_miss() {
     let once = [(11, 1, Miss::Header), (3, 1, Miss::Forbidden)];
@@ -529,7 +528,7 @@ fn fine_pins_ask_again_after_one_miss() {
 }
 
 /// A file whose HEAD always misses is asked 3 times, and then the install
-/// stops with the error that names it, by og and by setup.sh.
+/// stops with the error that names it.
 #[test]
 fn fine_pins_stop_after_three_misses() {
     let always = [(11, u32::MAX, Miss::Unavailable)];

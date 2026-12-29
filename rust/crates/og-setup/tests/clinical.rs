@@ -1,10 +1,5 @@
-//! og's clinical installers (install/clinical.rs) against the bash they
-//! replace: clinical_disk_ok runs from scripts/lib/common.sh's own text with the
-//! same inputs and compares byte for byte; install_vep_cache and
-//! install_pcgr_bundle run on small archives served from file:// URLs.
-//!
-//! The bash side runs from this checkout; each test that reads common.sh's
-//! text goes once setup's bash is gone.
+//! og's clinical installers (install/clinical.rs): the VEP cache and the
+//! PCGR bundle are installed from small archives served from file:// URLs.
 
 use og_setup::disk::{self, Probe};
 use og_setup::fetch::{Kind, digest};
@@ -29,7 +24,6 @@ fn scratch(name: &str) -> PathBuf {
     d.canonicalize().unwrap()
 }
 
-/// The text of shell function NAME in scripts/lib/common.sh.
 fn run_for(genome: &Path, downloads: &Path, keep_downloads: bool) -> Run {
     run_for_in(&root(), genome, downloads, keep_downloads)
 }
@@ -57,7 +51,7 @@ fn run_for_in(root: &Path, genome: &Path, downloads: &Path, keep_downloads: bool
 
 // --- clinical_disk_ok ---------------------------------------------------------
 
-/// What the fake df and du of the bash side print.
+/// A disk with these free and used KiB, as df and du would print them.
 struct Fixed(Option<String>, Option<String>);
 
 impl Probe for Fixed {
@@ -69,9 +63,7 @@ impl Probe for Fixed {
     }
 }
 
-/// og's and bash's clinical_disk_ok on one disk: status and stdout, with
-/// free KiB FREE (None: df prints nothing usable), an archive.part whose
-/// allocated KiB is USED (None: no partial download).
+/// OUT, a tar.gz of NAMES in the folder SRC.
 fn tgz(src: &Path, names: &[&str], out: &Path) {
     let s = Command::new("tar")
         .arg("-czf")
@@ -803,9 +795,9 @@ fn empty_pcgr_data_dir_is_refused_as_partial() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// The sha256 of each bash reference function clinical.rs and disk.rs were
-/// ported from. A change to one of them in common.sh or setup.sh must be
-/// ported to Rust before updating its sha256 here.
+/// rename_atomic refuses a non-empty destination and one on another
+/// filesystem, and the VEP cache install stages inside a homo_sapiens that
+/// lives on another filesystem, so its publish stays atomic.
 #[test]
 fn atomic_publish_refuses_cross_fs_and_stages_under_homo_sapiens() {
     use std::os::unix::fs::MetadataExt;

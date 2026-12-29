@@ -8,7 +8,15 @@
 //!   `ancestry/<id>_ancestry.tsv`).
 //! - [`mito`]: `og mito annotate|deletions|copies`, step 20's chrM tables.
 //! - [`collect`]: `og summary collect`, the whole summary.json, or one
-//!   group with `--only a|b|c`, beside the Python collector (no caller yet).
+//!   group with `--only a|b|c` (`og report render` runs it before each
+//!   report); it also holds step 11's `og roh summary|af-file`.
+//! - [`publication`]: `og report publish`, the atomic report and progress
+//!   publication of the current run.
+//! - [`callability`], [`lpa`], [`pgx_disagreement`], [`repeat_holds`] and
+//!   [`secondary_findings`]: the step 16b cutoff, the Lp(a) marker rules,
+//!   the genes PharmCAT and pypgx call differently, the repeat loci whose
+//!   count cannot be graded and the secondary-findings preference, which
+//!   other crates (the live site, `og facts`, the reports) read too.
 //!
 //! Each tool exits 0 when it wrote its table, 1 with `ERROR: <message>`
 //! when an input cannot be read or the table cannot be written, and 2 with
