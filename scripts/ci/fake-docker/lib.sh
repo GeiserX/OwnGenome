@@ -34,6 +34,13 @@ export SETUP_DISK_CHECK=false
 
 # Clinical setup uses real archive layouts, served by the existing fake curl
 # and wget. CHECKSUMS is shared by basename, so it lists both VEP archives.
+# seed_archive FILE FOLDER MEMBER: MEMBER of FOLDER as a .tar.gz with one fixed
+# time, so that its checksums are the same on every run. The one of CHECKSUMS
+# has 16 bits: a new one each run is now and then that of another file.
+seed_archive() {
+  find "${2}/${3}" -exec env TZ=UTC0 touch -t 202001010000 {} +
+  tar -cf - -C "$2" "$3" | gzip -n > "$1"
+}
 seed_clinical_downloads() {
   local rel name
   export FAKE_DOWNLOAD_DIR="${CASE_WORK}/downloads"
@@ -41,7 +48,7 @@ seed_clinical_downloads() {
   for rel in 116 115; do
     mkdir -p "${CASE_WORK}/cache/homo_sapiens/${rel}_GRCh38"
     printf 'fake VEP cache\n' > "${CASE_WORK}/cache/homo_sapiens/${rel}_GRCh38/info.txt"
-    tar -czf "${FAKE_DOWNLOAD_DIR}/homo_sapiens_vep_${rel}_GRCh38.tar.gz" -C "${CASE_WORK}/cache" "homo_sapiens/${rel}_GRCh38"
+    seed_archive "${FAKE_DOWNLOAD_DIR}/homo_sapiens_vep_${rel}_GRCh38.tar.gz" "${CASE_WORK}/cache" "homo_sapiens/${rel}_GRCh38"
   done
   for rel in 116 115; do
     name="homo_sapiens_vep_${rel}_GRCh38.tar.gz"
@@ -49,7 +56,7 @@ seed_clinical_downloads() {
   done > "${FAKE_DOWNLOAD_DIR}/CHECKSUMS"
   mkdir -p "${CASE_WORK}/bundle/data/grch38"
   printf 'fake PCGR data\n' > "${CASE_WORK}/bundle/data/grch38/README"
-  tar -czf "${FAKE_DOWNLOAD_DIR}/pcgr_ref_data.20260620.grch38.tgz" -C "${CASE_WORK}/bundle" data
+  seed_archive "${FAKE_DOWNLOAD_DIR}/pcgr_ref_data.20260620.grch38.tgz" "${CASE_WORK}/bundle" data
   if command -v sha256sum >/dev/null 2>&1; then
     PCGR_DATA_SHA256=$(sha256sum "${FAKE_DOWNLOAD_DIR}/pcgr_ref_data.20260620.grch38.tgz" | awk '{print $1}')
   else
