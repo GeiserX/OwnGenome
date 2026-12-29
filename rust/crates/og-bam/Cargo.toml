@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 indexmap.workspace = true
 og-io.workspace = true
+og-steps.workspace = true
 og-tsv.workspace = true
 pycompat.workspace = true
 og-caveat.workspace = true

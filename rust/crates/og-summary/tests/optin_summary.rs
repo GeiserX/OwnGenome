@@ -672,6 +672,26 @@ fn locityper_counts_and_the_primary_calls() {
         "{}",
         cyp2d6(&s)
     );
+    // A Cyrius that did not run says why, in the words of the CYP2D6 block.
+    for (filter, why) in [
+        ("not_run_long_reads", "unsupported platform (long reads)"),
+        ("not_installed", "Cyrius is not installed for this version"),
+    ] {
+        d.put(
+            "S/cyrius/S_cyp2d6.tsv",
+            &format!("Sample\tGenotype\tFilter\nS\tNone\t{filter}\n"),
+        );
+        let line = cyp2d6(&collect(&d.p("S"), "S"));
+        assert!(
+            line.contains(&format!("Cyrius (step 21): not called: {why}")),
+            "{line}"
+        );
+        assert!(!line.contains(filter), "{line}");
+    }
+    d.put(
+        "S/cyrius/S_cyp2d6.tsv",
+        "Sample\tGenotype\tFilter\nS\tfixture_call\tLowQ_high_CN\n",
+    );
     d.put(
         "S/logs/run_status.tsv",
         &format!("meta\tstarted_epoch\t{}\nstep\t53\tok\n", now() + 60.0),

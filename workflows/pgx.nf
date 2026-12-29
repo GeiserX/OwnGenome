@@ -181,10 +181,25 @@ workflow PGX {
             ch_bam.map { meta, bam, bai -> [meta.id, meta, bam, bai] }
                 .join(ch_depth)
                 .map { id, meta, bam, bai, q0, q1 -> tuple(meta, bam, bai, q0, q1) },
-            ch_cyrius_install,
-            Channel.value(file("${projectDir}/scripts/cyrius-constraints.txt", checkIfExists: true))
+            // A folder that is not there, or has no stamp, is not staged: the
+            // task then writes a no-call. The stamp's text is an input of its
+            // own, so -resume runs the task again after an install.
+            ch_cyrius_install.map { dir ->
+                def stamp = dir ? dir.resolve('INSTALLED') : null
+                stamp?.isFile() ? tuple(stamp.text.trim(), dir) : tuple('', [])
+            },
+            Channel.value(file("${projectDir}/scripts/cyrius-constraints.txt", checkIfExists: true)),
+            Channel.value(file("${projectDir}/scripts/lib/cyrius.sh", checkIfExists: true))
         )
-        ch_cyrius_results = CYRIUS.out.cyp2d6_results
+        ch_cyrius_results = CYRIUS.out.cyp2d6_results.map { meta, tsv ->
+            def call = tsv.text
+            if (call.contains('not_run_long_reads')) {
+                log.warn 'Cyrius did not run (not_run_long_reads). Unsupported platform (long reads).'
+            } else if (call.contains('not_installed')) {
+                log.warn 'Cyrius did not run (not_installed). Run scripts/setup.sh --cyrius for this version.'
+            }
+            tuple(meta, tsv)
+        }
         ch_versions       = ch_versions.mix(CYRIUS.out.versions)
         // Prefer PyPGx when it produced a check for this sample.
         ch_depth_check = ch_depth_check
