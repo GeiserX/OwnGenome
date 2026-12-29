@@ -11,7 +11,7 @@ const REGIONAL: &str = "chrX allele fractions moved in part of the chromosome, n
                         of it (each stretch's shift as the share of the cells it would be if \
                         one X were lost there, and 95% range: Xp 0% (0% to 6%), proximal Xq 0% \
                         (0% to 5%), distal Xq 30% (24% to 35%)): a change in part of chrX, \
-                        such as a deletion, not a loss of a whole X in more than 10% of the \
+                        such as a deletion); the data do not show a loss along the whole X above 10% of the \
                         cells; the share of the cells is not estimated";
 
 const UNRESOLVED: &str = "chrX depth, pooled, read a loss above 10%, but its stretches do not \
@@ -108,10 +108,14 @@ fn a_change_in_part_of_chrx_shows_its_reason_and_no_share_of_the_cells() {
         c.facts,
         vec![(
             "chrX".to_owned(),
-            "a change in part of chrX, not a whole-X loss".to_owned()
+            "regional shift in chrX (does not show a whole-X loss)".to_owned()
         )]
     );
-    assert!(has(&c.lines, "not a loss of a whole X"), "{:?}", c.lines);
+    assert!(
+        has(&c.lines, "do not show a loss along the whole X"),
+        "{:?}",
+        c.lines
+    );
     assert!(has(&c.lines, "distal Xq 30% (24% to 35%)"), "{:?}", c.lines);
     assert!(
         !c.lines.iter().any(|l| l.starts_with("From ")),
