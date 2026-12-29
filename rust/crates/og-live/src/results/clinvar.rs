@@ -236,6 +236,10 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 detail.push(' ');
                 detail.push_str(&og_summary::collect::phase::multiple_hit_note(pair));
             }
+            let allele = clinvar::allele_note(&d)?;
+            if !allele.is_empty() {
+                detail = format!("{detail} {allele}");
+            }
             let mut finding = Finding::new(
                 Level::Review,
                 "clinvar",
@@ -487,6 +491,33 @@ mod tests {
             hits.join(",")
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn a_cftr_5t_finding_carries_its_tg_repeat_note() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":2, "by_stars":{}, "low_confidence":0,
+              "hits":[
+                {"chrom":"chr7","pos":117548628,"ref":"ATT","alt":"A","genotype":"het","gene":"CFTR",
+                 "significance":"Pathogenic/Likely pathogenic","stars":2,"low_confidence":false,
+                 "allele_note":"CFTR 5T (c.1210-12T[5]): the TG on this copy is not known."},
+                {"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"het","gene":"GENEA",
+                 "significance":"Pathogenic","stars":1,"low_confidence":false}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, true, &mut found);
+        assert_eq!(found.len(), 2);
+        assert!(
+            found[0]
+                .text
+                .ends_with(" CFTR 5T (c.1210-12T[5]): the TG on this copy is not known."),
+            "{}",
+            found[0].text
+        );
+        assert!(!found[1].text.contains("5T"), "{}", found[1].text);
     }
 
     #[test]
