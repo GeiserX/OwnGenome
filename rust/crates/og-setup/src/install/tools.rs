@@ -1799,10 +1799,15 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 keep = false;
             }
             Ok(unpinned) => {
+                // The earlier record stays until the new one is complete, so
+                // a write that fails leaves a copy the next run can use.
+                let new_sha = format!("{saved_sha}.part");
                 if no_index
                     && !(cp(&p(&part_tbi), &p(&saved_tbi), err)
-                        && write_line(&p(&saved_sha), &sums(&part, &part_tbi), err))
+                        && write_line(&p(&new_sha), &sums(&part, &part_tbi), err)
+                        && keep::rename_atomic(&new_sha, &saved_sha, err))
                 {
+                    rm_rf(&p(&new_sha), err);
                     let _ = writeln!(
                         out,
                         "[WARN] Could not keep the new index of {saved}; the next run makes it again."

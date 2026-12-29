@@ -535,6 +535,24 @@ fn tokenize(src: &str) -> Vec<Tok> {
             i += 1;
             continue;
         }
+        // The commas of `collect::<Result<_, _>>()` separate no arms.
+        if bytes[i..].starts_with(b"::<") {
+            i += 2;
+            let mut depth = 0usize;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'\n' => line += 1,
+                    b'<' => depth += 1,
+                    b'>' if bytes[i - 1] != b'-' => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            continue;
+        }
         if b == b':' && bytes.get(i + 1) == Some(&b':') {
             toks.push(Tok {
                 kind: TokKind::ColonColon,
@@ -552,7 +570,18 @@ fn tokenize(src: &str) -> Vec<Tok> {
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' {
-            let start = i;
+            let mut start = i;
+            // `r#async` is a name, not the keyword. The prefix stays on it,
+            // but not on `r#State`, which is `State`.
+            if bytes[i..].starts_with(b"r#")
+                && let Some(first) = bytes.get(i + 2)
+                && (first.is_ascii_alphabetic() || *first == b'_')
+            {
+                i += 2;
+                if first.is_ascii_uppercase() {
+                    start = i;
+                }
+            }
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
@@ -656,7 +685,12 @@ fn find_body(toks: &[Tok], start: usize) -> Option<usize> {
         let mut next_block = false;
         i = match &toks.get(i)?.kind {
             TokKind::LBrace if !block_next => return Some(i),
-            TokKind::Semi => return None,
+            TokKind::Semi | TokKind::FatArrow => return None,
+            // `!{ ... }`, or the braces of a macro call (`m! { ... }`).
+            TokKind::Bang => {
+                next_block = true;
+                i + 1
+            }
             TokKind::Ident(word) => match word.as_str() {
                 "let" => {
                     next_block = true;
@@ -716,9 +750,30 @@ fn skip_block_like(toks: &[Tok], start: usize) -> Option<usize> {
     }
 }
 
+/// Whether `pat` cannot be one arm's pattern, because the arm before it was
+/// not read to its end: it has a comma outside brackets, or braces that are
+/// not the fields of a struct at the end of an alternative.
+fn pattern_is_misread(pat: &[Tok]) -> bool {
+    let mut i = 0;
+    while let Some(tok) = pat.get(i) {
+        let end = find_matching(pat, i).unwrap_or(i);
+        let after = pat.get(end + 1).map(|t| &t.kind);
+        match tok.kind {
+            TokKind::Comma => return true,
+            TokKind::LBrace if i == 0 || !matches!(after, None | Some(TokKind::Pipe)) => {
+                return true;
+            }
+            _ => i = end + 1,
+        }
+    }
+    false
+}
+
 /// Split a `match` body (tokens strictly inside `{ ... }`) into `(pattern_tokens, arm_line)` pairs.
-fn extract_match_arm_patterns(body: &[Tok]) -> Vec<(&[Tok], usize)> {
+/// Also the lines where an arm could not be read, so one may be hidden there.
+fn extract_match_arm_patterns(body: &[Tok]) -> (Vec<(&[Tok], usize)>, Vec<usize>) {
     let mut arms = Vec::new();
+    let mut misread = Vec::new();
     let mut i = 0usize;
     while i < body.len() {
         // Find top-level `=>` for this arm.
@@ -741,6 +796,7 @@ fn extract_match_arm_patterns(body: &[Tok]) -> Vec<(&[Tok], usize)> {
             j += 1;
         }
         let Some(arrow_idx) = arrow else {
+            misread.push(body[pat_start].line);
             break;
         };
         // Strip optional `if <guard>` at depth 0 inside the pattern slice.
@@ -758,6 +814,9 @@ fn extract_match_arm_patterns(body: &[Tok]) -> Vec<(&[Tok], usize)> {
                 }
                 _ => {}
             }
+        }
+        if pattern_is_misread(&body[pat_start..pat_end]) {
+            misread.push(body[pat_start].line);
         }
         if pat_start < pat_end {
             arms.push((&body[pat_start..pat_end], body[pat_start].line));
@@ -786,6 +845,8 @@ fn extract_match_arm_patterns(body: &[Tok]) -> Vec<(&[Tok], usize)> {
                         k += 1;
                         break;
                     }
+                    // The arrow of the next arm.
+                    TokKind::FatArrow if edepth == 0 => misread.push(body[k].line),
                     _ => {}
                 }
                 k += 1;
@@ -793,7 +854,7 @@ fn extract_match_arm_patterns(body: &[Tok]) -> Vec<(&[Tok], usize)> {
         }
         i = k;
     }
-    arms
+    (arms, misread)
 }
 
 fn pattern_matches_section_state(pat: &[Tok], glob_imported: bool) -> bool {
@@ -892,7 +953,8 @@ fn pattern_is_catchall(pat: &[Tok]) -> bool {
 /// Token-based scanner that finds `match` and `matches!` expressions over
 /// section `State` variants containing wildcard `_` or catch-all binding arms
 /// (including block-bodied `_ => { ... }`, `other => ...`, `matches!`, and
-/// `use State::*` glob-imported variants).
+/// `use State::*` glob-imported variants). An arm of any `match` that it
+/// cannot read is reported too, never passed.
 pub fn find_wildcard_state_matches(path: &str, source: &str) -> Vec<String> {
     let toks = tokenize(source);
     let glob = has_state_glob_import(&toks);
@@ -904,7 +966,13 @@ pub fn find_wildcard_state_matches(path: &str, source: &str) -> Vec<String> {
             && let Some(j) = find_body(&toks, i + 1)
             && let Some(close) = find_matching(&toks, j)
         {
-            let arms = extract_match_arm_patterns(&toks[j + 1..close]);
+            let (arms, misread) = extract_match_arm_patterns(&toks[j + 1..close]);
+            for ln in misread {
+                violations.push(format!(
+                    "{path}:{ln}: this scanner cannot read the match arm here; write it in a simpler form: {}",
+                    source.lines().nth(ln - 1).unwrap_or("").trim()
+                ));
+            }
             let is_state_match = arms
                 .iter()
                 .any(|(pat, _)| pattern_matches_section_state(pat, glob));
@@ -1238,11 +1306,58 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
             "1 + if old { 1 } else { 2 },",
             "-n + { 1 } + 1,",
             "async { 1 },",
+            // A block or the braces of a macro call inside the condition.
+            "if !{ old } { 1 } else { 2 }",
+            "if !{ old } && !{ older } { 1 } else { 2 }",
+            "if old && m!{ n } { 1 } else { 2 }",
+            "while !{ old } { f(); }",
+            "match m!{ a => b } { 1 => 2, x => x }",
+            // A name spelled like a keyword.
+            "match r#async { 1 => 2, x => x }",
+            "if r#match { 1 } else { 2 }",
+            "r#if,",
+            // The commas between type arguments.
+            "rows.collect::<Result<_, fn(u8) -> u8>>()?,",
+            "if n == size::<Row<u8, u8>> { 1 } else { 2 }",
         ] {
             for next in ["_", "other", "State::Stale | _"] {
                 assert_eq!(found(value, next), 1, "{value} then {next}");
             }
             assert_eq!(found(value, "State::Stale"), 0, "{value}");
+        }
+        // Conditions it cannot read: the arm they hide is reported.
+        for value in [
+            "if n == { 1 } { 1 } else { 2 }",
+            "if n == { 1 } && old { 1 } else { 2 },",
+            "if old && { older } { f(); }",
+            "if n == { row }.count() { 1 } else { 2 }",
+            "match -{ n } { 1 => 2, x => x }",
+        ] {
+            for next in ["_", "other", "State::Stale | _", "State::Stale"] {
+                let source = format!("match st {{ State::Ok => {value} {next} => 0, }}");
+                let got = find_wildcard_state_matches("arm.rs", &source);
+                assert!(
+                    got.iter().any(|v| v.contains("cannot read")),
+                    "{value} then {next}: {got:?}"
+                );
+            }
+        }
+        for (what, arms, bad) in [
+            ("name", "State::Ok => 1, r#type => 0", 1),
+            ("raw", "r#State::Ok => 1, _ => 0", 1),
+            (
+                "fields",
+                "State::Ok => 1, Row { n, .. } | Age { n } if n => 0",
+                0,
+            ),
+            (
+                "bound",
+                "State::Ok => 1, r @ Row { .. } => 0, [a, b] => 1",
+                0,
+            ),
+        ] {
+            let got = find_wildcard_state_matches("arm.rs", &format!("match st {{ {arms} }}"));
+            assert_eq!(got.len(), bad, "{what}: {got:?}");
         }
         // A range or a negative number after a block starts the next arm.
         let ranges = "match (st, n) { (State::Ok, 1) => { 1 } (State::Ok, ..=5) => { 2 } _ => 3 }";

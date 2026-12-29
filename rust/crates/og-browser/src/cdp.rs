@@ -285,13 +285,25 @@ impl Browser {
     /// sent again. Without a new commit nothing is sent again, and a
     /// navigation that hangs is an error after 30 s in all.
     pub fn go(&mut self, url: &str) -> Result<(), String> {
+        self.go_within(url, CALL_TIMEOUT)
+    }
+
+    fn go_within(&mut self, url: &str, timeout: Duration) -> Result<(), String> {
         let session = self.session.clone();
-        let end = Instant::now() + CALL_TIMEOUT;
-        let mut left = CALL_TIMEOUT;
+        let end = Instant::now() + timeout;
+        let mut left = timeout;
         let r = loop {
             let params = obj([("url", s(url))]);
             match self.send("Page.navigate", params, Some(&session), left) {
-                Err(e) if e == OVERTAKEN => left = end.saturating_duration_since(Instant::now()),
+                Err(e) if e == OVERTAKEN => {
+                    left = end.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(format!(
+                            "Page.navigate: no answer in {} s",
+                            timeout.as_secs()
+                        ));
+                    }
+                }
                 r => break r?,
             }
         };
@@ -448,5 +460,43 @@ impl Text for Value {
             Value::Null => String::new(),
             v => json::dumps(v, &Dump::default()).unwrap_or_default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another page's commit that comes when the time is nearly up leaves
+    /// no time for a second navigation: none is sent. With time left, one is.
+    #[test]
+    fn a_navigation_is_not_sent_again_when_the_time_is_up() {
+        let navigations = |timeout: Duration| {
+            let (to_chrome, sent) = mpsc::channel();
+            let (events, from_chrome) = mpsc::channel();
+            let frame = obj([("id", s("main"))]);
+            events
+                .send(obj([
+                    ("method", s("Page.frameNavigated")),
+                    ("params", obj([("frame", frame)])),
+                ]))
+                .unwrap();
+            let mut b = Browser {
+                child: Command::new("true").spawn().unwrap(),
+                to_chrome,
+                from_chrome,
+                next_id: 0,
+                session: String::new(),
+                errors: Vec::new(),
+            };
+            let err = b.go_within("http://127.0.0.1/", timeout).unwrap_err();
+            // Without its two channels the drop has nothing to wait for.
+            drop(events);
+            (sent.try_iter().count(), err)
+        };
+        let (sent, err) = navigations(Duration::from_millis(200));
+        assert_eq!((sent, err.as_str()), (1, "Page.navigate: no answer in 0 s"));
+        let (sent, err) = navigations(OVERTAKEN_GRACE + Duration::from_secs(1));
+        assert_eq!(sent, 2, "{err}");
     }
 }
