@@ -16,6 +16,8 @@
 #     no shell error.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+CASE_WORK="${CASE_WORK}/earlier" seed_clinical_downloads
+/bin/sleep 1.1 # tar keeps whole seconds
 seed_clinical_downloads
 export FETCH_TRIES=1 FETCH_WAIT=0
 V116=homo_sapiens_vep_116_GRCh38.tar.gz
@@ -29,6 +31,17 @@ installed() {
   done
   [ -s "${1}/pcgr_data/20260620/data/grch38/README" ] || fail "the PCGR bundle is not installed in ${1}"
 }
+# broken TEXT FILE: write TEXT to FILE as a wrong VEP 116 archive. CHECKSUMS
+# has 16-bit sums, so a text can have the sum of the right one.
+broken() {
+  printf '%s\n' "$1" > "$2"
+  [ "$(sum -r < "$2")" != "$(sum -r < "${D}/${V116}")" ] || fail "'${1}' has the checksum of the right VEP 116 archive: take another text"
+}
+
+# --- the archives are the same on every run ----------------------------------
+for f in "$V116" "$V115" "$PCGR" CHECKSUMS; do
+  cmp "${D}/${f}" "${CASE_WORK}/earlier/downloads/${f}" || fail "${f} made a second earlier is another file"
+done
 
 # --- the old paths: two whole archives and half of a third ---------------------
 G="${CASE_WORK}/old"
@@ -56,7 +69,7 @@ cmp -s "$FAKE_DOCKER_LOG" "${CASE_WORK}/old.log" || fail "a rerun made a network
 # --- a wrong old archive -----------------------------------------------------
 G="${CASE_WORK}/wrong"
 mkdir -p "${G}/vep_cache"
-printf 'not the VEP cache\n' > "${G}/vep_cache/${V116}"
+broken 'not the VEP cache' "${G}/vep_cache/${V116}"
 cp "${G}/vep_cache/${V116}" "${CASE_WORK}/wrong.tgz"
 : > "$FAKE_DOCKER_LOG"
 run_expect 1 wrong "${SCRIPTS}/setup.sh" --clinical-data "$G"
@@ -81,7 +94,7 @@ output_has both "Deleted ${G//./\\.}/vep_cache/${V116//./\\.}, left by an older 
 G="${CASE_WORK}/kept-wrong"
 mkdir -p "${G}/vep_cache" "${G}/downloads"
 cp "${D}/${V116}" "${G}/vep_cache/"
-printf 'a broken copy\n' > "${G}/downloads/${V116}"
+broken 'a broken copy' "${G}/downloads/${V116}"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 kept_wrong "${SCRIPTS}/setup.sh" --clinical-data "$G"
 installed "$G"
@@ -94,8 +107,8 @@ output_has kept_wrong "failed its check; replaced it with ${G//./\\.}/vep_cache/
 # Both wrong: neither is deleted, and fetch refuses the kept one.
 G="${CASE_WORK}/both-wrong"
 mkdir -p "${G}/vep_cache" "${G}/downloads"
-printf 'old and broken\n' > "${G}/vep_cache/${V116}"
-printf 'kept and broken\n' > "${G}/downloads/${V116}"
+broken 'old and broken' "${G}/vep_cache/${V116}"
+broken 'kept and broken' "${G}/downloads/${V116}"
 run_expect 1 both_wrong "${SCRIPTS}/setup.sh" --clinical-data "$G"
 grep -qx 'old and broken' "${G}/vep_cache/${V116}" || fail "the old copy was deleted or changed with no check passed"
 grep -qx 'kept and broken' "${G}/downloads/${V116}" || fail "the kept copy was deleted or changed with no check passed"
@@ -152,7 +165,7 @@ output_has part_whole "Deleted ${G//./\\.}/vep_cache/${V116//./\\.}\\.part, a pa
 G="${CASE_WORK}/part-beside-wrong"
 mkdir -p "${G}/vep_cache" "${G}/downloads"
 cp "${CASE_WORK}/half.part" "${G}/vep_cache/${V116}.part"
-printf 'kept and broken\n' > "${G}/downloads/${V116}"
+broken 'kept and broken' "${G}/downloads/${V116}"
 : > "$FAKE_DOCKER_LOG"
 run_expect 1 part_wrong "${SCRIPTS}/setup.sh" --clinical-data "$G"
 cmp -s "${G}/vep_cache/${V116}.part" "${CASE_WORK}/half.part" || fail "the old partial download was deleted or moved beside a whole copy that failed its check"
