@@ -321,8 +321,8 @@ data_ok() {
 # setup.sh finds them and downloads nothing. A file missing from
 # E2E_DATA_CACHE is downloaded there first, checked against its pin. The
 # files are hard links where they can be (the cache keeps its own copy). Without E2E_DATA_KEEP=true (the workflow sets it on
-# a run that saves the cache) a case's cached files are deleted after it,
-# to give the disk back.
+# a run that saves the cache) an entry is deleted after the last case of the
+# run that reads it, to give the disk back.
 # E2E_DATA_MIRROR, when set, is a folder URL (a GitHub release) holding copies
 # of these pinned files under their own names. Each file is tried there once
 # first, then at its source. EBI's 1000 Genomes hosts swing between a few KB/s
@@ -519,9 +519,9 @@ data_fill() {
 #     (ftp.ebi.ac.uk); the case copies them from E2E_DATA_CACHE/pgs.
 #   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof,
 #     i411-callability-exons-2-catalog: the pinned downloads of their builders (CATALOGS above); each case
-#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>. The last one reads the entry
-#     too: without a row here it found the entry dropped after callability-1-catalog and downloaded
-#     GENCODE from EBI itself (curl exit 7 on 2026-12-03, run 47085155358). It reads only the
+#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>. A case that reads an entry
+#     needs its row here: the entry goes after the last case with a row, and a case without one
+#     downloads the files itself (curl exit 7 on 2026-12-03, run 47085155358). The last one reads only the
 #     callability folder, so its fourth field fills that folder alone: a slow download of
 #     another builder cannot stop it.
 data_name() {
@@ -974,12 +974,22 @@ data_seed() {
   echo "Data cache: control passed (a request under the block failed); ${1%.sh} runs with every HTTP(S) request sent to a closed port"
   CASE_ENV=("${OFFLINE[@]}")
 }
-# data_drop CASE: after CASE, its cache files go, unless this run saves them.
+# data_drop CASE LATER...: after CASE, its cache files go, unless this run
+# saves them or one of the cases LATER (names without .sh, those still to
+# run) reads the same entry. Five cases read catalogs: dropped after the first
+# of them, a later one in the same leg downloaded its files again, and failed
+# when the Internet Archive refused (HTTP 429, 2026-12-29).
 data_drop() {
-  local n dest
+  local n later c
   [ -n "$DATA_CACHE" ] && [ "${E2E_DATA_KEEP:-false}" != true ] || return 0
-  read -r n dest <<< "$(data_name "$1")"
-  [ -z "$n" ] || rm -rf "${DATA_CACHE:?}/${n}"
+  read -r n _ <<< "$(data_name "$1")"
+  [ -n "$n" ] || return 0
+  shift
+  for c in "$@"; do
+    read -r later _ <<< "$(data_name "${c}.sh")"
+    [ "$later" != "$n" ] || return 0
+  done
+  rm -rf "${DATA_CACHE:?}/${n}"
 }
 
 # --- Trace -------------------------------------------------------------------
@@ -1037,8 +1047,8 @@ if [ -n "$CASE_LIST" ]; then
   unknown=$(grep -vxF -f <(printf '%s\n' "${CASES[@]%.sh}") "$CASE_LIST" || true)
   [ -z "$unknown" ] || { echo "ERROR: E2E_CASES lists names that are no case: ${unknown//$'\n'/ }" >&2; exit 1; }
 fi
-# The cases this run runs, in order (the mirror folder keeps a file only
-# while a later one of them reads it).
+# The cases this run runs, in order (the mirror folder keeps a file, and the
+# data cache an entry, only while a later one of them reads it).
 RUN=()
 for c in "${CASES[@]}"; do
   if [ -n "$CASE_LIST" ]; then
@@ -1090,7 +1100,7 @@ for c in "${CASES[@]}"; do
     rc=${PIPESTATUS[0]}
     set -e
   fi
-  data_drop "$c"
+  data_drop "$c" "${RUN[@]:$ri}"
   bash "${REPO}/scripts/ci/mirror.sh" drop "$name" "${RUN[@]:$ri}" || true
   # A lazy image goes when its case ends, so a leg holds one at a time; a
   # later case that runs it pulls it again (DeepVariant's and PharmCAT's images

@@ -3,7 +3,8 @@
 # --data-check passes a whole entry and fails a changed, missing or partial
 # one (the e2e workflow saves and uses only an entry that passes), and
 # --data-key names the releases; --data-entries gives each case list's
-# entries once; kill_tree stops a parent before its
+# entries once; an entry several cases of a run read is downloaded once and
+# deleted after the last of them; kill_tree stops a parent before its
 # children; a data fill that runs past E2E_DATA_BUDGET stops with its
 # message (a planted slow mirror on 127.0.0.1, the sources blocked); and
 # .github/actions/free-disk names a cleanup that failed in
@@ -197,6 +198,69 @@ else echo "FAIL: control: the unfiltered fill did not ask for ${cal}: $(tail -n 
 if grep -qF "Data cache: ${cn} not on the mirror" "${SL}/cat-cn.log" && ! grep -qF "$cal" "${SL}/cat-cn.log"; then
   echo "PASS: E2E_CATALOG_ONLY=cn-intervals fills that folder alone (${cn}, never ${cal})"
 else echo "FAIL: E2E_CATALOG_ONLY=cn-intervals: $(tail -n 3 "${SL}/cat-cn.log")"; failed=1; fi
+
+# --- data_drop: an entry stays until its last case ---------------------------
+# The runner's own lines, from data_seed to data_drop, run for each case of a
+# short list, with fake cases and a fake fill that notes each download. On
+# 2026-12-29 the entry went after its first case, so the next one in the leg
+# asked the Internet Archive again and failed on its HTTP 429.
+DD="${T}/drop"
+mkdir -p "${DD}/repo/scripts/ci" "${DD}/repo/tests/e2e" "${DD}/logs"
+echo 'exit 0' > "${DD}/repo/scripts/ci/mirror.sh"
+for f in callability-1-catalog cn-intervals-1-catalog consumer-export-1 prs-scores-and-run-options-1-strand-sex; do
+  echo "echo '[PASS] ${f}'" > "${DD}/repo/tests/e2e/${f}.sh"
+done
+echo 'exit 1' > "${DD}/repo/tests/e2e/followups-ci-3-sv-rule-regions.sh"
+steps=$(sed -n '/^  data_seed "\$c"$/,/^  data_drop "\$c"/p' "$RUN")
+drops=$(sed -n '/^data_seed() {/,/^}/p; /^data_drop() {/,/^}/p' "$RUN")
+if ! grep -q '^  data_drop ' <<< "$steps" || [ "$(grep -c '^data_[a-z]*() {' <<< "$drops")" -ne 2 ]; then
+  echo "FAIL: could not read the data_seed to data_drop lines of e2e-run.sh"; exit 1
+fi
+# drop_run KEEP LATE CASE...: "DOWNLOADS | ENTRIES LEFT AFTER EACH CASE" of a
+# run of the cases, with E2E_DATA_KEEP=KEEP. The fill of case LATE runs past
+# its budget, so that case does not run.
+drop_run() {
+  rm -rf "${DD}/cache" "${DD}/downloads" "${DD}/left"
+  mkdir -p "${DD}/cache"
+  : > "${DD}/downloads"
+  E2E_DATA_KEEP=$1 LATE=$2 DD=$DD bash -c '
+    set -euo pipefail
+    eval "$1"; eval "$2"; steps=$3; shift 3
+    REPO=${DD}/repo GENOME_DIR=${DD}/genome DATA_CACHE=${DD}/cache CASE_TIMEOUT=60
+    data_fill() {
+      if [ "$name" = "$LATE" ]; then return 124; fi
+      [ ! -d "${DATA_CACHE}/$1" ] || return 0
+      echo "$1" >> "${DD}/downloads"
+      mkdir -p "${DATA_CACHE}/$1" && echo x > "${DATA_CACHE}/$1/file"
+    }
+    RUN=("$@") ri=0
+    for name in "$@"; do
+      c="${name}.sh" ri=$((ri + 1)) log="${DD}/logs/${name}.log" ctimeout=60
+      eval "$steps"
+      echo "$(ls "$DATA_CACHE" | paste -sd, -)" >> "${DD}/left"
+    done' _ "$fns" "$drops" "$steps" "${@:3}" > "${DD}/log" 2>&1 || echo "exit $?"
+  echo "$(paste -sd' ' - < "${DD}/downloads") | $(sed 's/^$/-/' "${DD}/left" | paste -sd' ' -)"
+}
+# dropped WHAT WANT KEEP LATE CASE...
+dropped() {
+  local got
+  got=$(drop_run "${@:3}")
+  if [ "$got" = "$2" ]; then echo "PASS: $1"
+  else echo "FAIL: $1 (got '${got}', want '$2'): $(tail -n 3 "${DD}/log")"; failed=1; fi
+}
+sv=followups-ci-3-sv-rule-regions
+dropped "two cases on one entry download it once, and it goes after the second" "catalogs | catalogs -" \
+  false none callability-1-catalog cn-intervals-1-catalog
+dropped "a case that reads nothing between them changes nothing" "catalogs | catalogs catalogs -" \
+  false none callability-1-catalog consumer-export-1 cn-intervals-1-catalog
+dropped "another entry goes after its own last case" "catalogs pgs | catalogs catalogs -" \
+  false none callability-1-catalog prs-scores-and-run-options-1-strand-sex cn-intervals-1-catalog
+dropped "the entry goes when its last case fails" "catalogs | catalogs -" false none callability-1-catalog "$sv"
+dropped "the entry goes when its last case does not run" "catalogs | catalogs -" \
+  false cn-intervals-1-catalog callability-1-catalog cn-intervals-1-catalog
+dropped "the entry of one case goes after it" "pgs | -" false none prs-scores-and-run-options-1-strand-sex
+dropped "E2E_DATA_KEEP=true keeps the entry after its last case" "catalogs | catalogs catalogs" \
+  true none callability-1-catalog cn-intervals-1-catalog
 
 # --- kill_tree: the parent stops before its children ------------------------
 # A parent that starts its next command when its child dies (mfetch starts
