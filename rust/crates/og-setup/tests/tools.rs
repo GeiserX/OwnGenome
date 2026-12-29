@@ -1466,6 +1466,46 @@ fn a_panel_saved_by_an_earlier_release_needs_no_network() {
     }
 }
 
+/// The record of a panel copy an earlier release saved is replaced whole: a
+/// new record that cannot be written leaves the earlier one, and the next
+/// run, with the network off, makes the index and the record again.
+#[test]
+fn a_new_panel_record_that_cannot_be_written_leaves_the_earlier_one() {
+    let d = scratch("locityper-record-write");
+    let t = pinned(&d);
+    let run = || run_on(&t.root, "--locityper-data", &t.side, &[]);
+    let (got, _) = run();
+    assert_eq!(got.0, 0, "{got:?}");
+    let saved = walk_for(&t.side.g, "panel-", ".vcf.gz");
+    let record = PathBuf::from(format!("{}.sha256", saved.display()));
+    let part = PathBuf::from(format!("{}.part", record.display()));
+    let new_record = fs::read_to_string(&record).unwrap();
+    let earlier = install::keep::sha256_of(PANEL.as_bytes()) + "\n";
+    fs::write(&record, &earlier).unwrap();
+    // The earlier record under a second name: a write in place shows there.
+    let linked = d.join("linked-record");
+    fs::hard_link(&record, &linked).unwrap();
+    fs::write(format!("{}.offline", t.side.engine.display()), "").unwrap();
+
+    // A folder where the new record is written first: the write fails.
+    fs::create_dir(&part).unwrap();
+    fs::remove_file(t.dir.join("DONE")).unwrap();
+    let (got, _) = run();
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(got.1.contains("Could not keep the new index"), "{}", got.1);
+    assert_eq!(fs::read_to_string(&record).unwrap(), earlier);
+    assert!(!part.exists());
+
+    fs::remove_file(t.dir.join("DONE")).unwrap();
+    let (got, c) = run();
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(got.1.contains("not read again"), "{}", got.1);
+    assert!(c.iter().any(|x| x.contains("tabix -f -p vcf")), "{c:?}");
+    assert_eq!(fs::read_to_string(&record).unwrap(), new_record);
+    assert_eq!(fs::read_to_string(&linked).unwrap(), earlier);
+    assert!(!part.exists());
+}
+
 /// The one file under DIR whose name starts with HEAD and ends with TAIL.
 fn walk_for(dir: &Path, head: &str, tail: &str) -> PathBuf {
     let (mut todo, mut hits) = (vec![dir.to_path_buf()], Vec::new());

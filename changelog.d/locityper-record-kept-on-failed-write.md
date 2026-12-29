@@ -1,0 +1,1 @@
+- Setup: a Locityper panel copy that OwnGenome 1.0.1 or older saved keeps its record until the new one is complete. Before, a write that failed at that moment, for example on a full disk, left an empty record, and the next setup had to read the panel over the network again.
