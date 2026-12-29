@@ -2,6 +2,9 @@
 //! the other loci of its catalog, and the depth counts it writes beside them
 //! (HBA, CYP21A2, the dosage loci, the copy-number intervals).
 
+use og_summary::collect::group_c::{
+    LEGACY_SMN_READING, legacy_smn1_marker_message, marker_counts_fit, smn1_marker_message,
+};
 use pycompat::json::Value;
 
 use crate::model::{Cell, Layout, Line, Malformed, Section, Table, get, is_str, need, py, truthy};
@@ -21,16 +24,10 @@ fn dot(v: &Value, key: &str, path: &str) -> Result<String, Malformed> {
     get(v, key, path)?.map_or(Ok(".".to_owned()), py)
 }
 
-/// Words of an SMN1 marker message that an older step 35 wrote: they gave
-/// this person a risk direction from reads that pool SMN1 and SMN2.
-const LEGACY_SMN1_DIRECTION: [&str; 2] = [
-    "this marker goes with a higher chance",
-    "and no marker, the chance of 2+0 is lower",
-];
-
 /// The SMN1 marker's message. A summary written before the message stopped
 /// reading a risk direction from the pooled reads is read again from its
-/// stored counts, with today's wording.
+/// stored counts, with today's wording. So is one whose counts cannot belong
+/// to its status: its state reads `not assessed`, and so must its message.
 fn marker_message(
     mk: &Value,
     smn1: &Value,
@@ -38,9 +35,6 @@ fn marker_message(
     path: &str,
 ) -> Result<String, Malformed> {
     let msg = dot(mk, "message", path)?;
-    if !LEGACY_SMN1_DIRECTION.iter().any(|w| msg.contains(w)) {
-        return Ok(msg);
-    }
     let text = |v: Option<&Value>| -> Result<String, Malformed> {
         match v {
             None | Some(Value::Null) => Ok(String::new()),
@@ -48,7 +42,12 @@ fn marker_message(
         }
     };
     let field = |k: &str| get(mk, k, path).and_then(text);
-    let rebuilt = og_summary::collect::group_c::smn1_marker_message(
+    if !legacy_smn1_marker_message(&msg)
+        && marker_counts_fit(&field("status")?, &field("alt_reads")?, &field("depth")?)
+    {
+        return Ok(msg);
+    }
+    let rebuilt = smn1_marker_message(
         &field("status")?,
         &field("alt_reads")?,
         &field("depth")?,
@@ -60,10 +59,6 @@ fn marker_message(
         "not assessed: an older step 35 wrote this reading with a risk direction that reads pooling SMN1 and SMN2 cannot give; run step 35 again.".to_owned()
     }))
 }
-
-/// Words of the SMN1 copy-number reading an older step 35 wrote for two or
-/// more copies: a non-carrier result that copy number cannot give.
-const LEGACY_SMN_READING: &str = "not a carrier by copy number";
 
 /// The SMN1 copy-number reading. A summary written while the reading for two
 /// or more copies said "not a carrier by copy number" is read again from its

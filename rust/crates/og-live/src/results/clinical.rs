@@ -4,7 +4,7 @@ use crate::widgets;
 use og_render::model::need;
 use og_render::sections::{
     acmg_sf, annotsv, carrier, cdna, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser,
-    parascopy, smn1, two_hits,
+    paralogs, parascopy, smn1, two_hits,
 };
 use og_summary::collect::genes::{self, CarrierEligibility, OneCopy, one_copy, symbols};
 use og_summary::collect::phase::MultipleHits;
@@ -429,13 +429,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             {
                 out.lines.push(format!("SMN1 by both tools: {verdict}"));
             }
-            let genes = array(p, "genes")?;
+            let genes = paralogs::worded(array(p, "genes")?);
             out.fields_table(
                 &["Gene", "Copies", "Status", "Detail"],
-                genes,
+                &genes,
                 &["gene", "copy_number", "status", "detail"],
             );
-            out.extra("widget", widgets::copies(genes, pc));
+            out.extra("widget", widgets::copies(&genes, pc));
         }
         _ => unreachable!(),
     }
@@ -1438,6 +1438,25 @@ mod tests {
                 && l.contains("the rest of it falls between two copy numbers")),
             "{:?}",
             out.lines
+        );
+    }
+
+    #[test]
+    fn an_older_paraphase_detail_reads_as_step_35_does_on_the_paralogs_card() {
+        let summary = parse(
+            r#""paralogs":{"state":"ok","data":{"genes":[
+              {"region":"smn1","gene":"SMN1","copy_number":"2","status":"called",
+               "detail":"not a carrier by copy number; a 2+0 carrier (both SMN1 copies on one chromosome) or an intragenic SMN1 variant is not ruled out"},
+              {"region":"hba","gene":"HBA1","copy_number":"2","status":"called","detail":"genotype aa/aa"}]}}"#,
+        );
+        let out = card("paralogs", &summary).unwrap();
+        let page = format!("{:?} {:?} {:?}", out.table, out.extra, out.lines);
+        assert!(!page.contains("not a carrier by copy number"), "{page}");
+        assert!(
+            page.contains(
+                "reduced carrier risk by copy number, not a non-carrier result; a 2+0 carrier"
+            ) && page.contains("genotype aa/aa"),
+            "{page}"
         );
     }
 

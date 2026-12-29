@@ -295,6 +295,23 @@ fn smn1_marker_statuses_and_the_smn1_pscn() {
     assert_eq!(g(&t, "status"), "uncertain");
     let (_, t) = read_marker(&w, &pileup(&w, 3, 1, ""), &s);
     assert_eq!(g(&t, "status"), "too little depth");
+    // No reading here, and no promise that these pooled reads could refine
+    // the chance of 2+0: only a test specific to SMN1 can.
+    let msg = og_cn::markers::smn1_message(
+        og_cn::markers::Status::TooLittleDepth,
+        "0",
+        "5",
+        ".",
+        Some(4),
+        Some(2),
+        "2",
+    );
+    assert!(
+        msg.contains("only a test specific to SMN1 can use this marker")
+            && msg.contains("these pooled reads give no reading")
+            && !msg.contains("the marker would refine"),
+        "{msg}"
+    );
     let other = format!("chr5\t70952075\tN\t30\t{}\t.\n", "G".repeat(30));
     let (_, t) = read_marker(&w, &pileup(&w, 15, 5, &other), &s);
     assert_eq!(

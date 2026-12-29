@@ -1,6 +1,8 @@
 # Intentional expectations after the SMN1 marker reading stops claiming a lower carrier risk from pooled SMN1 and SMN2 reads.
 cn	py311-smn-present	m.tsv	the SMN1 marker message keeps the pooled counts, says these reads do not resolve whether SMN1 carries the marker, and claims no lower or higher chance of 2+0 from them
 cn	py311-smn-present	stdout	the SMN1 marker message keeps the pooled counts, says these reads do not resolve whether SMN1 carries the marker, and claims no lower or higher chance of 2+0 from them
+cn	smn-bad-smn2	m.tsv	with two SMN1 copies and no reading, the message says that only a test specific to SMN1 can use the marker to refine the chance of 2+0
+cn	smn-bad-smn2	stdout	with two SMN1 copies and no reading, the message says that only a test specific to SMN1 can use the marker to refine the chance of 2+0
 cn	smn-smn-notseen-smn2	m.tsv	the SMN1 marker message keeps the pooled counts, says these reads do not resolve whether SMN1 carries the marker, and claims no lower or higher chance of 2+0 from them
 cn	smn-smn-notseen-smn2	stdout	the SMN1 marker message keeps the pooled counts, says these reads do not resolve whether SMN1 carries the marker, and claims no lower or higher chance of 2+0 from them
 cn	smn-smn-present-smn2	m.tsv	the SMN1 marker message keeps the pooled counts, says these reads do not resolve whether SMN1 carries the marker, and claims no lower or higher chance of 2+0 from them

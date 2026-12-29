@@ -16,11 +16,29 @@ use crate::text;
 
 const PATH: &str = "sections.paralogs.data";
 
+/// Paraphase's gene rows with today's words in their details
+/// ([`og_summary::collect::group_c::paraphase_detail`]): a summary an older
+/// version wrote must not say otherwise than step 35 beside it.
+pub fn worded(genes: &[Value]) -> Vec<Value> {
+    genes
+        .iter()
+        .cloned()
+        .map(|mut g| {
+            if let Value::Object(o) = &mut g
+                && let Some(Value::Str(detail)) = o.get_mut("detail")
+            {
+                *detail = og_summary::collect::group_c::paraphase_detail(detail);
+            }
+            g
+        })
+        .collect()
+}
+
 /// The genes Paraphase called (`d.get("genes", [])`).
-fn genes<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
+fn genes(d: &Section<'_>) -> Result<Vec<Value>, Malformed> {
     match d.get("genes")? {
-        None => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
+        None => Ok(Vec::new()),
+        Some(Value::Array(a)) => Ok(worded(a)),
         Some(_) => Err(Malformed(format!("{PATH}.genes is not a list"))),
     }
 }
@@ -67,8 +85,8 @@ fn paraphase_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let path = format!("{PATH}.genes[]");
     let mut out = Vec::new();
     for g in genes(d)? {
-        let f = |k: &str| need(g, k, &path).and_then(py);
-        let detail = need(g, "detail", &path)?;
+        let f = |k: &str| need(&g, k, &path).and_then(py);
+        let detail = need(&g, "detail", &path)?;
         let tail = if is_str(Some(detail), "") || is_str(Some(detail), ".") {
             String::new()
         } else {
@@ -207,7 +225,7 @@ fn paraphase_card(d: &Section<'_>) -> Result<Card, Malformed> {
         let path = format!("{PATH}.genes[]");
         let mut rows = Vec::new();
         for g in genes(d)? {
-            let f = |k: &str| need(g, k, &path).and_then(py).map(Cell::Text);
+            let f = |k: &str| need(&g, k, &path).and_then(py).map(Cell::Text);
             rows.push(vec![
                 f("gene")?,
                 f("copy_number")?,
