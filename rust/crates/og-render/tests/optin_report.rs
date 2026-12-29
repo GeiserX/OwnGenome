@@ -1049,15 +1049,17 @@ fn the_exomiser_section_marks_array_calls() {
 fn the_exomiser_class_is_named_with_its_criteria_and_the_note_says_it_uses_the_terms() {
     let with = r#"{"variant": "chr1:10 A>G", "genotype": "0/1", "consequence": "missense_variant",
   "hgvs": "c.1A>G", "acmg": "LIKELY_PATHOGENIC", "acmg_evidence": "PM2,PP4", "disease": "."}"#;
+    let no_class = with.replace("LIKELY_PATHOGENIC", ".");
     let data = format!(
-        r#"{{"terms": [{{"id": "HP:0001250", "label": "Seizure"}}], "genes": [{}, {}]}}"#,
+        r#"{{"terms": [{{"id": "HP:0001250", "label": "Seizure"}}], "genes": [{}, {}, {}]}}"#,
         gene("1", "GENEA", "AD", &[with.to_owned()]),
         gene(
             "2",
             "GENEB",
             "AD",
             &[variant("chr6:1000 G>A", "0/1", "UNCERTAIN_SIGNIFICANCE")]
-        )
+        ),
+        gene("3", "GENEC", "AD", &[no_class])
     );
     let json = summary(
         &[(
@@ -1071,6 +1073,13 @@ fn the_exomiser_class_is_named_with_its_criteria_and_the_note_says_it_uses_the_t
     );
     let (txt, page) = both(&json);
     let card = frame_of(&page, "exomiser");
+    // No class: the criteria do not hang on a bare dot. The note does not
+    // send the reader to the class it warns about.
+    for out in [txt.as_str(), card] {
+        assert!(out.contains("not given (PM2, PP4)"), "{out}");
+        assert!(!out.contains(". (PM2"), "{out}");
+        assert!(!out.contains("judge the variant"), "{out}");
+    }
     for want in [
         "Exomiser automated ACMG-style class (includes your symptom match)",
         "LIKELY_PATHOGENIC (PM2, PP4)",

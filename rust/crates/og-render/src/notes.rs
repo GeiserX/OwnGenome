@@ -36,7 +36,8 @@ pub const TRAITS_NOTE: &str = "Each reading is what the cited studies found on a
     says how.";
 pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the \
     gene ranks high on these symptoms together with its variants' scores, not that its \
-    variant is damaging or causes them (judge the variant by its ACMG class: the \
+    variant is damaging or causes them. Neither its scores nor its class decides that: a \
+    clinical geneticist or laboratory classifies the variant (the \
     variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its \
     variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only: \
     deep-intronic splice changes are removed before scoring, unless Exomiser's ClinVar data lists them as \

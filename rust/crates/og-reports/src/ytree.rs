@@ -61,7 +61,10 @@
 //! lineage), `descendant` (Yleaf went deeper on it), `other lineage`
 //! (neither above nor below it: the two placements disagree on the lineage,
 //! not only in depth or name), `not on this tree` (renamed or removed since
-//! Yleaf's release, so not compared), or `.` (either has no branch).
+//! Yleaf's release, so not compared), or `.` (either has no branch, or
+//! Yleaf's name fits more than one). A name that is no branch id here is
+//! looked up by the SNP after its dash, because a branch renamed between two
+//! releases keeps its SNPs; only a SNP of one branch counts.
 //!
 //! How it is built: the tree is read as a stream of JSON events straight
 //! into an arena of branches in the order the Python walked them (parents
@@ -747,10 +750,11 @@ fn ancestral_ids(l: &Loaded, node: &Node, pileup: &Pileup, min_depth: i128) -> V
 }
 
 /// `tree-place`: the two files and the step line.
-/// The branch name in Yleaf's `Hg`: `R-A17453*(xR-Y235960)` is `R-A17453`.
+/// The branch name in Yleaf's `Hg`: `R-A17453*(xR-Y235960)` is `R-A17453`,
+/// and `R-M269~` (a branch of uncertain place) is `R-M269`.
 /// None for `NA` or an empty name.
 fn yleaf_branch(hg: &str) -> Option<&str> {
-    let name = hg.split(['*', '(']).next().unwrap_or_default().trim();
+    let name = hg.split(['*', '(', '~']).next().unwrap_or_default().trim();
     (!name.is_empty() && name != "NA").then_some(name)
 }
 
@@ -766,13 +770,37 @@ fn read_yleaf(path: &str) -> Result<String, Error> {
         .ok_or_else(|| Error(format!("{path}: no Hg column")))
 }
 
+/// The branches of this tree that `name` can mean: the one with that id,
+/// else each one that carries the SNP after its first dash (`R-M269` is
+/// `M269`), the rule of `og dev evidence y-bench`.
+fn branches_named(tree: &Tree, name: &str) -> Vec<usize> {
+    let find = |f: &dyn Fn(&Node) -> bool| -> Vec<usize> {
+        (0..tree.nodes.len())
+            .filter(|&i| f(&tree.nodes[i]))
+            .collect()
+    };
+    let ids = find(&|n| n.id.as_deref() == Some(name));
+    if ids.len() == 1 {
+        return ids;
+    }
+    let snp = name.split_once('-').map_or(name, |(_, snp)| snp);
+    match tree.names.get(snp) {
+        Some(id) => find(&|n| tree.node_groups(n).any(|g| tree.group(g).contains(id))),
+        None => ids,
+    }
+}
+
 /// Where Yleaf's branch sits against the terminal branch `term`.
-fn relation(nodes: &[Node], term: Option<usize>, yleaf_hg: &str) -> &'static str {
+fn relation(tree: &Tree, term: Option<usize>, yleaf_hg: &str) -> &'static str {
+    let nodes = &tree.nodes;
     let (Some(term), Some(name)) = (term, yleaf_branch(yleaf_hg)) else {
         return ".";
     };
-    let Some(y) = nodes.iter().position(|n| n.id.as_deref() == Some(name)) else {
-        return "not on this tree";
+    let y = match branches_named(tree, name)[..] {
+        [y] => y,
+        [] => return "not on this tree",
+        // Nothing says which of them Yleaf means.
+        _ => return ".",
     };
     let above = |low: usize, high: usize| {
         let mut at = nodes[low].parent;
@@ -978,7 +1006,7 @@ fn place(
         Some((c, cs, ts)) => (id(c), cs.to_string(), ts.to_string()),
         None => (".", ".".to_owned(), ".".to_owned()),
     };
-    let related = yleaf_hg.as_deref().map(|h| relation(nodes, term, h));
+    let related = yleaf_hg.as_deref().map(|h| relation(&l.tree, term, h));
     let (y_head, y_cell) = related.map_or((String::new(), String::new()), |r| {
         ("\tYleaf_relation".to_owned(), format!("\t{r}"))
     });
@@ -1272,7 +1300,7 @@ mod tests {
             "current_tree.json",
             r#"{"id": "", "children": [{"id": "A", "snps": "a1", "children": [
                {"id": "X", "snps": "x1", "children": [{"id": "Y", "snps": "y1, y1b", "children": [
-               {"id": "Z", "snps": "z1"}]}]}, {"id": "W", "snps": "w1"}]}, {"id": "Q", "snps": "q1"}]}"#,
+               {"id": "Z", "snps": "z1"}]}]}, {"id": "W", "snps": "w1, twice"}]}, {"id": "Q", "snps": "q1, twice"}]}"#,
         );
         let dir = d.root().display().to_string();
         let prefix = d.path("o");
@@ -1290,6 +1318,15 @@ mod tests {
             ("W", "other lineage"),
             ("Q", "other lineage"),
             ("R-GONE", "not on this tree"),
+            // Yleaf's marks, and a branch renamed since its release: found by
+            // the SNP after the dash. A SNP of two branches settles nothing.
+            ("A~", "ancestor"),
+            ("W~", "other lineage"),
+            ("R-x1", "same"),
+            ("R-w1", "other lineage"),
+            ("R-w1~", "other lineage"),
+            ("R-y1b*(xR-z1)", "descendant"),
+            ("R-twice", "."),
             ("NA", "."),
         ] {
             let pred = d.put(

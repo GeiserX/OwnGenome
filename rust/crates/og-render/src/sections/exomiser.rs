@@ -230,8 +230,14 @@ pub const ACMG_COLUMN: &str = "Exomiser automated ACMG-style class (includes you
 /// Exomiser's class with the criteria it applied (`acmg_evidence`, as
 /// `PM2,PP4`) in brackets, so a class raised by PP4 (the symptom terms) or
 /// PP5 (ClinVar) shows it; the class alone when the summary has no
-/// criteria (a table written before the column existed, or `.`).
+/// criteria (a table written before the column existed, or `.`). A variant
+/// with no class (`.`) reads as `not given`.
 pub fn class_with_criteria(class: String, v: &Value) -> String {
+    let class = if class == "." {
+        "not given".to_owned()
+    } else {
+        class
+    };
     let criteria = match v {
         Value::Object(m) => match m.get("acmg_evidence") {
             Some(Value::Str(c)) => c

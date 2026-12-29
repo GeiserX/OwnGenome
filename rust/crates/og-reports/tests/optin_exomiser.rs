@@ -699,8 +699,9 @@ fn the_report_says_what_a_high_score_ranks() {
     assert!(
         words.contains(
             "A high score means the gene ranks high on the symptoms given together with its \
-             variants' scores, not that its variant is damaging or causes them: judge the variant \
-             by Exomiser's ACMG class. The variant score shown (variant_score, Exomiser's \
+             variants' scores, not that its variant is damaging or causes them. Neither its \
+             scores nor its class decides that: a clinical geneticist or laboratory classifies \
+             the variant. The variant score shown (variant_score, Exomiser's \
              EXOMISER_GENE_VARIANT_SCORE) is the gene's: it repeats on each of the gene's variant \
              rows."
         ),

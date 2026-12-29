@@ -77,7 +77,7 @@ pub fn conflict_text(d: &pycompat::json::Value) -> Result<Option<String>, Malfor
 /// tree than the branch found here.
 pub const OTHER_LINEAGE: &str = "Yleaf's branch is on another lineage of this tree, \
     neither above nor below this branch: the two placements disagree on the lineage, not \
-    only in depth or name, so neither call is reliable. Compare the per-level table and \
+    only in depth or name, so at least one of them is wrong and neither call is reliable. Compare the per-level table and \
     the Conflict line before you use either.";
 /// What the reports say when Yleaf's branch is not on this tree release.
 pub const NOT_COMPARED: &str = "Yleaf's branch is not on this tree release (renamed or \
