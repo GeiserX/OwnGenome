@@ -95,10 +95,16 @@ else
   # be resumed). The workflow keeps a list of its finished tasks, so a finished
   # one writes nothing again: FINISHED says that it ended.
   FINISHED="${MANTA_DIR}/workflow.finished"
+  # The workflow opens its files at the paths it was configured with, and the
+  # receipt of the workspace knows only their content. READS_FILE holds those paths,
+  # so with the same BAM in another ALIGN_DIR the workflow is configured again.
+  READS_FILE="${MANTA_DIR}/workflow.reads"
   # shellcheck disable=SC2034  # cache_step reads it
   CACHE_MARK=   # Manta runs from here, so the BAM is read whole
   manta_run configure
-  if [ ! -e "$FINISHED" ] && cache_hit; then
+  READS="bam=$(cpath "$BAM") reference=${REF_FASTA_C}"
+  [ -z "$CALL_REGIONS" ] || READS+=" regions=$(cpath "$CALL_REGIONS")"
+  if [ ! -e "$FINISHED" ] && [ "$(cat "$READS_FILE" 2> /dev/null)" = "$READS" ] && cache_hit; then
     echo "Found an unfinished Manta run in ${MANTA_DIR}/; resuming it."
   else
     cache_drop
@@ -122,6 +128,7 @@ else
         --referenceFasta "${REF_FASTA_C}" \
         ${REGION_ARGS[@]+"${REGION_ARGS[@]}"} \
         --runDir "/genome/${SAMPLE}/manta"
+    printf '%s\n' "$READS" > "$READS_FILE"
     cache_take WORKFLOW
     cache_seal
   fi

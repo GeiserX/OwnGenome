@@ -2,7 +2,8 @@
 # Strelka2 (03c), Manta (04) and GRIDSS (04b) work in a run folder that they can
 # go on from. For 03c and 04:
 # - an interrupted run is resumed, and not configured again;
-# - it is not resumed after the BAM changed;
+# - it is not resumed after the BAM changed, nor when the same bytes are now read at
+#   another path in the container: the workspace names the paths. GENOME_DIR may move;
 # - a finished workflow is never resumed: it writes nothing again, so a result that
 #   was changed or lost would stay lost;
 # - a reference replaced between the configuration and the run stops the step with
@@ -56,6 +57,31 @@ for spec in \
   in_place "$BAM" 1500000 "x${s}"
   called "${s}-other-bam"
   configured || fail "${s}: a run configured on another BAM was resumed"
+
+  rm -rf "$D"
+  stopped "${s}-stopped-3"
+  mv "$G" "${CASE_WORK}/moved"
+  GENOME_DIR="${CASE_WORK}/moved" called "${s}-moved"
+  mv "${CASE_WORK}/moved" "$G"
+  ! configured || fail "${s}: an interrupted run was configured again after GENOME_DIR moved"
+  cp -Rp "${G}/sample1/aligned" "${G}/sample1/aligned2"
+  cp -Rp "${G}/reference" "${G}/reference2"
+  printf 'regions' | tee "${G}/regions.bed.gz" > "${G}/regions2.bed.gz"
+  printf 'TBI\001' | tee "${G}/regions.bed.gz.tbi" > "${G}/regions2.bed.gz.tbi"
+  export MANTA_CALL_REGIONS="${G}/regions.bed.gz"   # Strelka2 takes none
+  for move in "ALIGN_DIR=aligned2" "REF_FASTA=${G}/reference2/${REF##*/}.fasta" "MANTA_CALL_REGIONS=${G}/regions2.bed.gz"; do
+    [ "$s" = 04 ] || [ "${move%%=*}" != MANTA_CALL_REGIONS ] || continue
+    t="${s}-${move%%=*}"
+    rm -rf "$D"
+    stopped "${t}-stopped"
+    (export "${move?}"; called "${t}-other-path") || exit 1
+    configured || fail "${t}: a run that reads the files at the path of before was resumed"
+    ran ' --(bam|referenceFasta|callRegions) /genome/(sample1/aligned2/|reference2/|regions2\.bed\.gz )' || fail "${t}: not configured with ${move}"
+    kept "${t}-finished" "$SKIPPED"
+  done
+  unset MANTA_CALL_REGIONS
+  rm -rf "${G}/sample1/aligned2" "${G}/reference2"
+  step "${s}-without-regions"
 
   for how in changed lost; do
     if [ "$how" = changed ]; then printf 'x' >> "$VCF"; else rm -f "$VCF"; fi
