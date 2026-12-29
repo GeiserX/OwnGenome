@@ -134,7 +134,7 @@ workflow {
     COUPLE_CARRIER(file('${C}/pedigree.tsv'), ['${A}', '${B}'], ['male', 'female'],
         [file('${C}/${A}/clinvar/${A}_clinvar_hits.vcf'), file('${C}/${B}/clinvar/${B}_clinvar_hits.vcf'),
          file('${C}/${A}/paralogs/${A}_cn_intervals.tsv'), file('${C}/${B}/paralogs/${B}_cn_intervals.tsv'),
-         file('${C}/${A}/cnvpytor/${A}_cnvs.vcf.gz'), file('${C}/${B}/cnvpytor/${B}_cnvs.vcf.gz')],
+         file('${C}/${A}/cnvpytor/${A}_cnvs.vcf.gz'), file('${C}/${B}/cnvpytor/${B}_cnvs.vcf.gz')], [], [],
         file('${REPO}/assets/carrier_genes.tsv'), [], [], file('${REPO}/assets/par_grch38.bed'))
 }
 NF

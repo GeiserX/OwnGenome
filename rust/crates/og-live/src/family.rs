@@ -1036,9 +1036,32 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         let rows = table.unwrap_or_default();
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
+        // The relatedness somalier measured, and its degree at third degree or closer: related partners can
+        // share a variant from a common ancestor that the screen does not count, so the page says so.
+        let measured = verdict
+            .pairs
+            .iter()
+            .filter(|_| !held)
+            .find(|r| {
+                let pair = (cell(r, "sample_a"), cell(r, "sample_b"));
+                pair == (Some(a.as_str()), Some(b.as_str()))
+                    || pair == (Some(b.as_str()), Some(a.as_str()))
+            })
+            .filter(|r| cell(r, "verdict") != Some("not_checked"))
+            .and_then(|r| cell(r, "relatedness"))
+            .map(str::trim)
+            .and_then(|t| {
+                let x = pycompat::num::parse_float(t).ok()?;
+                x.is_finite().then_some((t, x))
+            });
+        let degree = measured
+            .map(|(_, x)| og_pedigree::degree(x))
+            .filter(|d| *d != "unrelated");
         couples.push(obj([
             ("a", s(&a)),
             ("b", s(&b)),
+            ("relatedness", opt(measured.map(|(t, _)| t))),
+            ("related_degree", opt(degree)),
             ("report", link(&md)),
             ("table", link(&format!("{base}.tsv"))),
             ("screened", Value::Bool(screened)),

@@ -891,7 +891,7 @@ pub fn table(rows: &[Row]) -> String {
 }
 
 /// What the screen does not see, whatever the inputs.
-fn residual() -> [String; 9] {
+fn residual() -> [String; 10] {
     [
         "Changes ClinVar does not list as pathogenic or likely pathogenic: a new loss-of-function change, or one \
          of uncertain significance, is not counted."
@@ -921,6 +921,12 @@ fn residual() -> [String; 9] {
             crate::findings::COMMON_OVERLAP_PERCENT
         ),
         "Low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.".to_owned(),
+        "A variant both partners inherited from a common ancestor: partners who are related, or who come from \
+         the same small community, can share one that is rare, private to the family or of uncertain \
+         significance, and only ClinVar's pathogenic and likely pathogenic changes in the listed genes count \
+         here. For partners who are second cousins or closer, ACMG suggests broader carrier testing (its tier \
+         4, near the whole exome) than this screen of listed genes."
+            .to_owned(),
     ]
 }
 
@@ -954,12 +960,32 @@ pub struct Report<'a> {
     /// One line per partner with an FMR1 allele in or possibly in the
     /// intermediate range, paired with whether the intermediate band is confirmed.
     pub fmr1_intermediate: &'a [(String, bool)],
+    /// The note for partners who are related ([`crate::related`]), or None.
+    pub ancestry: Option<&'a str>,
+    /// The relatedness somalier measured for the two, or None.
+    pub relatedness: Option<&'a crate::related::Measured>,
 }
 
 impl Report<'_> {
     fn section(&self, out: &mut Vec<String>, title: &str, keep: Outcome, none: &str) {
+        self.section_with(out, title, None, keep, none);
+    }
+
+    /// [`Self::section`] with the line `lead` under the heading.
+    fn section_with(
+        &self,
+        out: &mut Vec<String>,
+        title: &str,
+        lead: Option<&str>,
+        keep: Outcome,
+        none: &str,
+    ) {
         out.push(format!("## {title}"));
         out.push(String::new());
+        if let Some(lead) = lead {
+            out.push(lead.to_owned());
+            out.push(String::new());
+        }
         let sel: Vec<&Row> = self.rows.iter().filter(|r| r.outcome == keep).collect();
         if sel.is_empty() {
             out.push(none.to_owned());
@@ -1003,17 +1029,26 @@ impl Report<'_> {
                 self.genes
             ),
             String::new(),
-            COUNSEL.to_owned(),
-            String::new(),
         ];
+        if let Some(note) = self.ancestry {
+            out.push(note.to_owned());
+            out.push(String::new());
+        }
+        out.push(COUNSEL.to_owned());
+        out.push(String::new());
         let shared_none = if self.shared_cn.is_empty() {
             "No listed non-X-linked gene has findings in both partners."
         } else {
             "No listed non-X-linked gene has findings in both partners in the gene table. See the read-depth candidates below."
         };
-        self.section(
+        let mut shared_title = "Shared findings in non-X-linked genes".to_owned();
+        if let Some(close) = self.relatedness.and_then(|m| m.close.as_ref()) {
+            shared_title += &format!(" (related partners: {close})");
+        }
+        self.section_with(
             &mut out,
-            "Shared findings in non-X-linked genes",
+            &shared_title,
+            self.relatedness.map(|m| m.line.as_str()),
             Outcome::Shared,
             shared_none,
         );

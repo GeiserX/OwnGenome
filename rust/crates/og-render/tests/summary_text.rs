@@ -184,6 +184,8 @@ fn both_reports_give_the_couple_the_same_findings_and_risk() {
                     "Shared: NAGA (NAGA disease): assessment needs update",
                     "This sample: b-snv. A: a-snv",
                     "genetic counsellor",
+                    "Partners who are related can share a variant from a common ancestor",
+                    "second cousins or closer, ACMG suggests broader carrier testing (its tier 4)",
                 ],
             );
         }

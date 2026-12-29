@@ -363,9 +363,9 @@ fn family_a_state_is_what_the_steps_wrote() {
     assert_eq!(
         *at(&s, &["couples"]),
         j(
-            r#"[{"a": "father_a", "b": "mother_a", "report": "/family/family_a/couple_father_a_mother_a.md",
+            r#"[{"a": "father_a", "b": "mother_a", "relatedness": null, "related_degree": null, "report": "/family/family_a/couple_father_a_mother_a.md",
                "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "held": false, "shared": 1, "x_linked": 1},
-              {"a": "gf_a", "b": "gm_a", "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
+              {"a": "gf_a", "b": "gm_a", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
         ),
         "the couple screen counted from step 39's table, the grandparents not screened"
     );
@@ -384,7 +384,7 @@ fn family_a_state_is_what_the_steps_wrote() {
     assert_eq!(
         *at(&b, &["couples"]),
         j(
-            r#"[{"a": "partner_x", "b": "partner_y", "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
+            r#"[{"a": "partner_x", "b": "partner_y", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
         ),
         "family_b (pedigree.tsv only): a couple not screened yet"
     );
@@ -473,6 +473,64 @@ fn a_refused_couple_has_no_chance_until_a_check_accepts_it() {
     );
     fs::write(rel("family_a"), accepted).unwrap();
     assert_eq!(served(), saved, "the new check accepts it");
+}
+
+/// The couple carries the relatedness somalier measured, and its degree at
+/// third degree or closer: related partners can share a variant that the
+/// screen does not count. A pair without a value, a table of another run and
+/// a refused family give none.
+#[test]
+fn a_couple_carries_the_partners_measured_relatedness() {
+    let root = tmp("couple-related");
+    let couple = |name: &str, relatedness: &str, verdict: &str, current: bool| {
+        let d = root.join(name);
+        fs::create_dir(&d).unwrap();
+        fs::write(
+            d.join("members.tsv"),
+            "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+             pa\tmale\t\t\tpb\tyes\tyes\npb\tfemale\t\t\tpa\tyes\tyes\n",
+        )
+        .unwrap();
+        // The table names the pair the other way round.
+        fs::write(
+            d.join("relationships.tsv"),
+            format!(
+                "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tverdict\treason\n\
+                 pb\tpa\tpartners\t0\t{relatedness}\t{verdict}\tfixture\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            d.join("sex_check.tsv"),
+            "sample\tverdict\treason\npa\tok\tmale\npb\tok\tfemale\n",
+        )
+        .unwrap();
+        mark_as_one_run(&d);
+        if !current {
+            let m = d.join("members.tsv");
+            let text = fs::read_to_string(&m).unwrap();
+            fs::write(&m, format!("{text}pc\tmale\t\t\t\tyes\tyes\n")).unwrap();
+        }
+        let page = family_state(name, &d).unwrap();
+        let c = list(at(&page, &["couples"]))[0].clone();
+        (
+            at(&c, &["relatedness"]).clone(),
+            at(&c, &["related_degree"]).clone(),
+        )
+    };
+    let none = (Value::Null, Value::Null);
+    assert_eq!(
+        couple("cousins", "0.13", "warn", true),
+        (j(r#""0.13""#), j(r#""third degree""#))
+    );
+    assert_eq!(
+        couple("unrelated", "0.02", "ok", true),
+        (j(r#""0.02""#), Value::Null)
+    );
+    assert_eq!(couple("few-sites", "0.13", "not_checked", true), none);
+    assert_eq!(couple("no-value", "nan", "ok", true), none);
+    assert_eq!(couple("refused", "0.13", "mismatch", true), none);
+    assert_eq!(couple("stale", "0.13", "warn", false), none);
 }
 
 /// `sex_check.tsv` or a report of step 38 that cannot be read leaves out only
