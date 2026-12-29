@@ -15674,3 +15674,96 @@ fn pharmcat_undocumented_variation_coverage_omission_and_zero_cogene_note_limits
     }
     std::fs::remove_dir_all(&cyp_held).unwrap();
 }
+
+/// An FBXO11 variant that ClinVar also lists under MSH6 is no fact of MSH6:
+/// the gene keeps it as a call left out, with the reason. When step 23
+/// reports it under MSH6 (its condition is Lynch syndrome), it is an MSH6
+/// secondary finding.
+#[test]
+fn a_variant_of_an_overlapping_gene_is_a_fact_of_the_gene_it_is_in() {
+    let pos = 47_808_144;
+    let (r, a) = snv(pos);
+    let note = "the variant lies in a coding exon or splice site of FBXO11 and in none of MSH6";
+    let record = hit("chr2", pos, "MSH6,FBXO11", "het", "Pathogenic", 1, None).replace(
+        r#""gene":"MSH6,FBXO11","#,
+        &format!(r#""gene":"MSH6,FBXO11","genes_elsewhere":["MSH6"],"gene_note":"{note}","#),
+    );
+    let clinvar = format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#);
+    let held = format!(
+        r#"{{"gene":"MSH6","variant":"chr2:{pos} {r}>{a}","genotype":"het","inheritance":"AR",
+            "carrier_gene_elsewhere":true,"gene_note":"{note}"}}"#
+    );
+    // With the carrier list, and with a summary that has none.
+    for (name, more) in [
+        (
+            "gene-elsewhere",
+            format!(r#","carrier":{{"state":"ok","data":{{"carriers":[],"uncertain":[{held}]}}}}"#),
+        ),
+        ("gene-elsewhere-no-list", String::new()),
+    ] {
+        let (b, _) = run(name, &format!("{clinvar}{more}"));
+        let of = |gene: &str| {
+            facts(&b)
+                .iter()
+                .filter(|f| st(f, &["gene"]) == gene)
+                .count()
+        };
+        assert_eq!(of("MSH6"), 0, "{name}: {:?}", facts(&b));
+        assert_eq!(of("FBXO11"), 1, "{name}: {:?}", facts(&b));
+        let rows = coverage(&b, "MSH6");
+        assert!(
+            rows.iter().any(|c| st(c, &["note"]).contains(note)),
+            "{name}: {rows:?}"
+        );
+    }
+
+    let reported = format!(
+        r#"{clinvar},"clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[
+            {{"gene":"MSH6","variant":"chr2:{pos} {r}>{a}","genotype":"het"}}]}}}}}}"#
+    );
+    let (b, _) = run("gene-elsewhere-reported", &reported);
+    assert_eq!(fact(&b, "acmg_sf", "MSH6").len(), 1, "{:?}", facts(&b));
+}
+
+/// The genes a variant is not in change nothing for the gene it is in: a
+/// dominant one leaves a recessive carrier a carrier, and one changed copy of
+/// each is no pair. No carrier list says so here: only the ClinVar rows do.
+#[test]
+fn a_gene_the_variant_is_not_in_takes_no_part_in_the_fact() {
+    let held = |record: String, genes: &str, gene: &str| {
+        record.replace(
+            &format!(r#""gene":"{genes}","#),
+            &format!(
+                r#""gene":"{genes}","genes_elsewhere":["{gene}"],"gene_note":"not in {gene}","#
+            ),
+        )
+    };
+    let of = |b: &Built, gene: &str| -> Vec<String> {
+        facts(b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) == gene)
+            .map(|f| st(f, &["category"]).to_owned())
+            .collect()
+    };
+    let genes = "MUTYH,TOE1";
+    let toe1 = hit("chr1", 45_340_280, genes, "het", "Pathogenic", 1, None);
+    let (b, _) = run(
+        "held-dominant",
+        &clinvar(&held(toe1.clone(), genes, "MUTYH")),
+    );
+    assert_eq!(of(&b, "TOE1"), ["carrier"], "{:?}", facts(&b));
+    assert!(of(&b, "MUTYH").is_empty());
+    // Control: without the mark ClinVar's other gene can matter.
+    let (b, _) = run("shared-dominant", &clinvar(&toe1));
+    assert_ne!(of(&b, "TOE1"), ["carrier"], "{:?}", facts(&b));
+
+    let real = hit("chr2", 26_254_300, "HADHB", "het", "Pathogenic", 1, None);
+    let genes = "HADHA,HADHB";
+    let other = hit("chr2", 26_244_572, genes, "het", "Pathogenic", 1, None);
+    let marked = held(other.clone(), genes, "HADHB");
+    let (b, _) = run("held-pair", &clinvar(&format!("{real},{marked}")));
+    assert_eq!(of(&b, "HADHB"), ["carrier"], "{:?}", facts(&b));
+    assert_eq!(of(&b, "HADHA"), ["carrier"], "{:?}", facts(&b));
+    let (b, _) = run("shared-pair", &clinvar(&format!("{real},{other}")));
+    assert_ne!(of(&b, "HADHB"), ["carrier"], "{:?}", facts(&b));
+}

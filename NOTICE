@@ -55,6 +55,10 @@ assets/clingen_region_dosage.tsv
     (https://ftp.clinicalgenome.org), under CC0 1.0
     (https://creativecommons.org/publicdomain/zero/1.0/).
 
+assets/gene_overlap_exons.tsv
+    Coding exons of MANE v1.5 (NCBI and EMBL-EBI) and GENCODE 50, open
+    access, and of NCBI RefSeq RS_2025_08, no restriction on use.
+
 assets/licences/
     The licence texts of the sources in this list, each under its own terms.
 

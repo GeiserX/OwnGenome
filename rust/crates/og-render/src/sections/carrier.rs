@@ -40,14 +40,26 @@ fn field<'a>(row: &'a Value, key: &str) -> &'a str {
     }
 }
 
+/// Whether the variant of `row` lies in another gene than the row's. Such a row
+/// says that and nothing of what a change in its own gene means: not its
+/// inheritance, its X copies or its carrier status. Every such text of this
+/// file asks here, and so does the live page through [`x_linked_het`],
+/// [`x_linked_unread`], [`held_note`] and [`interpretation`].
+fn held_for_another_gene(row: &Value) -> bool {
+    matches!(row, Value::Object(fields)
+        if fields.get("carrier_gene_elsewhere") == Some(&Value::Bool(true)))
+}
+
 /// Whether `row` is a heterozygous call in a gene the list marks X-linked
-/// dominant, by its inheritance or its dominant column.
+/// dominant, by its inheritance or its dominant column. Never a row that
+/// [`held_for_another_gene`] names.
 fn x_dominant_het(row: &Value) -> bool {
     let dom = match field(row, "dominant") {
         "" => None,
         d => Some(d),
     };
     is_het(row)
+        && !held_for_another_gene(row)
         && CarrierEligibility::of_row(field(row, "gene"), field(row, "inheritance"), dom, None)
             .is_x_dominant()
 }
@@ -60,17 +72,20 @@ pub fn is_het(row: &Value) -> bool {
 
 /// Whether `row` is a heterozygous call in an X-linked gene that is not on the
 /// list as dominant. The list has the genes both X and Y carry as `AR`, so a man
-/// has one copy of each of these.
+/// has one copy of each of these. Never a row that `held_for_another_gene`
+/// names.
 pub fn x_linked_het(row: &Value) -> bool {
-    matches!(field(row, "inheritance"), "XL" | "XLR") && is_het(row)
+    matches!(field(row, "inheritance"), "XL" | "XLR") && is_het(row) && !held_for_another_gene(row)
 }
 
 /// Whether `row` is a call in an X-linked gene whose genotype does not say how
-/// many copies are changed, such as `unknown` or none.
+/// many copies are changed, such as `unknown` or none. Never a row that
+/// `held_for_another_gene` names.
 pub fn x_linked_unread(row: &Value) -> bool {
     matches!(field(row, "inheritance"), "XL" | "XLR" | "XLD")
         && !is_het(row)
         && !matches!(field(row, "genotype"), "hom" | "hemi" | "hemizygous")
+        && !held_for_another_gene(row)
 }
 
 /// The status of one changed copy of an X-linked gene in a woman, or when the
@@ -128,7 +143,8 @@ pub enum Group {
 pub fn group(row: &Value, hits: &[Value], pairs: &MultipleHits, male: bool) -> Group {
     if x_dominant_het(row) {
         Group::XDominant
-    } else if male && x_linked_het(row)
+    } else if held_for_another_gene(row)
+        || male && x_linked_het(row)
         || x_linked_unread(row)
         || unassessed_pair(row, hits, pairs)
         || open_assessment(row)
@@ -247,14 +263,23 @@ fn row(x: &D<'_>, hits: &[Value], pairs: &MultipleHits, male: bool) -> Result<St
     ))
 }
 
-/// A condition mismatch requires review independently of the genotype and phase.
+/// The meaning of a row whose variant lies in another gene; its `gene_note`
+/// names that gene.
+pub const GENE_ELSEWHERE: &str = "Not counted as a carrier finding of this gene";
+
+/// A variant of another gene, or a condition mismatch, is held for review
+/// independently of the genotype and phase.
 pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
-    if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
-    {
+    let flag =
+        |k: &str| matches!(row, Value::Object(fields) if fields.get(k) == Some(&Value::Bool(true)));
+    if flag("carrier_condition_mismatch") {
         return Some((
             "ClinVar's condition could not be matched to the carrier-list condition. Review the variant before interpreting it as a carrier finding",
             Vec::new(),
         ));
+    }
+    if held_for_another_gene(row) {
+        return Some((GENE_ELSEWHERE, Vec::new()));
     }
     og_summary::collect::phase::interpretation(row)
 }
@@ -333,13 +358,18 @@ pub fn held_note(
 }
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    // The other gene the variant lies in.
+    let gene_note = match x.opt("gene_note")? {
+        Some(note) => format!("; {}", note.text()?),
+        None => String::new(),
+    };
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
         // A held call keeps a condition mismatch visible: both need review.
         if let Some((meaning, _)) = interpretation(x.v) {
             out += &format!("; {meaning}");
         }
-        return Ok(out);
+        return Ok(out + &gene_note);
     }
     let mut out = call_note(x)?;
     if let Some((meaning, witness)) = interpretation(x.v) {
@@ -348,6 +378,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
             out += &format!(" ({})", witness.join(" and "));
         }
     }
+    out += &gene_note;
     let evidence = two_hits::evidence_notes(x)?;
     if !evidence.is_empty() {
         out += &format!(" ({evidence})");
@@ -364,9 +395,13 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
 /// `dominant` cell is XLD has another, X-linked dominant, disorder, which
 /// says nothing of the mode for this allele (the couple screen's guard
 /// reads it the same way), so its row says the mode is not known. Empty for
-/// an autosomal row, and for a woman's call that is not
-/// [`one_copy_of_listed`]: the row gives that result itself.
+/// an autosomal row, for a row that [`held_for_another_gene`] names, and for a
+/// woman's call that is not [`one_copy_of_listed`]: the row gives that result
+/// itself.
 fn x_linked(x: &D<'_>, male: bool) -> Result<String, Malformed> {
+    if held_for_another_gene(x.v) {
+        return Ok(String::new());
+    }
     let word = |key: &str| -> Result<String, Malformed> {
         Ok(match x.opt(key)? {
             Some(v) if !v.is_none() => v.text()?,
@@ -688,6 +723,113 @@ mod tests {
         );
         let g6pd = row("G6PD");
         assert!(g6pd.contains("not carrier status"), "{g6pd}");
+    }
+
+    /// A variant of RS1 that ClinVar also lists under CDKL5: CDKL5's row says
+    /// where the variant lies and nothing of CDKL5's X-linked condition, for
+    /// any sex and genotype, in both reports. RS1's own row keeps its text.
+    #[test]
+    fn a_row_held_for_another_gene_says_nothing_of_its_own_genes_condition() {
+        use og_summary::collect::carrier::Carrier;
+        use og_summary::collect::clinvar::{Floor, HitRecords};
+        use og_summary::collect::two_hits::DeletionInputs;
+        use pycompat::json::{Dump, dumps};
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
+            step35: Ok(None),
+        };
+        for (held, own, (chrom, pos, r, a, genes)) in [
+            (
+                "CDKL5",
+                "RS1",
+                ("chrX", "18647309", "C", "G", "CDKL5:6792|RS1:6247"),
+            ),
+            (
+                "OFD1",
+                "TRAPPC2",
+                ("chrX", "13714506", "C", "G", "OFD1:8481|TRAPPC2:6399"),
+            ),
+            (
+                "IKBKG",
+                "G6PD",
+                ("chrX", "154546061", "T", "C", "IKBKG:8517|G6PD:2539"),
+            ),
+        ] {
+            let info = format!(
+                "GENEINFO={genes};CLNSIG=Pathogenic;\
+                 CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided"
+            );
+            let hits: Result<HitRecords, String> = Ok((
+                Floor::default(),
+                vec![
+                    [
+                        chrom,
+                        pos,
+                        ".",
+                        r,
+                        a,
+                        ".",
+                        "PASS",
+                        &info,
+                        "GT:GQ:DP:AD",
+                        "0/1:60:35:17,18",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec(),
+                ],
+            ));
+            let card = Carrier::read(assets, &hits, &deletions).unwrap().to_json();
+            let card = dumps(&card, &Dump::default()).unwrap();
+            assert!(card.contains(r#""genotype": "het""#), "{card}");
+            for (sex, genotype, own_text) in [
+                ("female", "het", X_LINKED_CARRIER),
+                ("male", "het", X_LINKED_HET_MALE),
+                ("male", "hemi", "one changed copy on the only X"),
+                ("male", "unknown", X_LINKED_UNREAD),
+            ] {
+                let card = card.replace(
+                    r#""genotype": "het""#,
+                    &format!(r#""genotype": "{genotype}""#),
+                );
+                let summary = Summary::parse(&format!(
+                    r#"{{"sample": "S", "generated_utc": "2026-01-02 03:04 UTC",
+                        "run": {{"started_utc": null, "declared_sex": "{sex}"}},
+                        "databases": {{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}},
+                        "cyp2d6": null, "manifest": [], "not_run": [], "not_assessed": [],
+                        "sections": {{"carrier": {{"state": "ok", "data": {card}}}}}}}"#
+                ))
+                .unwrap();
+                for shown in [
+                    crate::text::report(&summary).unwrap(),
+                    crate::html::report(&summary).unwrap(),
+                ] {
+                    let row = |gene: &str| {
+                        let from = shown
+                            .find(&format!("{gene} ("))
+                            .unwrap_or_else(|| panic!("{gene}: {shown}"));
+                        let rest = &shown[from..];
+                        rest[..rest.find(['\n', '<']).unwrap_or(rest.len())].to_owned()
+                    };
+                    let said = row(held);
+                    assert!(said.contains(GENE_ELSEWHERE), "{sex} {genotype}: {said}");
+                    assert!(
+                        said.contains(&format!(
+                            "in none of {held}, so it is not counted for {held}"
+                        )),
+                        "{sex} {genotype}: {said}"
+                    );
+                    for word in ["X-linked", "changed copy", "carrier status", "dominant"] {
+                        assert!(!said.contains(word), "{sex} {genotype}, {word}: {said}");
+                    }
+                    let kept = row(own);
+                    assert!(kept.contains(own_text), "{sex} {genotype}: {kept}");
+                    assert!(!shown.contains(X_DOMINANT_NOTE), "{shown}");
+                }
+            }
+        }
     }
 
     /// An XL gene with a separate X-linked dominant disorder (the `dominant`

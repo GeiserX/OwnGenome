@@ -116,7 +116,7 @@ pub const SPLICE_MARGIN: i64 = 2;
 
 /// Whether the attribute column has the pair `tag "<tag>"` (a GTF repeats
 /// `tag`, so the last value alone is not enough).
-fn has_tag(attrs: &[u8], tag: &[u8]) -> bool {
+pub(super) fn has_tag(attrs: &[u8], tag: &[u8]) -> bool {
     attrs.split(|&b| b == b';').any(|pair| {
         pair.trim_ascii()
             .strip_prefix(b"tag \"")

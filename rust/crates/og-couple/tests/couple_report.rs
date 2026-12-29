@@ -1512,6 +1512,114 @@ fn a_two_copy_partner_beside_a_one_copy_partner_is_not_cleared_of_2_plus_0() {
 }
 
 #[test]
+fn a_variant_of_an_overlapping_gene_is_set_aside_beside_a_partner_finding() {
+    // ClinVar lists this FBXO11 variant under MSH6 too; it is in no coding
+    // exon of MSH6.
+    let f = Fixture::new();
+    let t = Dir::new("multigene");
+    let ped = t.put("pedigree.tsv", PED);
+    let both = |condition: &str| {
+        format!(
+            "{HEAD}chr2\t47808144\t872795\tC\tA\t.\tPASS\tGENEINFO=MSH6:2956|FBXO11:80204;\
+             CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};CLNDN={condition}\tGT:GQ:DP\t0/1:60:30\n"
+        )
+    };
+    let b = t.put(
+        "B.vcf",
+        &format!(
+            "{HEAD}{}{}",
+            f.hit("MSH6", "0/1", -40_000),
+            f.hit("FBXO11", "0/1", 40_000)
+        ),
+    );
+    let screen = |name: &str, a: &str| {
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={a}"), format!("B={b}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    let note = "Set aside for A, not a carrier finding on its own: chr2:47808144 C>A het in MSH6: \
+                ClinVar calls this variant pathogenic, but it lies in a coding exon or splice site of \
+                FBXO11 and in none of MSH6, so it is not counted for MSH6.";
+    // B has a finding in both genes. A's is FBXO11's alone: a shared risk
+    // there and none in MSH6.
+    let a = t.put("A_none.vcf", &both("not_provided"));
+    let (r, md) = screen("none", &a);
+    assert_ne!(cell(&r, "MSH6", "findings_b"), ".", "control: {r:?}");
+    assert_eq!(cell(&r, "MSH6", "findings_a"), ".", "{r:?}");
+    assert!(
+        cell(&r, "FBXO11", "findings_a").contains("chr2:47808144 C>A"),
+        "{r:?}"
+    );
+    assert!(md.contains(note), "{md}");
+    assert!(!shared_head(&md).contains("MSH6"), "{md}");
+    // ClinVar names MSH6's recessive condition: the hit is MSH6's too.
+    let a = t.put(
+        "A_cmmrd.vcf",
+        &both("Constitutional_mismatch_repair_deficiency_syndrome"),
+    );
+    let (r, md) = screen("cmmrd", &a);
+    assert!(
+        cell(&r, "MSH6", "findings_a").contains("chr2:47808144 C>A"),
+        "{r:?}"
+    );
+    assert!(!md.contains(note), "{md}");
+
+    // An unverified call of the FBXO11 variant takes nothing from A's own
+    // MSH6 finding.
+    let own = f.hit("MSH6", "0/1", -40_000);
+    let unverified = both("not_provided")
+        .strip_prefix(HEAD)
+        .unwrap()
+        .replace("GT:GQ:DP\t0/1:60:30", "GT\t0/1");
+    let (alone, _) = screen("own", &t.put("A_own.vcf", &format!("{HEAD}{own}")));
+    let (beside, md) = screen(
+        "own_and_unverified",
+        &t.put("A_unverified.vcf", &format!("{HEAD}{own}{unverified}")),
+    );
+    assert!(
+        md.contains("not counted for MSH6. No genotype quality or read depth"),
+        "{md}"
+    );
+    assert_eq!(alone["MSH6"], beside["MSH6"]);
+
+    // A deletion that reaches both genes counts for both and says so.
+    let deleted = format!("C{}", "AG".repeat(700));
+    let a = t.put(
+        "A_both.vcf",
+        &both("not_provided")
+            .replace("47808144", "47806850")
+            .replace("\tC\tA\t", &format!("\t{deleted}\tC\t")),
+    );
+    let (r, md) = screen("both", &a);
+    assert_ne!(cell(&r, "MSH6", "findings_a"), ".", "{r:?}");
+    assert!(
+        md.contains("The variant also lies in a coding exon or splice site of FBXO11"),
+        "{md}"
+    );
+}
+
+#[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();
     let t = Dir::new("smn");

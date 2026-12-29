@@ -174,15 +174,15 @@ pub fn origin_note(x: &D<'_>) -> Result<String, Malformed> {
     })
 }
 
-/// The severity, rule, rule condition, mechanism and two-hit notes of a
-/// row, then the pair word of a recessive gene with its phase and note.
+/// The severity, rule, rule condition, mechanism, shared-gene and two-hit
+/// notes of a row, then the pair word of a recessive gene with its phase and note.
 /// The files the collector could not read are named apart as data gaps,
 /// so they never read as evidence about the variant. `counted`: the gene's
 /// rule counts the row, so an unclear phase or copy-number check is not
 /// its result.
 fn extra(x: &D<'_>, assessment: bool, counted: bool) -> Result<String, Malformed> {
     let mut out = String::new();
-    for k in ["rule_note", "rule_condition", "mechanism_note"] {
+    for k in ["rule_note", "rule_condition", "mechanism_note", "gene_note"] {
         if let Some(v) = x.opt(k)? {
             out += &format!("; {}", v.text()?);
         }
@@ -505,10 +505,12 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 Some(held) if held != reason => format!("{reason}; {held}"),
                 _ => reason,
             };
-            let reason = match x.opt("mechanism_note")? {
-                Some(note) => format!("{reason}; {}", note.text()?),
-                None => reason,
-            };
+            let mut reason = reason;
+            for k in ["mechanism_note", "gene_note"] {
+                if let Some(note) = x.opt(k)? {
+                    reason += &format!("; {}", note.text()?);
+                }
+            }
             let reason = if x.flag("last_exon")? {
                 format!("{reason}; {LAST_EXON}")
             } else {

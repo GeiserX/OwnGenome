@@ -104,6 +104,7 @@ followups-ci-3-sv-rule-regions	assets/sv_rule_regions.tsv bin/og scripts/ci/buil
 followups-clinvar-traits-1-rules-html	assets/genotype_rules.tsv assets/traits.tsv scripts/42-traits.sh scripts/ci/check-rule-alleles.sh bin/og
 followups-cn-1-couple-report	assets/carrier_genes.tsv assets/par_grch38.bed assets/stub/pedigree.tsv bin/og modules/local/couple/* modules/local/html_report/* scripts/39-couple.sh scripts/ci/fake-docker/lib.sh
 followups-nf-1-nf-wiring	assets/stub/* assets/test_samplesheet.csv assets/steps.tsv conf/test.config conf/test_all.config conf/containers.config modules/local/html_report/* modules/local/couple/* modules/local/parascopy/* modules/local/deepvariant/* modules/local/cpsr/* modules/local/clinvar_norm/* modules/local/clinvar_screen/* modules/local/locityper/* workflows/* tests/fixtures/consumer_export/sites.tsv.gz bin/og
+gene-overlap-1-catalog	assets/acmg_sf.tsv assets/carrier_genes.tsv assets/gene_overlap_exons.tsv bin/og scripts/ci/build-gene-overlap.sh scripts/ci/fake-docker/lib.sh scripts/ci/lib/fetch-pinned.sh
 genome-lookup-1	bin/og scripts/ci/fake-docker/lib.sh scripts/owngenome-lookup.sh
 genotype-rule-rows-1-str-extra	assets/str_extra_loci.json assets/stub/db/catalog.json scripts/09-expansion-hunter.sh scripts/ci/fake-docker/lib.sh scripts/setup.sh bin/og
 genotype-rules-1-phase	assets/genotype_rules.tsv assets/traits.tsv modules/local/traits/* modules/local/vcf_precheck/* scripts/42-traits.sh scripts/ci/check-rule-alleles.sh scripts/ci/fake-docker/lib.sh scripts/validate-setup.sh bin/og

@@ -74,7 +74,7 @@ else echo "FAIL: the pgs key"; failed=1; fi
 
 # --data-entries: the e2e workflow restores and saves the entries it prints.
 printf '%s\n' consumer-export-1 mocha-1 archaic-ancestry-1 bash-step-08-hla prs-scores-and-run-options-1-strand-sex \
-  callability-1-catalog cn-intervals-1-catalog followups-ci-3-sv-rule-regions i411-sf-mechanism-1-acmg-lof > "${T}/cases.txt"
+  callability-1-catalog cn-intervals-1-catalog followups-ci-3-sv-rule-regions gene-overlap-1-catalog i411-sf-mechanism-1-acmg-lof > "${T}/cases.txt"
 got=$("$RUN" --data-entries "${T}/cases.txt" | paste -sd' ' -)
 if [ "$got" = "mocha archaic hla pgs catalogs" ]; then echo "PASS: --data-entries gives each entry of the listed cases once"
 else echo "FAIL: --data-entries gave '${got}'"; failed=1; fi
@@ -83,15 +83,15 @@ got=$("$RUN" --data-entries "${T}/cases.txt")
 if [ -z "$got" ]; then echo "PASS: --data-entries gives nothing for a case that reads no entry"
 else echo "FAIL: --data-entries gave '${got}' for a case that reads no entry"; failed=1; fi
 
-# catalogs: the downloads of the three table builders, each in its folder.
+# catalogs: the downloads of four table builders, each in its folder.
 if "$RUN" --data-key catalogs | grep -E '^e2e-data-catalogs-[0-9a-f]{16}$' > /dev/null; then echo "PASS: the catalogs key is a hash"
 else echo "FAIL: the catalogs key"; failed=1; fi
 # Every row must be "NAME URL SHA256": a malformed row would reach the fill.
-list=$( { bash "${REPO}/scripts/ci/build-callability.sh" --list; bash "${REPO}/scripts/ci/build-cn-intervals.sh" --list; bash "${REPO}/scripts/ci/build-sv-rule-regions.sh" --list; } )
+list=$( { bash "${REPO}/scripts/ci/build-callability.sh" --list; bash "${REPO}/scripts/ci/build-cn-intervals.sh" --list; bash "${REPO}/scripts/ci/build-sv-rule-regions.sh" --list; bash "${REPO}/scripts/ci/build-gene-overlap.sh" --list; } )
 n=$(awk 'NF == 3 && $2 ~ /^https:/ && $3 ~ /^[0-9a-f]{64}$/' <<< "$list" | wc -l | tr -d ' ')
 all=$(wc -l <<< "$list" | tr -d ' ')
-if [ "$n" = 15 ] && [ "$all" = 15 ]; then echo "PASS: the three builders list 15 pinned downloads (7, 4 and 4), every row well formed"
-else echo "FAIL: the builders list ${all} rows, ${n} of them well formed; want 15 and 15"; failed=1; fi
+if [ "$n" = 18 ] && [ "$all" = 18 ]; then echo "PASS: the four builders list 18 pinned downloads (7, 4, 4 and 3), every row well formed"
+else echo "FAIL: the builders list ${all} rows, ${n} of them well formed; want 18 and 18"; failed=1; fi
 mkdir -p "${T}/catalogs/callability"
 expect "catalogs: an entry with no file fails" 1 catalogs
 bash "${REPO}/scripts/ci/build-callability.sh" --list | head -n 1 | { read -r name _ _; echo planted > "${T}/catalogs/callability/${name}"; }

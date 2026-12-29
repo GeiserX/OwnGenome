@@ -163,9 +163,13 @@ fn hit_anchor(i: usize) -> &'static str {
 
 /// `GENE chrom:pos REF>ALT`.
 fn hit_label(h: &Value, path: &str) -> Result<String, Malformed> {
+    let genes = match og_summary::gene_place::genes_here(h) {
+        Some(g) => g,
+        None => s_truthy(h, "gene", ".", path)?,
+    };
     Ok(format!(
         "{} {}:{} {}>{}",
-        s_truthy(h, "gene", ".", path)?,
+        genes,
         py(need(h, "chrom", path)?)?,
         py(need(h, "pos", path)?)?,
         s_or(h, "ref", "", path)?,
@@ -640,6 +644,9 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
                 s_truthy(h, "genotype", ".", hp)?,
                 if low { ", low-confidence call" } else { "" }
             );
+            if let Some(Value::Str(note)) = get(h, "gene_note", hp)? {
+                m.detail += &format!("; {note}");
+            }
             marks.push(m);
         }
     }
