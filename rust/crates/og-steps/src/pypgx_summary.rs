@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use og_io::Utf8;
 use pycompat::csv::{Quoting, Reader};
 
-use crate::pgx_rules::{self, CYP2D6_GT_DOSAGE_OK, Error, TextLines, is_call, strip};
+use crate::pgx_rules::{self, CYP2D6_GT_VERIFIED, Error, TextLines, is_call, strip};
 
 /// The summary's columns. `Core_dosage` comes last, so readers that count
 /// columns keep the first eleven where they were: on the CYP2C19 row it is
@@ -178,7 +178,7 @@ fn cyp2d6_evidence(
         }
     } else if evidence[3] == "PASS" && evidence[4] == "ok" {
         let Some(gap) = dosage_gap else {
-            evidence[4] = CYP2D6_GT_DOSAGE_OK.to_owned();
+            evidence[4] = CYP2D6_GT_VERIFIED.to_owned();
             return cyp2d6_phenotype(diplotype).unwrap_or("Indeterminate (no CPIC activity value)");
         };
         evidence[3] = gap;
@@ -205,11 +205,84 @@ fn cyp2d6_evidence(
 /// a table that does not say verifies nothing either. `observed(variant)` is
 /// what the VCF's records say of the variant's ALT ([`AltSeen`]), or `None`
 /// without a record, which the filter cell already reports.
-fn cyp2d6_dosage_gap(
+/// Identity of a single diploid VCF record carrying a defining ALT, used to
+/// detect a joint `1/2` genotype (opposite copies on one record without `PS`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct JointRecord {
+    chrom: String,
+    pos: u64,
+    ref_allele: String,
+    alts: String,
+    alt: usize,
+    gt_alleles: (usize, usize),
+}
+
+fn same_joint_record(a: &JointRecord, b: &JointRecord) -> bool {
+    a.chrom == b.chrom
+        && a.pos == b.pos
+        && a.ref_allele == b.ref_allele
+        && a.alts == b.alts
+        && a.alt != b.alt
+        && (a.gt_alleles == (a.alt, b.alt) || a.gt_alleles == (b.alt, a.alt))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SingleCopyEvidence {
+    is_first: bool,
+    record: Option<JointRecord>,
+    support: AltSupport,
+}
+
+/// Strict phase verification for single-copy defining sites:
+/// - 0 or 1 single-copy site needs no `PS`.
+/// - A single joint diploid `1/2` record proves opposite copies for that pair
+///   without `PS` (and contradicts two variants belonging to the same allele).
+/// - Two or more single-copy sites across separate records (or 3+ total)
+///   require one shared `PhaseSet` placing each allele's sites on opposite
+///   copies, rejecting unphased, disconnected, or contradictory phase.
+fn verify_strict_phase(items: &[SingleCopyEvidence]) -> bool {
+    if items.len() <= 1 {
+        return true;
+    }
+    for i in 0..items.len() {
+        for j in (i + 1)..items.len() {
+            if let (Some(ra), Some(rb)) = (&items[i].record, &items[j].record)
+                && same_joint_record(ra, rb)
+                && items[i].is_first == items[j].is_first
+            {
+                return false;
+            }
+        }
+    }
+    if items.len() == 2
+        && let (Some(ra), Some(rb)) = (&items[0].record, &items[1].record)
+        && same_joint_record(ra, rb)
+        && items[0].is_first != items[1].is_first
+    {
+        return true;
+    }
+    let mut expected: Option<(PhaseSet, bool)> = None;
+    for item in items {
+        let AltSupport::Phased { phase_set, first } = item.support else {
+            return false;
+        };
+        let orientation = (phase_set, first == item.is_first);
+        match expected {
+            None => expected = Some(orientation),
+            Some(prev) if prev == orientation => {}
+            Some(_) => return false,
+        }
+    }
+    true
+}
+
+fn cyp2d6_dosage_gap<C>(
+    ctx: &mut C,
     diplotype: &str,
     mut variants_of: impl FnMut(&str) -> Option<Vec<String>>,
     mut structural: impl FnMut(&str) -> Option<bool>,
-    mut observed: impl FnMut(&str) -> Result<Option<AltSeen>, Error>,
+    mut observed: impl FnMut(&mut C, &str) -> Result<Option<AltSeen>, Error>,
+    mut other_sites: impl FnMut(&mut C, &[String]) -> Result<OtherSites, Error>,
 ) -> Result<Option<String>, Error> {
     const NOT_VERIFIED: &str = "CYP2D6 copies of the defining variants not verified";
     let not_plain = || Ok(Some(format!("{NOT_VERIFIED}: not a plain two-copy call")));
@@ -221,9 +294,10 @@ fn cyp2d6_dosage_gap(
         return not_plain();
     };
     let (a, b) = (strip(a), strip(b));
-    // An allele pypgx's table lacks is reported by the filter cell.
     let (Some(va), Some(vb)) = (variants_of(a), variants_of(b)) else {
-        return Ok(None);
+        return Ok(Some(format!(
+            "{NOT_VERIFIED}: pypgx's allele table lacks defining variants for {diplotype}"
+        )));
     };
     if va.is_empty() || vb.is_empty() {
         return not_plain();
@@ -240,21 +314,54 @@ fn cyp2d6_dosage_gap(
         }
     }
     let mut conflicts = Vec::new();
+    let mut single_copy = Vec::new();
     for v in va.iter().chain(vb.iter().filter(|v| !va.contains(v))) {
-        let want = usize::from(va.contains(v)) + usize::from(vb.contains(v));
-        match observed(v)? {
-            None => {}
-            Some(AltSeen::One(_, Some(copies))) if copies == want => {}
-            Some(AltSeen::One(gt, Some(copies))) => conflicts.push(format!(
+        let in_a = va.contains(v);
+        let in_b = vb.contains(v);
+        let want = usize::from(in_a) + usize::from(in_b);
+        match observed(ctx, v)? {
+            None => conflicts.push(format!(
+                "{} is not in the VCF, the call needs {want}",
+                variant_name(v)
+            )),
+            Some(AltSeen::One {
+                copies: Some(copies),
+                support,
+                record,
+                ..
+            }) if copies == want => {
+                if want == 1 {
+                    match support {
+                        Some(support) => single_copy.push(SingleCopyEvidence {
+                            is_first: in_a,
+                            record,
+                            support,
+                        }),
+                        None => conflicts.push(format!(
+                            "{} gives no phased or heterozygous support, the call needs 1",
+                            variant_name(v)
+                        )),
+                    }
+                }
+            }
+            Some(AltSeen::One {
+                gt,
+                copies: Some(copies),
+                ..
+            }) => conflicts.push(format!(
                 "{} GT {gt} has {copies} ALT cop{}, the call needs {want}",
                 variant_name(v),
                 if copies == 1 { "y" } else { "ies" }
             )),
-            Some(AltSeen::One(gt, None)) if gt.is_empty() => conflicts.push(format!(
+            Some(AltSeen::One {
+                gt, copies: None, ..
+            }) if gt.is_empty() => conflicts.push(format!(
                 "{} has no genotype of exactly one sample, the call needs {want}",
                 variant_name(v)
             )),
-            Some(AltSeen::One(gt, None)) => conflicts.push(format!(
+            Some(AltSeen::One {
+                gt, copies: None, ..
+            }) => conflicts.push(format!(
                 "{} GT {gt} gives no ALT copy number, the call needs {want}",
                 variant_name(v)
             )),
@@ -264,21 +371,47 @@ fn cyp2d6_dosage_gap(
             )),
         }
     }
-    Ok((!conflicts.is_empty()).then(|| {
-        format!(
+    if !conflicts.is_empty() {
+        return Ok(Some(format!(
             "CYP2D6 ALT copies do not fit {diplotype}: {}",
             conflicts.join("; ")
-        )
-    }))
+        )));
+    }
+    if !verify_strict_phase(&single_copy) {
+        return Ok(Some(format!(
+            "CYP2D6 phase does not verify {diplotype}: defining variants are not phased onto the expected copies"
+        )));
+    }
+    let explained: Vec<String> = va.into_iter().chain(vb).collect();
+    match other_sites(ctx, &explained)? {
+        OtherSites::Alt => {
+            return Ok(Some(format!(
+                "CYP2D6 defining sites have an unexplained ALT call for {diplotype}"
+            )));
+        }
+        OtherSites::Invalid => {
+            return Ok(Some(format!(
+                "CYP2D6 defining sites have an invalid VCF header or overlapping record for {diplotype}"
+            )));
+        }
+        OtherSites::Reference | OtherSites::Unassessed => {}
+    }
+    Ok(None)
 }
 
 /// What the VCF's records say of one defining variant's ALT.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AltSeen {
-    /// One record lists the ALT: its GT, and the ALT copies that GT gives
-    /// (`None` for a GT that is not two called alleles). The GT is empty
-    /// when the record has none, or does not have exactly one sample.
-    One(String, Option<usize>),
+    /// One record lists the ALT: its GT, the ALT copies that GT gives
+    /// (`None` for a GT that is not two called alleles), its phase support,
+    /// and its record identity. The GT is empty when the record has none,
+    /// or does not have exactly one sample.
+    One {
+        gt: String,
+        copies: Option<usize>,
+        support: Option<AltSupport>,
+        record: Option<JointRecord>,
+    },
     /// This many records list the ALT. Each is its own count, so none of
     /// them is the count, whichever comes first.
     Several(usize),
@@ -344,17 +477,23 @@ fn cyp2d6_cnv_gap(cnv: &str) -> Option<String> {
     }
 }
 
+/// Parses a single VCF allele index (`0..=max_allele`), requiring nonempty ASCII
+/// digits so malformed tokens like `+1` are never accepted.
+fn parse_allele_index(tok: &str, max_allele: usize) -> Option<usize> {
+    if tok.is_empty() || !tok.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    tok.parse::<usize>().ok().filter(|&i| i <= max_allele)
+}
+
 /// Whether a complete GT names the defining ALT. A listed ALT is not a
 /// sample call, and a partially missing genotype cannot establish it.
 fn genotype_calls_alt(genotype: &str, alt: usize, n_alts: usize) -> bool {
     let mut present = false;
     for a in genotype.split(['/', '|']) {
-        let Ok(i) = a.parse::<usize>() else {
+        let Some(i) = parse_allele_index(a, n_alts) else {
             return false;
         };
-        if i > n_alts {
-            return false;
-        }
         present |= i == alt;
     }
     present
@@ -384,6 +523,60 @@ enum PhaseSet {
     Explicit(u32),
 }
 
+#[derive(Default)]
+struct FormatFields {
+    gt: Option<usize>,
+    ft: Option<usize>,
+    gq: Option<usize>,
+    ps: Option<usize>,
+    psl: Option<usize>,
+    ad: Option<usize>,
+    len: Option<usize>,
+}
+
+/// Parses evidence FORMAT keys once, rejecting duplicate keys (`GT`, `FT`,
+/// `GQ`, `PS`, `PSL`, `AD`, `LEN`) so a repeated key cannot supply
+/// contradictory proof or hide a called ALT.
+fn parse_evidence_format(format: &str) -> Option<FormatFields> {
+    let mut out = FormatFields::default();
+    for (i, key) in format.split(':').enumerate() {
+        let slot = match key {
+            "GT" => &mut out.gt,
+            "FT" => &mut out.ft,
+            "GQ" => &mut out.gq,
+            "PS" => &mut out.ps,
+            "PSL" => &mut out.psl,
+            "AD" => &mut out.ad,
+            "LEN" => &mut out.len,
+            _ => continue,
+        };
+        if slot.replace(i).is_some() {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// Whether a present GT string contains malformed allele tokens (such as `+1`,
+/// out-of-range allele indices, or empty allele slots) or non-diploid ploidy
+/// other than a single missing `.`.
+fn is_malformed_gt(gt: &str, max_allele: usize) -> bool {
+    if gt.is_empty() {
+        return true;
+    }
+    if gt == "." {
+        return false;
+    }
+    let mut count = 0usize;
+    for tok in gt.split(['/', '|']) {
+        count += 1;
+        if tok != "." && parse_allele_index(tok, max_allele).is_none() {
+            return true;
+        }
+    }
+    count != 2
+}
+
 struct Observation {
     site: Site,
     gt: String,
@@ -391,27 +584,52 @@ struct Observation {
     alt: usize,
     allele_count: usize,
     sample_pass: bool,
+    invalid_format: bool,
+    gt_present: bool,
+    record_key: (String, u64, String, String),
 }
 
 impl Observation {
+    fn has_malformed_gt(&self) -> bool {
+        self.gt_present && is_malformed_gt(&self.gt, self.allele_count.saturating_sub(1))
+    }
+
+    fn has_malformed_evidence(&self) -> bool {
+        self.invalid_format || self.has_malformed_gt()
+    }
+
     fn mentions_alt(&self) -> bool {
+        if self.invalid_format {
+            return false;
+        }
+        let max_allele = self.allele_count.saturating_sub(1);
+        self.gt
+            .split(['/', '|'])
+            .any(|a| parse_allele_index(a, max_allele) == Some(self.alt))
+    }
+
+    /// Review-only ALT signal: also flags malformed tokens (such as `+1`)
+    /// that previously parsed as the marker ALT, even below the GQ floor or
+    /// under failed filters. Never used to establish a verified dosage.
+    fn mentions_alt_for_review(&self) -> bool {
+        if self.invalid_format {
+            return false;
+        }
         self.gt
             .split(['/', '|'])
             .any(|a| a.parse::<usize>().ok() == Some(self.alt))
     }
 
     fn site_diploid_gt(&self) -> Option<(Option<usize>, Option<usize>)> {
-        if self.site.filter != "PASS" || !self.sample_pass {
+        if self.has_malformed_evidence() || self.site.filter != "PASS" || !self.sample_pass {
             return None;
         }
+        let max_allele = self.allele_count.saturating_sub(1);
         let allele = |a: &str| {
             if a == "." {
                 Some(None)
             } else {
-                a.parse::<usize>()
-                    .ok()
-                    .filter(|&i| i < self.allele_count)
-                    .map(Some)
+                parse_allele_index(a, max_allele).map(Some)
             }
         };
         let (a, b) = self.gt.split_once(['/', '|'])?;
@@ -464,6 +682,18 @@ impl Observation {
             None => AltSupport::Heterozygous,
         })
     }
+
+    fn joint_record(&self, floor: i64) -> Option<JointRecord> {
+        let gt_alleles = self.diploid(floor)?;
+        Some(JointRecord {
+            chrom: self.record_key.0.clone(),
+            pos: self.record_key.1,
+            ref_allele: self.record_key.2.clone(),
+            alts: self.record_key.3.clone(),
+            alt: self.alt,
+            gt_alleles,
+        })
+    }
 }
 
 /// Genes whose pypgx 0.26.0 phenotype rests on allele functions CPIC has
@@ -501,6 +731,9 @@ enum OtherSites {
     /// Any one, the diplotype's own sites too, is called with an ALT that
     /// neither of its alleles explains.
     Alt,
+    /// Invalid header (not single-sample), dual-contig ambiguity, or malformed
+    /// overlapping record/GT.
+    Invalid,
 }
 
 /// The gene's defining sites, looked up in the VCF. At the sites the
@@ -537,7 +770,10 @@ fn thiopurine_other_sites(
     for site in sites {
         match v.reference_call(&site, &explained, floor)? {
             OtherSites::Alt => return Ok(OtherSites::Alt),
-            OtherSites::Unassessed if !explained.contains(&site) => {
+            OtherSites::Invalid => {
+                out = OtherSites::Invalid;
+            }
+            OtherSites::Unassessed if !explained.contains(&site) && out != OtherSites::Invalid => {
                 out = OtherSites::Unassessed;
             }
             _ => {}
@@ -602,9 +838,10 @@ fn thiopurine_phenotype(
     }
     match others {
         OtherSites::Alt => return Ok(Some(THIOPURINE_UNVERIFIED)),
-        OtherSites::Unassessed if a == "*1" || b == "*1" => {
+        OtherSites::Unassessed | OtherSites::Invalid if a == "*1" || b == "*1" => {
             return Ok(Some(THIOPURINE_REFERENCE));
         }
+        OtherSites::Invalid => return Ok(Some(THIOPURINE_UNVERIFIED)),
         _ => {}
     }
     for v in first.iter().filter(|v| second.contains(v)) {
@@ -650,13 +887,24 @@ const CYP2C19_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype
 /// incomplete diploid GT at the matching marker with passing filters.
 fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Option<usize>)> {
     let dosage = cyp2c19_verified_dosage(rows, floor);
+    let has_valid_call = rows.iter().any(|r| r.alt_copies(floor).is_some());
     let observed = rows
         .iter()
         .find(|row| {
             row.alt_copies(floor)
                 .is_some_and(|copies| copies > 0 || dosage == Some(0))
         })
-        .or_else(|| rows.iter().find(|row| row.mentions_alt()))
+        .or_else(|| rows.iter().find(|row| row.mentions_alt_for_review()))
+        .or_else(|| {
+            rows.iter().find(|row| {
+                row.invalid_format
+                    || (row.has_malformed_gt()
+                        && (has_valid_call
+                            || (row.site.filter == "PASS"
+                                && row.sample_pass
+                                && row.site.gq.is_none_or(|gq| gq >= floor))))
+            })
+        })
         .or_else(|| {
             rows.iter().find(|row| match row.site_diploid_gt() {
                 Some((Some(_), None) | (None, Some(_))) => true,
@@ -670,8 +918,12 @@ fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Opt
 
 /// A complete passing GT establishes the rs4244285-A copy number. Known
 /// alleles on each passing matching record must permit that number. Zero
-/// additionally requires that no matching record names the ALT.
+/// additionally requires that no matching record names the ALT, and any
+/// malformed GT or duplicate FORMAT key rejects a verified dosage.
 fn cyp2c19_verified_dosage(rows: &[Observation], floor: i64) -> Option<usize> {
+    if rows.iter().any(Observation::has_malformed_evidence) {
+        return None;
+    }
     let copies = rows.iter().find_map(|row| row.alt_copies(floor))?;
     if rows
         .iter()
@@ -1108,35 +1360,49 @@ enum ObservationSearch {
 pub struct Vcf {
     reader: og_io::tabix::Reader,
     contigs: HashSet<String>,
+    single_sample: bool,
 }
 
 impl Vcf {
     /// Opens a bgzipped VCF that has a `.tbi` or `.csi`, and reads the
-    /// contigs its index and its header name (a header may have no
-    /// `##contig` lines). The index read is one og built for this file
+    /// contigs its index actually holds (never header-only `##contig` lines).
+    /// The index read is one og built for this file
     /// ([`og_io::owned_index::open_or_build`]), never the one beside it.
     pub fn open(path: &str) -> io::Result<Vcf> {
         let reader = og_io::owned_index::open_or_build(std::path::Path::new(path))?;
-        let mut contigs: HashSet<String> = reader.index().names().iter().cloned().collect();
+        let contigs: HashSet<String> = reader.index().names().iter().cloned().collect();
         let mut head = og_io::open(path)?;
+        let mut single_sample = false;
         let mut line = String::new();
         loop {
             line.clear();
             if head.read_line(&mut line)? == 0 || !line.starts_with('#') {
                 break;
             }
-            if let Some(rest) = line.strip_prefix("##contig=<") {
-                let id = rest
-                    .trim_end()
-                    .trim_end_matches('>')
-                    .split(',')
-                    .find_map(|kv| kv.strip_prefix("ID="));
-                if let Some(id) = id {
-                    contigs.insert(id.to_owned());
-                }
+            if line.starts_with("#CHROM\t") {
+                single_sample = line.trim_end_matches(['\r', '\n']).split('\t').count() == 10;
             }
         }
-        Ok(Vcf { reader, contigs })
+        Ok(Vcf {
+            reader,
+            contigs,
+            single_sample,
+        })
+    }
+
+    /// Indexed contig spellings (`chrN` and/or `N`) actually present in the
+    /// VCF's tabix/CSI index.
+    fn indexed_spellings(&self, chrom: &str) -> Vec<String> {
+        let bare = chrom.replacen("chr", "", 1);
+        let with = format!("chr{bare}");
+        let mut out = Vec::new();
+        if self.contigs.contains(&with) {
+            out.push(with);
+        }
+        if self.contigs.contains(&bare) {
+            out.push(bare);
+        }
+        out
     }
 
     /// The first record at pypgx's `22-42128945-C-T` with that REF and that
@@ -1173,94 +1439,128 @@ impl Vcf {
         explained: &[String],
         floor: i64,
     ) -> io::Result<OtherSites> {
+        if !self.single_sample {
+            return Ok(OtherSites::Invalid);
+        }
         let p: Vec<&str> = v.splitn(4, '-').collect();
         let [chrom, pos, r, _] = p.as_slice() else {
             return Ok(OtherSites::Unassessed);
         };
         let bare = chrom.replacen("chr", "", 1);
-        let with = format!("chr{bare}");
-        let c = if self.contigs.contains(&with) {
-            with
-        } else if self.contigs.contains(&bare) {
-            bare
-        } else {
+        let spellings = self.indexed_spellings(chrom);
+        if spellings.is_empty() {
             return Ok(OtherSites::Unassessed);
-        };
+        }
         let Some(at) = pos.parse::<u64>().ok().filter(|&at| at > 0) else {
             return Ok(OtherSites::Unassessed);
         };
         let mut covered = vec![false; r.len()];
         let mut undone = false;
-        for line in self.reader.query(&c, at - 1, at - 1 + r.len() as u64) {
-            let line = line?;
-            let line = String::from_utf8_lossy(&line);
-            let f: Vec<&str> = line.split('\t').collect();
-            if f.len() != 10 {
-                return Ok(OtherSites::Unassessed);
-            }
-            let Ok(start) = f[1].parse::<u64>() else {
-                undone = true;
-                continue;
-            };
-            let alts: Vec<&str> = f[4].split(',').collect();
-            let format_index = |key: &str| f[8].split(':').position(|k| k == key);
-            let sample = |key: &str| f[9].split(':').nth(format_index(key)?);
-            let gt = sample("GT").unwrap_or("");
-            let alleles: Vec<Option<usize>> = gt
-                .split(['/', '|'])
-                .map(|x| x.parse::<usize>().ok())
-                .collect();
-            let unexplained = |i: usize| {
-                i > 0
-                    && alts.get(i - 1).is_some_and(|x| {
-                        !explained.contains(&format!("{chrom}-{start}-{}-{x}", f[3]))
-                    })
-            };
-            if alleles.iter().flatten().any(|&i| unexplained(i)) {
-                return Ok(OtherSites::Alt);
-            }
-            let passing = f[6] == "PASS"
-                && sample("FT").is_none_or(|ft| matches!(ft, "" | "." | "PASS"))
-                && sample("GQ")
-                    .and_then(|g| pycompat::num::parse_float(g).ok())
-                    .is_some_and(|g| g.is_finite() && g.trunc() as i64 >= floor);
-            let reference =
-                alleles.len() == 2 && alleles.iter().all(|x| x.is_some_and(|i| i <= alts.len()));
-            if !(passing && reference) {
-                undone = true;
-                continue;
-            }
-            let block = alts.iter().all(|x| matches!(*x, "." | "<*>" | "<NON_REF>"));
-            let gvcf_block = block && alts.iter().any(|x| matches!(*x, "<*>" | "<NON_REF>"));
-            let end = if block {
-                gvcf_block
-                    .then(|| sample("LEN"))
-                    .flatten()
-                    .and_then(|l| l.parse::<u64>().ok())
-                    .filter(|&l| l > 0)
-                    .map(|l| start.saturating_add(l - 1))
-                    .or_else(|| {
-                        f[7].split(';')
-                            .find_map(|kv| kv.strip_prefix("END="))
-                            .and_then(|e| e.parse::<u64>().ok())
-                    })
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            for (i, base) in r.bytes().enumerate() {
-                let here = at + i as u64;
-                if here < start {
+        let mut invalid = spellings.len() > 1;
+        for c in &spellings {
+            for line in self.reader.query(c, at - 1, at - 1 + r.len() as u64) {
+                let line = line?;
+                let line = String::from_utf8_lossy(&line);
+                let f: Vec<&str> = line.split('\t').collect();
+                if f.len() != 10 {
+                    invalid = true;
                     continue;
                 }
-                match f[3].as_bytes().get((here - start) as usize) {
-                    Some(read) if read.eq_ignore_ascii_case(&base) => covered[i] = true,
-                    // Another reference: this file is not on this assembly.
-                    Some(_) => undone = true,
-                    None if here <= end => covered[i] = true,
-                    None => {}
+                let Ok(start) = f[1].parse::<u64>() else {
+                    invalid = true;
+                    continue;
+                };
+                let alts: Vec<&str> = f[4].split(',').collect();
+                let max_allele = if alts == ["."] { 0 } else { alts.len() };
+                let Some(fmt) = parse_evidence_format(f[8]) else {
+                    invalid = true;
+                    continue;
+                };
+                let sample_fields: Vec<&str> = f[9].split(':').collect();
+                let sample = |idx: Option<usize>| idx.and_then(|i| sample_fields.get(i).copied());
+                let Some(gt) = sample(fmt.gt) else {
+                    undone = true;
+                    continue;
+                };
+                if gt.is_empty() {
+                    invalid = true;
+                    continue;
+                }
+                let mut alleles: Vec<Option<usize>> = Vec::new();
+                let mut bad_gt = false;
+                for tok in gt.split(['/', '|']) {
+                    if tok == "." {
+                        alleles.push(None);
+                    } else if let Some(i) = parse_allele_index(tok, max_allele) {
+                        alleles.push(Some(i));
+                    } else {
+                        bad_gt = true;
+                        break;
+                    }
+                }
+                if bad_gt {
+                    invalid = true;
+                    continue;
+                }
+                let unexplained = |i: usize| {
+                    i > 0
+                        && alts.get(i - 1).is_some_and(|x| {
+                            let key = format!("{bare}-{start}-{}-{x}", f[3]);
+                            !explained.iter().any(|e| e.trim_start_matches("chr") == key)
+                        })
+                };
+                if alleles.iter().flatten().any(|&i| unexplained(i)) {
+                    return Ok(OtherSites::Alt);
+                }
+                if alleles.iter().all(Option::is_some) && alleles.len() != 2 {
+                    invalid = true;
+                    continue;
+                }
+                let passing = f[6] == "PASS"
+                    && sample(fmt.ft).is_none_or(|ft| matches!(ft, "" | "." | "PASS"))
+                    && sample(fmt.gq)
+                        .and_then(|g| pycompat::num::parse_float(g).ok())
+                        .is_some_and(|g| g.is_finite() && g.trunc() as i64 >= floor);
+                let reference = alleles.len() == 2 && alleles.iter().all(Option::is_some);
+                if !(passing && reference) {
+                    undone = true;
+                    continue;
+                }
+                let block = alts.iter().all(|x| matches!(*x, "." | "<*>" | "<NON_REF>"));
+                let gvcf_block = block && alts.iter().any(|x| matches!(*x, "<*>" | "<NON_REF>"));
+                let end = if block {
+                    gvcf_block
+                        .then(|| sample(fmt.len))
+                        .flatten()
+                        .and_then(|l| l.parse::<u64>().ok())
+                        .filter(|&l| l > 0)
+                        .map(|l| start.saturating_add(l - 1))
+                        .or_else(|| {
+                            f[7].split(';')
+                                .find_map(|kv| kv.strip_prefix("END="))
+                                .and_then(|e| e.parse::<u64>().ok())
+                        })
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                for (i, base) in r.bytes().enumerate() {
+                    let here = at + i as u64;
+                    if here < start {
+                        continue;
+                    }
+                    match f[3].as_bytes().get((here - start) as usize) {
+                        Some(read) if read.eq_ignore_ascii_case(&base) => covered[i] = true,
+                        // Another reference: this file is not on this assembly.
+                        Some(_) => undone = true,
+                        None if here <= end => covered[i] = true,
+                        None => {}
+                    }
                 }
             }
+        }
+        if invalid {
+            return Ok(OtherSites::Invalid);
         }
         Ok(if !undone && covered.iter().all(|&x| x) {
             OtherSites::Reference
@@ -1283,99 +1583,144 @@ impl Vcf {
         let [chrom, pos, r, a] = p.as_slice() else {
             return Ok(Vec::new());
         };
-        let chrom = chrom.replacen("chr", "", 1);
-        let with = format!("chr{chrom}");
-        let c = if self.contigs.contains(&with) {
-            with
-        } else if self.contigs.contains(&chrom) {
-            chrom
-        } else {
+        let spellings = self.indexed_spellings(chrom);
+        if spellings.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         let Ok(pos) = pos.parse::<u64>() else {
             return Ok(Vec::new());
         };
         let mut found = Vec::new();
         let mut matched_allele = false;
-        for line in self.reader.query(&c, pos.saturating_sub(1), pos) {
-            let line = line?;
-            let line = String::from_utf8_lossy(&line);
-            let f: Vec<&str> = line.split('\t').collect();
-            if f.len() < 8 || f[1].parse::<u64>().ok() != Some(pos) {
-                continue;
-            }
-            if f[3] != *r {
-                continue;
-            }
-            let Some(alt) = f[4].split(',').position(|x| x == *a) else {
-                continue;
-            };
-            if search == ObservationSearch::UniqueAllele
-                && (std::mem::replace(&mut matched_allele, true) || f.len() != 10)
-            {
-                return Ok(Vec::new());
-            }
-            let read_sample = search != ObservationSearch::AllMatching || f.len() == 10;
-            let filter = if f[6].is_empty() { "." } else { f[6] };
-            let format_index = |key: &str| f.get(8)?.split(':').position(|k| k == key);
-            let sample = |key: &str| {
-                f.get(9)
-                    .filter(|_| read_sample)?
-                    .split(':')
-                    .nth(format_index(key)?)
-            };
-            let sample_filter = sample("FT").filter(|f| !matches!(*f, "" | "." | "PASS"));
-            let n_alts = f[4].split(',').count();
-            if require_called_alt
-                && !sample("GT").is_some_and(|gt| genotype_calls_alt(gt, alt + 1, n_alts))
-            {
-                continue;
-            }
-            let gq = sample("GQ")
-                .and_then(|g| pycompat::num::parse_float(g).ok())
-                .filter(|g| g.is_finite())
-                .map(|g| g.trunc() as i64);
-            let ad = match sample("AD") {
-                None | Some("" | ".") => ".".to_owned(),
-                Some(ad) => ad
-                    .split(',')
-                    .map(|x| match x.parse::<i64>() {
-                        Ok(n) => n.to_string(),
-                        Err(_) => x.to_owned(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(","),
-            };
-            let observation = Observation {
-                site: Site {
-                    filter: match sample_filter.filter(|_| {
-                        (require_called_alt || search == ObservationSearch::AllMatching)
-                            && filter == "PASS"
-                    }) {
-                        Some(ft) => format!("sample FT {ft}"),
-                        None => filter.to_owned(),
+        for c in &spellings {
+            for line in self.reader.query(c, pos.saturating_sub(1), pos) {
+                let line = line?;
+                let line = String::from_utf8_lossy(&line);
+                let f: Vec<&str> = line.split('\t').collect();
+                if f.len() < 8 || f[1].parse::<u64>().ok() != Some(pos) {
+                    continue;
+                }
+                if f[3] != *r {
+                    continue;
+                }
+                let Some(alt) = f[4].split(',').position(|x| x == *a) else {
+                    continue;
+                };
+                if search == ObservationSearch::UniqueAllele
+                    && (std::mem::replace(&mut matched_allele, true)
+                        || !self.single_sample
+                        || f.len() != 10)
+                {
+                    return Ok(Vec::new());
+                }
+                let read_sample = search != ObservationSearch::AllMatching
+                    || (self.single_sample && f.len() == 10);
+                let filter = if f[6].is_empty() { "." } else { f[6] };
+                let n_alts = f[4].split(',').count();
+                let fmt = if read_sample {
+                    match f.get(8) {
+                        Some(raw_fmt) => match parse_evidence_format(raw_fmt) {
+                            Some(parsed) => Some(parsed),
+                            None => {
+                                if search == ObservationSearch::UniqueAllele {
+                                    return Ok(Vec::new());
+                                }
+                                if require_called_alt {
+                                    continue;
+                                }
+                                found.push(Observation {
+                                    site: Site {
+                                        filter: filter.to_owned(),
+                                        gq: None,
+                                        ad: ".".to_owned(),
+                                    },
+                                    gt: String::new(),
+                                    phase_set: None,
+                                    alt: alt + 1,
+                                    allele_count: n_alts + 1,
+                                    sample_pass: false,
+                                    invalid_format: true,
+                                    gt_present: false,
+                                    record_key: (c.clone(), pos, f[3].to_owned(), f[4].to_owned()),
+                                });
+                                if search == ObservationSearch::First {
+                                    return Ok(found);
+                                }
+                                continue;
+                            }
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                let sample_fields: Vec<&str> = f
+                    .get(9)
+                    .filter(|_| read_sample)
+                    .map(|s| s.split(':').collect())
+                    .unwrap_or_default();
+                let sample = |idx: Option<usize>| idx.and_then(|i| sample_fields.get(i).copied());
+                let sample_filter = fmt
+                    .as_ref()
+                    .and_then(|ff| sample(ff.ft))
+                    .filter(|f| !matches!(*f, "" | "." | "PASS"));
+                let gt_opt = fmt.as_ref().and_then(|ff| sample(ff.gt));
+                if require_called_alt
+                    && !gt_opt.is_some_and(|gt| genotype_calls_alt(gt, alt + 1, n_alts))
+                {
+                    continue;
+                }
+                let gq = fmt
+                    .as_ref()
+                    .and_then(|ff| sample(ff.gq))
+                    .and_then(|g| pycompat::num::parse_float(g).ok())
+                    .filter(|g| g.is_finite())
+                    .map(|g| g.trunc() as i64);
+                let ad = match fmt.as_ref().and_then(|ff| sample(ff.ad)) {
+                    None | Some("" | ".") => ".".to_owned(),
+                    Some(ad) => ad
+                        .split(',')
+                        .map(|x| match x.parse::<i64>() {
+                            Ok(n) => n.to_string(),
+                            Err(_) => x.to_owned(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(","),
+                };
+                let observation = Observation {
+                    site: Site {
+                        filter: match sample_filter.filter(|_| {
+                            (require_called_alt || search == ObservationSearch::AllMatching)
+                                && filter == "PASS"
+                        }) {
+                            Some(ft) => format!("sample FT {ft}"),
+                            None => filter.to_owned(),
+                        },
+                        gq,
+                        ad,
                     },
-                    gq,
-                    ad,
-                },
-                gt: sample("GT").unwrap_or("").to_owned(),
-                phase_set: match (format_index("PS"), format_index("PSL")) {
-                    // VCF defines phased GTs without PS as one implicit
-                    // set. An explicitly missing PS or a per-allele PSL
-                    // cannot establish either of the supported phase sets.
-                    (None, None) => Some(PhaseSet::Implicit),
-                    (Some(_), None) => sample("PS")
-                        .and_then(|ps| ps.parse().ok())
-                        .map(PhaseSet::Explicit),
-                    _ => None,
-                },
-                alt: alt + 1,
-                allele_count: n_alts + 1,
-                sample_pass: sample_filter.is_none(),
-            };
-            found.push(observation);
-            if search == ObservationSearch::First {
-                break;
+                    gt: gt_opt.unwrap_or("").to_owned(),
+                    phase_set: match fmt.as_ref().map(|ff| (ff.ps, ff.psl)) {
+                        // VCF defines phased GTs without PS as one implicit
+                        // set. An explicitly missing PS or a per-allele PSL
+                        // cannot establish either of the supported phase sets.
+                        Some((None, None)) | None => Some(PhaseSet::Implicit),
+                        Some((Some(ps_idx), None)) => sample(Some(ps_idx))
+                            .and_then(|ps| ps.parse().ok())
+                            .map(PhaseSet::Explicit),
+                        _ => None,
+                    },
+                    alt: alt + 1,
+                    allele_count: n_alts + 1,
+                    sample_pass: sample_filter.is_none(),
+                    invalid_format: false,
+                    gt_present: gt_opt.is_some(),
+                    record_key: (c.clone(), pos, f[3].to_owned(), f[4].to_owned()),
+                };
+                found.push(observation);
+                if search == ObservationSearch::First {
+                    return Ok(found);
+                }
             }
         }
         Ok(found)
@@ -1674,26 +2019,53 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                         format!("CYP2D6 copies of the defining variants not verified: {why}")
                     }),
                     (Some(t), Some(v)) => cyp2d6_dosage_gap(
+                        v,
                         &diplotype,
                         |allele| t.core_variants(gene, allele),
                         |allele| t.structural(gene, allele),
                         // Every record that lists the ALT, called there or
                         // not: two of them are two counts, and the first one
                         // must not decide.
-                        |variant| {
+                        |v, variant| {
                             v.observations(variant, false, ObservationSearch::AllMatching)
                                 .map(|rows| match rows.as_slice() {
                                     [] => None,
-                                    [row] => Some(AltSeen::One(
-                                        row.gt.clone(),
-                                        row.alt_copies(a.gq_floor),
-                                    )),
+                                    [row] => Some(AltSeen::One {
+                                        gt: row.gt.clone(),
+                                        copies: row.alt_copies(a.gq_floor),
+                                        support: row.support(a.gq_floor),
+                                        record: row.joint_record(a.gq_floor),
+                                    }),
                                     rows => Some(AltSeen::Several(rows.len())),
                                 })
                                 .map_err(|e| Error::io(&e, &a.vcf))
                         },
+                        |v, explained| {
+                            if !v.single_sample {
+                                return Ok(OtherSites::Invalid);
+                            }
+                            let mut invalid = false;
+                            for site in t.gene_core_variants("CYP2D6") {
+                                match v
+                                    .reference_call(&site, explained, a.gq_floor)
+                                    .map_err(|e| Error::io(&e, &a.vcf))?
+                                {
+                                    OtherSites::Alt => return Ok(OtherSites::Alt),
+                                    OtherSites::Invalid => invalid = true,
+                                    OtherSites::Reference | OtherSites::Unassessed => {}
+                                }
+                            }
+                            Ok(if invalid {
+                                OtherSites::Invalid
+                            } else {
+                                OtherSites::Reference
+                            })
+                        },
                     )?,
-                    _ => None,
+                    _ => Some(
+                        "CYP2D6 copies of the defining variants not verified: VCF or pypgx allele table unavailable"
+                            .to_owned(),
+                    ),
                 };
                 phenotype = cyp2d6_evidence(&diplotype, &mut evidence, gap).to_owned();
             }
@@ -1895,7 +2267,7 @@ mod tests {
             let mut evidence = ["", "", "", filter, quality].map(str::to_owned);
             assert_eq!(cyp2d6_evidence(dip, &mut evidence, None), expected, "{dip}");
             assert_eq!(
-                evidence[4] == CYP2D6_GT_DOSAGE_OK,
+                evidence[4] == CYP2D6_GT_VERIFIED,
                 dip == "*2x2/*41",
                 "{dip}"
             );
@@ -1928,15 +2300,72 @@ mod tests {
             "*9" => None,
             _ => Some(false),
         };
+        let seen = |copies: Option<usize>, support: Option<AltSupport>| {
+            Some(AltSeen::One {
+                gt: "GT".to_owned(),
+                copies,
+                support,
+                record: None,
+            })
+        };
+        let clean = |_: &mut (), _: &[String]| Ok(OtherSites::Reference);
         // Every variant has one record, with this many ALT copies.
         let gap = |dip: &str, copies: Option<usize>| {
-            cyp2d6_dosage_gap(dip, defs, sv, |_| {
-                Ok(Some(AltSeen::One("GT".to_owned(), copies)))
-            })
-            .unwrap()
+            let sup = match copies {
+                Some(2) => Some(AltSupport::Homozygous),
+                Some(1) => Some(AltSupport::Heterozygous),
+                _ => None,
+            };
+            cyp2d6_dosage_gap(&mut (), dip, defs, sv, |_, _| Ok(seen(copies, sup)), clean).unwrap()
         };
         assert_eq!(gap("*4/*4", Some(2)), None);
-        assert_eq!(gap("*2/*4", Some(1)), None);
+        // Unphased multi-site `*2/*4` fails strict phase; phased opposite passes.
+        assert!(gap("*2/*4", Some(1)).unwrap().contains("phase"));
+        let phased_pair = cyp2d6_dosage_gap(
+            &mut (),
+            "*2/*4",
+            defs,
+            sv,
+            |_, v| {
+                let first = v != "22-3-C-T";
+                Ok(seen(
+                    Some(1),
+                    Some(AltSupport::Phased {
+                        phase_set: PhaseSet::Implicit,
+                        first,
+                    }),
+                ))
+            },
+            clean,
+        );
+        assert_eq!(phased_pair.unwrap(), None);
+        let cis_conflict = cyp2d6_dosage_gap(
+            &mut (),
+            "*2/*4",
+            defs,
+            sv,
+            |_, _| {
+                Ok(seen(
+                    Some(1),
+                    Some(AltSupport::Phased {
+                        phase_set: PhaseSet::Implicit,
+                        first: true,
+                    }),
+                ))
+            },
+            clean,
+        );
+        assert!(cis_conflict.unwrap().unwrap().contains("phase"));
+        // An unexplained called ALT at any CYP2D6 defining site holds the call.
+        let extra_alt = cyp2d6_dosage_gap(
+            &mut (),
+            "*4/*4",
+            defs,
+            sv,
+            |_, _| Ok(seen(Some(2), Some(AltSupport::Homozygous))),
+            |_, _| Ok(OtherSites::Alt),
+        );
+        assert!(extra_alt.unwrap().unwrap().contains("unexplained ALT"));
         assert_eq!(
             gap("*4/*4", Some(1)).as_deref(),
             Some(
@@ -1948,13 +2377,21 @@ mod tests {
                 .unwrap()
                 .contains("gives no ALT copy number")
         );
-        // `*2/*41` shares two variants: both copies there, one at the third.
-        let shared = cyp2d6_dosage_gap("*2/*41", defs, sv, |v| {
-            Ok(Some(AltSeen::One(
-                "GT".to_owned(),
-                Some(if v == "22-4-C-T" { 1 } else { 2 }),
-            )))
-        });
+        // `*2/*41` shares two variants: both copies there, one at the third (single-site needs no PS).
+        let shared = cyp2d6_dosage_gap(
+            &mut (),
+            "*2/*41",
+            defs,
+            sv,
+            |_, v| {
+                if v == "22-4-C-T" {
+                    Ok(seen(Some(1), Some(AltSupport::Heterozygous)))
+                } else {
+                    Ok(seen(Some(2), Some(AltSupport::Homozygous)))
+                }
+            },
+            clean,
+        );
         assert_eq!(shared.unwrap(), None);
         assert!(gap("*2/*41", Some(1)).unwrap().contains("the call needs 2"));
         // Copies a diploid genotype cannot count.
@@ -1966,15 +2403,24 @@ mod tests {
                 "{dip}"
             );
         }
-        // No record, or an allele the table lacks: the filter cell says so.
-        assert_eq!(
-            cyp2d6_dosage_gap("*4/*4", defs, sv, |_| Ok(None)).unwrap(),
-            None
+        // Missing record or missing table definition never returns Ok(None).
+        assert!(
+            cyp2d6_dosage_gap(&mut (), "*4/*4", defs, sv, |_, _| Ok(None), clean)
+                .unwrap()
+                .unwrap()
+                .contains("not in the VCF")
         );
-        assert_eq!(gap("*4/*99", Some(1)), None);
+        assert!(gap("*4/*99", Some(1)).unwrap().contains("lacks defining"));
         // Two records for one ALT are two counts: neither verifies the call,
         // even when the first one alone would.
-        let twice = cyp2d6_dosage_gap("*4/*4", defs, sv, |_| Ok(Some(AltSeen::Several(2))));
+        let twice = cyp2d6_dosage_gap(
+            &mut (),
+            "*4/*4",
+            defs,
+            sv,
+            |_, _| Ok(Some(AltSeen::Several(2))),
+            clean,
+        );
         assert_eq!(
             twice.unwrap().as_deref(),
             Some(
@@ -1992,9 +2438,24 @@ mod tests {
             matches!(a, "*4" | "*9" | "*13").then(|| vec![format!("22-{}-C-T", &a[1..])])
         };
         let gap = |dip: &str, sv: &dyn Fn(&str) -> Option<bool>| {
-            cyp2d6_dosage_gap(dip, defs, sv, |_| {
-                Ok(Some(AltSeen::One("GT".to_owned(), Some(1))))
-            })
+            cyp2d6_dosage_gap(
+                &mut (),
+                dip,
+                defs,
+                sv,
+                |_, v| {
+                    Ok(Some(AltSeen::One {
+                        gt: "0|1".to_owned(),
+                        copies: Some(1),
+                        support: Some(AltSupport::Phased {
+                            phase_set: PhaseSet::Implicit,
+                            first: v == "22-4-C-T",
+                        }),
+                        record: None,
+                    }))
+                },
+                |_, _| Ok(OtherSites::Reference),
+            )
             .unwrap()
         };
         let table = |a: &str| match a {
@@ -2133,6 +2594,9 @@ mod tests {
             allele_count: 2,
             phase_set,
             sample_pass: true,
+            invalid_format: false,
+            gt_present: true,
+            record_key: (String::new(), 0, String::new(), String::new()),
         }
     }
 
@@ -2735,10 +3199,10 @@ mod tests {
         let mut evidence_failed = evidence(&mut vcf, failed);
         assert!(evidence_failed[3].contains("sample FT LowGQ"));
         cyp2d6_evidence("*2x2/*41", &mut evidence_failed, None);
-        assert_ne!(evidence_failed[4], CYP2D6_GT_DOSAGE_OK);
+        assert_ne!(evidence_failed[4], CYP2D6_GT_VERIFIED);
         let mut evidence_passing = evidence(&mut vcf, passing);
         cyp2d6_evidence("*2x2/*41", &mut evidence_passing, None);
-        assert_eq!(evidence_passing[4], CYP2D6_GT_DOSAGE_OK);
+        assert_eq!(evidence_passing[4], CYP2D6_GT_VERIFIED);
     }
 
     #[test]
@@ -2827,5 +3291,31 @@ mod tests {
         let site = v.lookup("10-94781859-G-A", false).unwrap().unwrap();
         assert_eq!(site.gq, Some(12));
         assert_eq!(site.filter, "PASS");
+    }
+
+    #[test]
+    fn parse_evidence_format_rejects_all_seven_duplicate_keys() {
+        assert!(parse_evidence_format("GT:FT:GQ:PS:PSL:AD:LEN").is_some());
+        for (label, fmt) in [
+            ("dup-gt-adj", "GT:GT:GQ"),
+            ("dup-gt-sep", "GT:DP:GT:GQ"),
+            ("dup-ft-adj", "GT:FT:FT:GQ"),
+            ("dup-ft-sep", "FT:GT:GQ:FT"),
+            ("dup-gq-adj", "GT:GQ:GQ"),
+            ("dup-gq-sep", "GQ:GT:DP:GQ"),
+            ("dup-ps-adj", "GT:GQ:PS:PS"),
+            ("dup-ps-sep", "PS:GT:GQ:PS"),
+            ("dup-psl-adj", "GT:GQ:PSL:PSL"),
+            ("dup-psl-sep", "PSL:GT:GQ:PSL"),
+            ("dup-ad-adj", "GT:GQ:AD:AD"),
+            ("dup-ad-sep", "AD:GT:GQ:AD"),
+            ("dup-len-adj", "GT:GQ:LEN:LEN"),
+            ("dup-len-sep", "LEN:GT:GQ:LEN"),
+        ] {
+            assert!(
+                parse_evidence_format(fmt).is_none(),
+                "{label} ({fmt}) must be rejected"
+            );
+        }
     }
 }

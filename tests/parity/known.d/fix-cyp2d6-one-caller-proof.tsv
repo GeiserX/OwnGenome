@@ -1,0 +1,5 @@
+# Report-render expectations when saved probable CYP2D6 calls lack verified genotype, phase, and site evidence.
+report-render	m-pgx-ok	m-pgx-ok.html	unverified saved probable CYP2D6 call without verified genotype, phase and site evidence renders the regeneration note instead of a phenotype
+report-render	m-pgx-ok	m-pgx-ok.txt	unverified saved probable CYP2D6 call without verified genotype, phase and site evidence renders the regeneration note instead of a phenotype
+report-render	m-pgx-calls	m-pgx-calls.html	unverified saved probable CYP2D6 call without verified genotype, phase and site evidence renders the regeneration note instead of a phenotype
+report-render	m-pgx-calls	m-pgx-calls.txt	unverified saved probable CYP2D6 call without verified genotype, phase and site evidence renders the regeneration note instead of a phenotype

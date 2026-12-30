@@ -444,7 +444,7 @@ pub fn put_hla_qc(d: &Sample, nextflow: bool) {
 pub const DEPTH_CHECK: &str = "pypgx/S_cyp2d6_depth_check.tsv";
 pub fn put_pgx_evidence(d: &Sample, depth: &str) {
     d.put(PYP, "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n\
-        CYP2D6\t*2/*41\tNormal Metabolizer\tNormal\tBAM\tcalled\t3/3 in the VCF\t50\tchr22:42127803 C>T GQ 50 AD 33,16\tPASS\tok (defining ALT copies verified)\n\
+        CYP2D6\t*2/*41\tNormal Metabolizer\tNormal\tBAM\tcalled\t3/3 in the VCF\t50\tchr22:42127803 C>T GQ 50 AD 33,16\tPASS\tok (defining ALT copies, phase and sites verified)\n\
         CYP2A6\t*1/*1\tno pypgx phenotype rule\tNormal\tBAM\tcalled\tnone\tN/A\tN/A\tnone\tN/A\n\
         GSTM1\t*0/*0\tno pypgx phenotype rule\tWholeDel2\tBAM\tcalled\tnone\tN/A\tN/A\tnone\tN/A\n\
         GSTT1\tN/A\tN/A\tN/A\tBAM\tnot callable on this reference\tN/A\tN/A\tN/A\tN/A\tN/A\n\
