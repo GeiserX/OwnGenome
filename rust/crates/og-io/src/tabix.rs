@@ -9,10 +9,12 @@
 //! Coordinates are 0-based and half-open: the region `chr1:100-200` of the
 //! `tabix` command line (1-based, both ends included) is
 //! `query("chr1", 99, 200)`. A line is returned when its own interval
-//! overlaps the region, with the interval rules of htslib:
+//! overlaps the region, as computed by [`interval`]:
 //!
-//! - VCF: from `POS` to `POS + len(REF)`, or to `INFO/END` when that is
-//!   after `POS`.
+//! - VCF: from `POS` to the largest of `POS + len(REF)`, `INFO/END`, the VCF
+//!   4.5 `INFO/SVLEN` span of a `<DEL>`, `<DUP>`, `<INV>` or `<CNV>` ALT
+//!   (including the last affected base after the anchor), and the largest
+//!   sample `FORMAT/LEN` for a `<*>` or `<NON_REF>` reference block.
 //! - Other files: the begin and end columns the index names; begin is
 //!   1-based unless the index says 0-based (`tabix -p bed`, `-0`), and with
 //!   no end column the line covers one base. A BED row with end equal to
@@ -332,15 +334,62 @@ fn bin_first(level: u32) -> u32 {
     (((1u64 << (3 * level)) - 1) / 7) as u32
 }
 
-/// The `[beg, end)` of a data line, by the rules of htslib's `tbx_parse1`;
-/// `None` for a line it cannot place. A VCF reference block (an ALT `<*>`
-/// or `<NON_REF>`) reaches at least as far as its largest sample LEN (VCF
-/// 4.5), as htslib 1.24 and [`crate::tabix_write`] place it.
+/// Whether a VCF ALT allele's reference span is given by `INFO/SVLEN`:
+/// `<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, or one of them with a `:` subtype.
+pub(crate) fn svlen_on_ref(alt: &[u8]) -> bool {
+    alt.len() >= 5
+        && alt[0] == b'<'
+        && matches!(alt[4], b'>' | b':')
+        && matches!(&alt[..4], b"<CNV" | b"<DEL" | b"<DUP" | b"<INV")
+        && alt[alt.len() - 1] == b'>'
+}
+
+/// 0-based exclusive end contributed by `INFO/SVLEN` for symbolic alleles
+/// whose span lies on the reference (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>` and
+/// their subtypes), or `0` when none applies.
+///
+/// Per VCF 4.5 (page 17), a symbolic allele with length `|SVLEN| > 0` starts
+/// at the 1-based anchor `POS = beg + 1` and spans `|SVLEN|` bases after it,
+/// ending at 1-based inclusive `POS + |SVLEN|` = 0-based exclusive
+/// `beg + 1 + |SVLEN|`.
+pub(crate) fn vcf_svlen_end(beg: u64, alt_field: &[u8], info_field: &[u8]) -> u64 {
+    let Some(svlen_vals) = info_field
+        .split(|&c| c == b';')
+        .find_map(|kv| kv.strip_prefix(b"SVLEN="))
+    else {
+        return 0;
+    };
+    let mut max_svlen = 0u64;
+    for (alt, raw) in alt_field
+        .split(|&c| c == b',')
+        .zip(svlen_vals.split(|&c| c == b','))
+    {
+        if svlen_on_ref(alt)
+            && let Some(n) = int(raw)
+            && n != 0
+        {
+            max_svlen = max_svlen.max(n.unsigned_abs());
+        }
+    }
+    if max_svlen > 0 {
+        beg.saturating_add(1).saturating_add(max_svlen)
+    } else {
+        0
+    }
+}
+
+/// The `[beg, end)` of a data line, by the rules of htslib's `tbx_parse1` and
+/// VCF 4.5; `None` for a line it cannot place. For VCF records, the end is the
+/// largest of the REF span, `INFO/END` (when after POS), the VCF 4.5
+/// `INFO/SVLEN` span of a `<DEL>`, `<DUP>`, `<INV>` or `<CNV>` ALT (including
+/// the last affected base after the anchor), and the largest sample
+/// `FORMAT/LEN` when an ALT is `<*>` or `<NON_REF>`, matching
+/// [`crate::tabix_write::build_decimal`] and [`crate::owned_index`].
 pub fn interval<'a>(conf: &Conf, line: &'a [u8]) -> Option<(&'a [u8], u64, u64)> {
     let mut seq = None;
     let mut beg = None;
     let mut end = None;
-    let (mut block, mut lenpos, mut fmtlen) = (false, None, 0u64);
+    let (mut alt_field, mut block, mut lenpos, mut fmtlen) = (&b""[..], false, None, 0u64);
     for (i, field) in line.split(|&c| c == b'\t').enumerate() {
         let col = i + 1;
         if col == conf.col_seq {
@@ -357,6 +406,7 @@ pub fn interval<'a>(conf: &Conf, line: &'a [u8]) -> Option<(&'a [u8], u64, u64)>
                 Preset::Generic if col == conf.col_end => end = Some(int(field)?.max(0) as u64),
                 Preset::Vcf if col == 4 && !field.is_empty() => end = Some(b + field.len() as u64),
                 Preset::Vcf if col == 5 => {
+                    alt_field = field;
                     block = field
                         .split(|&c| c == b',')
                         .any(|a| a == b"<*>" || a == b"<NON_REF>");
@@ -365,7 +415,11 @@ pub fn interval<'a>(conf: &Conf, line: &'a [u8]) -> Option<(&'a [u8], u64, u64)>
                     if let Some(e) = info_end(field)
                         && e > b
                     {
-                        end = Some(e);
+                        end = Some(end.unwrap_or(b).max(e));
+                    }
+                    let sv_end = vcf_svlen_end(b, alt_field, field);
+                    if sv_end > b {
+                        end = Some(end.unwrap_or(b).max(sv_end));
                     }
                 }
                 Preset::Vcf if col == 9 && block => {
@@ -384,7 +438,7 @@ pub fn interval<'a>(conf: &Conf, line: &'a [u8]) -> Option<(&'a [u8], u64, u64)>
         }
     }
     let (beg, end) = (beg?, end?);
-    Some((seq?, beg, end.max(beg + fmtlen)))
+    Some((seq?, beg, end.max(beg.saturating_add(fmtlen))))
 }
 
 /// `INFO/END` as htslib finds it: the key at the start or after a `;`, its
@@ -1184,5 +1238,83 @@ mod tests {
             !idx.seqs[0].bins.contains_key(&1_227_133_514),
             "CSI pseudo-bin 1_227_133_514 was kept as a data bin"
         );
+    }
+
+    #[test]
+    fn vcf_interval_and_owned_query_honor_symbolic_svlen_without_end() {
+        let conf = vcf_conf();
+        let iv = |line: &str| interval(&conf, line.as_bytes()).map(|(_, b, e)| (b, e));
+
+        // Paired SVLEN without END vs with END (VCF 4.5 p. 17: anchor + |SVLEN|).
+        assert_eq!(
+            iv("chr6\t18130750\t.\tN\t<DEL>\t50\tPASS\tSVLEN=24;SVCLAIM=DJ"),
+            Some((18_130_749, 18_130_774))
+        );
+        assert_eq!(
+            iv("chr6\t18130750\t.\tN\t<DEL>\t50\tPASS\tSVLEN=24;END=18130774;SVCLAIM=DJ"),
+            Some((18_130_749, 18_130_774))
+        );
+        assert_eq!(
+            iv("chr6\t18130750\t.\tN\t<DEL>\t50\tPASS\tSVLEN=-24"),
+            Some((18_130_749, 18_130_774))
+        );
+        assert_eq!(
+            iv("chr13\t48037700\t.\tT\tC,<DEL>\t50\tPASS\tSVLEN=.,100;SVCLAIM=.,DJ"),
+            Some((48_037_699, 48_037_800))
+        );
+        assert_eq!(
+            iv("chr1\t10\t.\tA\t<DUP:TANDEM>\t.\t.\tX=1;SVLEN=70"),
+            Some((9, 80))
+        );
+        // SVLEN does not bleed past `;` into a later key, and does not apply to <INS> or plain ALTs.
+        assert_eq!(
+            iv("chr1\t10\t.\tA\t<DEL>,<INV>\t.\t.\tSVLEN=-5;CIPOS=-1,80000"),
+            Some((9, 15))
+        );
+        assert_eq!(iv("chr1\t10\t.\tA\t<INS>\t.\t.\tSVLEN=900"), Some((9, 10)));
+        assert_eq!(iv("chr1\t10\t.\tA\tT\t.\t.\tSVLEN=900"), Some((9, 10)));
+        // END shorter than REF never shortens the REF span.
+        assert_eq!(iv("chr1\t10\t.\tAAAA\tA\t.\t.\tEND=11"), Some((9, 13)));
+
+        // End-to-end through owned_index::open_or_build across a 16 kb bin boundary (16384):
+        // POS=16380 with SVLEN=5 deletes 16381..=16385 (last deleted base 16385 is in the next bin);
+        // POS=16380 with SVLEN=4 ends at 16384 (one base short of 16385).
+        let dir = crate::scratch::ScratchDir::new("og-tabix-svlen");
+        for (name, info, hit_16385) in [
+            ("svlen-crosses-bin-no-end", "SVLEN=5;SVCLAIM=DJ", true),
+            (
+                "svlen-crosses-bin-with-end",
+                "SVLEN=5;END=16385;SVCLAIM=DJ",
+                true,
+            ),
+            ("svlen-one-base-short", "SVLEN=4;SVCLAIM=DJ", false),
+        ] {
+            let text = format!(
+                "##fileformat=VCFv4.5\n\
+##contig=<ID=chr1,length=100000>\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+chr1\t16380\t.\tN\t<DEL>\t50\tPASS\t{info}\n"
+            );
+            let path = dir.join(format!("{name}.vcf.gz"));
+            let (gz, _) = bgzip(text.as_bytes());
+            std::fs::write(&path, gz).unwrap();
+            crate::owned_index::own(&path).unwrap();
+            let mut reader = crate::owned_index::open(&path).unwrap();
+            let at_16384: Vec<_> = reader
+                .query("chr1", 16_383, 16_384)
+                .collect::<io::Result<_>>()
+                .unwrap();
+            let at_16385: Vec<_> = reader
+                .query("chr1", 16_384, 16_385)
+                .collect::<io::Result<_>>()
+                .unwrap();
+            let at_16386: Vec<_> = reader
+                .query("chr1", 16_385, 16_386)
+                .collect::<io::Result<_>>()
+                .unwrap();
+            assert_eq!(at_16384.len(), 1, "{name}: 16384");
+            assert_eq!(at_16385.len(), usize::from(hit_16385), "{name}: 16385");
+            assert_eq!(at_16386.len(), 0, "{name}: 16386");
+        }
     }
 }
