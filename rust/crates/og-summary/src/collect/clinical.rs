@@ -10,9 +10,11 @@ use super::acmg::{self, ClinicalVcf};
 use super::model::obj;
 use super::phase::Context;
 use super::text::{self, cell, digits};
-use crate::secondary_findings::{VcfGenes, hides, hides_table_row, listed_phenotype};
+use crate::secondary_findings::{VcfGenes, hides, hides_position, hides_table_row};
 use indexmap::IndexMap;
 use og_bam::comphet::PROVENANCE_COLUMN;
+use og_steps::sv::chrom_key;
+use og_vcf::codon::{CodonRow, Effect, Status, Table, parse_table};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use std::collections::BTreeSet;
@@ -20,7 +22,8 @@ use std::collections::BTreeSet;
 /// The trans pairs the report lists by name; the rest are counted.
 pub const COMPHET_TRANS_SHOWN: usize = 20;
 
-/// The codons with several SNVs the report lists; the rest are counted.
+/// The codons with several SNVs the report lists; the rest are counted. A stop
+/// gained or lost is listed past this number too.
 pub const SAME_CODON_SHOWN: usize = 20;
 
 fn rows_or_note(path: &str) -> Result<Vec<DictRow>, String> {
@@ -288,25 +291,44 @@ fn comphet_phase(
     Ok(())
 }
 
-/// The order of the effects `og comphet codons` names, the ones a report must
-/// not miss first; `None` for a codon that reads as VEP says.
-fn effect_order(effect: &str) -> Option<usize> {
-    [
-        "stop_gained",
-        "stop_lost",
-        "stop_removed",
-        "stop_loss_removed",
-        "other_amino_acid",
-        "amino_acid_restored",
-    ]
-    .iter()
-    .position(|e| *e == effect)
+/// Display order of conditional effects: stop changes first, then amino-acid
+/// changes; `None` for `as_alone`.
+fn effect_order(effect: Effect) -> Option<usize> {
+    match effect {
+        Effect::StopGained => Some(0),
+        Effect::StopLost => Some(1),
+        Effect::StopRemoved => Some(2),
+        Effect::StopLossRemoved => Some(3),
+        Effect::OtherAminoAcid => Some(4),
+        Effect::AminoAcidRestored => Some(5),
+        Effect::AsAlone => None,
+    }
 }
 
-/// Step 31's table of the codons with two or more SNVs: how many read
-/// differently on one copy than VEP says of each SNV, how many would if their
-/// unknown phase were cis, and those of them no change makes common. A run
-/// from before the table adds none of these keys.
+/// Canonical codon identity across gene synonyms and contig spelling.
+fn codon_place(r: &CodonRow) -> (String, String, u64) {
+    (
+        chrom_key(r.chrom()).to_ascii_uppercase(),
+        r.transcript.clone(),
+        r.codon_pos,
+    )
+}
+
+/// Whether any gene name or variant position (including an excluded third SNV)
+/// belongs to a secondary-finding gene or non-nuclear contig withheld by
+/// `hides_position`.
+fn row_hidden(r: &CodonRow) -> bool {
+    hides(&r.gene)
+        || r.variants.iter().any(|v| hides_position(&v.chrom, v.pos))
+        || r.excluded_in_codon
+            .as_ref()
+            .is_some_and(|ex| hides_position(&ex.variant.chrom, ex.variant.pos))
+}
+
+/// Step 31's same-codon table (`slivar/<sample>_same_codon.tsv`).
+/// When the file is absent, adds no `same_codon` key (keeping pre-feature
+/// `report-summary` goldens intact); `og-render` and `og-live` show the
+/// missing-table message unconditionally when a step 31 result exists.
 fn same_codon(
     path: &str,
     sample: &str,
@@ -317,58 +339,133 @@ fn same_codon(
     if !index.is_file(path) {
         return Ok(());
     }
-    let rows = visible_rows(path, &["GENE"], hide)?;
-    // The phase of another sample's reads, or of older checks, says nothing.
-    let phase = |r: &DictRow| match cell(r, "PHASE") {
-        Some(p @ ("cis" | "trans")) if cell(r, PROVENANCE_COLUMN) == Some(sample) => p.to_owned(),
-        _ => "unknown".to_owned(),
+    let lines = match index.open(path) {
+        Ok(file) => match og_io::reader(file)
+            .map_err(|e| text::ReadError::Os(e.to_string()))
+            .and_then(text::lines_from)
+        {
+            Ok(lines) => lines,
+            Err(_) => {
+                m.insert(
+                    "same_codon".into(),
+                    obj([("unavailable", Value::Str("unreadable table".to_owned()))]),
+                );
+                return Ok(());
+            }
+        },
+        Err(err) => {
+            let why = if err.contains("outside the sample folder") {
+                "outside the sample folder"
+            } else {
+                "unreadable table"
+            };
+            m.insert(
+                "same_codon".into(),
+                obj([("unavailable", Value::Str(why.to_owned()))]),
+            );
+            return Ok(());
+        }
     };
-    let mut differ: Vec<(usize, String, &DictRow)> = rows
+    let mut rows = match parse_table(&lines) {
+        Ok(Table::Unavailable(why)) => {
+            m.insert("same_codon".into(), obj([("unavailable", Value::Str(why))]));
+            return Ok(());
+        }
+        Err(why) => {
+            m.insert(
+                "same_codon".into(),
+                obj([("unavailable", Value::Str(format!("damaged table: {why}")))]),
+            );
+            return Ok(());
+        }
+        Ok(Table::Rows(mut rows)) => {
+            let total = rows.len();
+            rows.retain(|r| r.sample == sample);
+            if rows.is_empty() && total > 0 {
+                m.insert(
+                    "same_codon".into(),
+                    obj([(
+                        "unavailable",
+                        Value::Str("the table is of another sample".to_owned()),
+                    )]),
+                );
+                return Ok(());
+            }
+            rows
+        }
+    };
+    if hide {
+        let withheld: BTreeSet<_> = rows
+            .iter()
+            .filter(|r| row_hidden(r))
+            .map(codon_place)
+            .collect();
+        rows.retain(|r| !withheld.contains(&codon_place(r)));
+    }
+    fn codon_key(r: &CodonRow) -> (&str, &str, &str, u64) {
+        (
+            r.chrom(),
+            r.gene.as_str(),
+            r.transcript.as_str(),
+            r.codon_pos,
+        )
+    }
+    let all_codons: BTreeSet<_> = rows.iter().map(codon_key).collect();
+    let not_read_codons: BTreeSet<_> = rows
         .iter()
-        .filter_map(|r| Some((effect_order(cell(r, "EFFECT")?)?, phase(r), r)))
-        .filter(|(_, p, _)| p != "trans")
+        .filter(|r| r.status == Status::NotRead)
+        .map(codon_key)
         .collect();
-    let in_phase = |p: &str| differ.iter().filter(|(_, q, _)| q == p).count();
-    m.insert(
-        "same_codon".into(),
-        obj([
-            ("codons", int(rows.len())),
-            ("changed", int(in_phase("cis"))),
-            ("changed_if_cis", int(in_phase("unknown"))),
-        ]),
-    );
-    let all = differ.len();
-    differ.retain(|(.., r)| cell(r, "FREQ_TIER") != Some("common"));
-    m.insert("same_codon_common".into(), int(all - differ.len()));
-    // Stable: rows of one effect and phase stay in the order of the genome.
-    differ.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    m.insert(
-        "same_codon_more".into(),
-        int(differ.len().saturating_sub(SAME_CODON_SHOWN)),
-    );
-    let shown = differ
+    let mut eligible: Vec<(usize, &CodonRow)> = rows
         .iter()
-        .take(SAME_CODON_SHOWN)
-        .map(|(_, phase, r)| {
-            let of = |k: &str| Value::Str(cell(r, k).unwrap_or(".").to_owned());
-            let gene = cell(r, "GENE").unwrap_or(".");
+        .filter(|r| r.status == Status::Conditional)
+        .filter_map(|r| Some((effect_order(r.effect?)?, r)))
+        .collect();
+    // Common-only filter: omit eligible rows whose changes are all common alone,
+    // except rows involving a stop change (stop_gained, stop_lost, stop_removed, stop_loss_removed).
+    let involves_stop = |ord: usize| ord < 4;
+    let before_common = eligible.len();
+    eligible.retain(|(ord, r)| involves_stop(*ord) || r.freq_tier != "common");
+    let common_omitted = before_common - eligible.len();
+    // Stable sort by effect priority.
+    eligible.sort_by_key(|(ord, _)| *ord);
+    // Display cap of 20 rows, plus any stop_gained (0) or stop_lost (1) past the cap.
+    let stop_gain_or_loss = |ord: usize| ord < 2;
+    let total_eligible = eligible.len();
+    let shown: Vec<Value> = eligible
+        .iter()
+        .enumerate()
+        .filter(|(i, (ord, _))| *i < SAME_CODON_SHOWN || stop_gain_or_loss(*ord))
+        .map(|(_, (_, r))| {
             let mut row = IndexMap::from([
-                ("gene", of("GENE")),
-                ("transcript", of("TRANSCRIPT")),
-                ("protein", of("PROTEIN_TOGETHER")),
-                ("alone", of("PROTEIN_ALONE")),
-                ("effect", of("EFFECT")),
-                ("variants", of("VARIANTS")),
-                ("phase", Value::Str(phase.clone())),
-                ("copies", of("COPIES")),
-                ("frequency", of("FREQ_TIER")),
+                ("gene", Value::Str(r.gene.clone())),
+                ("transcript", Value::Str(r.transcript.clone())),
+                ("codon_pos", Value::Str(r.codon_pos.to_string())),
+                ("reading", Value::Str(r.reading.clone())),
+                ("phase_words", Value::Str(r.caller_phase_sentences())),
+                ("genotypes", Value::Str(r.genotypes_text())),
+                ("reads", Value::Str(r.read_display())),
+                ("variants", Value::Str(r.variants_text())),
             ]);
-            if !hide && listed_phenotype(gene).is_some() {
-                row.insert("acmg_sf", Value::Bool(true));
+            if let Some(ex) = &r.excluded_in_codon {
+                row.insert("excluded", Value::Str(ex.format()));
+            }
+            if r.in_file_note != "." {
+                row.insert("in_file_note", Value::Str(r.in_file_note.clone()));
             }
             obj(row)
         })
         .collect();
+    m.insert(
+        "same_codon".into(),
+        obj([
+            ("codons", int(all_codons.len())),
+            ("shown", int(shown.len())),
+            ("not_read", int(not_read_codons.len())),
+        ]),
+    );
+    m.insert("same_codon_common".into(), int(common_omitted));
+    m.insert("same_codon_more".into(), int(total_eligible - shown.len()));
     m.insert("same_codon_shown".into(), Value::Array(shown));
     Ok(())
 }

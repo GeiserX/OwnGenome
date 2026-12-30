@@ -140,6 +140,7 @@
     G20      chr1:200 A>G + chr1:205 C>T  in trans on 20 of 21 reads or read pairs
     ... 3 more in the pairs table
   (A pair can hit both copies of the gene only in trans. cis: one copy carries both variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or long reads can phase it. Every pair: slivar/<sample>_compound_het_pairs.tsv)
+  Same-codon table not available for this result.
 
 ## SV Consensus Merge
 ---

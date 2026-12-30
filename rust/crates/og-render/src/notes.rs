@@ -172,13 +172,11 @@ pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in t
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
     long reads can phase it. Every pair: slivar/<sample>_compound_het_pairs.tsv";
-pub const SAME_CODON_NOTE: &str = "VEP reads each variant alone. Two single-base changes in one codon on the same copy \
-    of a gene make one new codon, which can be another amino acid, a stop neither gives \
-    alone, or no stop where one alone gives one. Every other list of this report still shows \
-    each change alone, so read this one beside them. A row whose phase is unknown holds only \
-    if the changes share a copy. Small insertions and deletions are not read \
-    together, so two that restore the reading frame still show as two frameshifts. Every \
-    codon: slivar/<sample>_same_codon.tsv (docs/31-slivar.md)";
+pub const SAME_CODON_NOTE: &str = "Missing calls, other changes in the codon, nearby insertions or deletions, and earlier \
+    frameshifts in the gene are not checked, so confirm any row before use. Fragment counts \
+    include only fragments with an identifiable reference or listed alternate allele at both \
+    positions (\"neither\" means reference at both). Full table: slivar/<sample>_same_codon.tsv \
+    (docs/31-slivar.md).";
 pub const ANNOTSV_NOTE: &str = "A deletion on the exon edges of a transcript (the reads of a processed transcript or \
     cDNA aligned across an intron) or one at 1% or more in AnnotSV's benign set is unlikely \
     to be a rare pathogenic SV: check the reads before acting on it (docs/05-annotsv.md). A \

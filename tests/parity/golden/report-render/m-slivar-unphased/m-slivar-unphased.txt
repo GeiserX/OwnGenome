@@ -116,6 +116,7 @@
   Frequency unknown (prioritized, not counted as rare): 1
   Compound het candidates: 4 variants across 2 genes
   (Candidates only: unphased single-sample data. See docs/31-slivar.md)
+  Same-codon table not available for this result.
 
 ## SV Consensus Merge
 ---

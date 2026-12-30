@@ -1838,13 +1838,13 @@ if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 # (PRS_SUMMARY, CPIC_LOOKUP: cpic). Y_STR is step 45's, Yleaf's three are the other Y_*, the SV merge's SURVIVOR_*, the mito haplogroup's chrM
 # extraction and haplocheck are step 12's, T1K's index build, the KIR pass (KIR=true) and OptiType (HLA_QC=true) are step 08's, somalier's and
 # VerifyBamID2's are step 33's (sample_qc); indexcov is step 16, minimap2 and its checks are step 02 (alignment). The mtDNA deletions are step 20's, the phase of the
-# compound-het pairs is step 31's, PGX_CONSENSUS writes the calls PharmCAT reads, and CYP2D6_DEPTH runs for pypgx or Cyrius.
+# compound-het pairs and of the SNVs that share a codon are step 31's, PGX_CONSENSUS writes the calls PharmCAT reads, and CYP2D6_DEPTH runs for pypgx or Cyrius.
 tool_of() {
   local p=${1##*:} t best=""; p=${p,,}
   case "$p" in y_str) echo y_str; return ;; y_*) echo y_haplogroup; return ;; survivor_*) echo survivor_merge; return ;;
     mito_extract_chrm|haplocheck) echo mito_haplogroup; return ;; t1k_build|kir_build|kir_typing|hla_qc|hla_qc_reads) echo hla_typing; return ;;
     minimap2_index|align_minimap2|cram_to_bam|alignment_precheck|private_bai|probe_cram_ref|fetch_cram_ref|recover_reads|realign_*|bwa_realign_*|finalize_realign|verify_realign|publish_realign) echo alignment; return ;;
-    mito_deletions) echo mito_variants; return ;; comphet_phase) echo slivar; return ;; pgx_consensus) echo pharmcat; return ;;
+    mito_deletions) echo mito_variants; return ;; comphet_phase|codon_phase) echo slivar; return ;; pgx_consensus) echo pharmcat; return ;;
     cyp2d6_depth) if [[ " ${SEL[*]} " == *" pypgx "* ]]; then echo pypgx; else echo cyrius; fi; return ;;
     somalier|somalier_relate|verifybamid2) echo sample_qc; return ;; esac
   for t in "${SEL[@]}" indexcov; do if [[ "$p" == "$t" || "$p" == "${t}_"* ]] && [ "${#t}" -gt "${#best}" ]; then best=$t; fi; done

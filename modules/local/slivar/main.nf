@@ -377,12 +377,13 @@ process COMPHET_PHASE {
 /*
     CODON_PHASE — the SNVs that share a codon, read together
     VEP annotates each record alone. og comphet codons (the rule
-    scripts/31-slivar.sh runs) lists each codon with two or more SNVs and what
-    they give on one copy: a stop neither gives alone, no stop where one alone
-    gives one, another amino acid. The reads say which SNVs share a copy, as
-    in COMPHET_PHASE; a homozygous SNV is on both. It reads the whole
-    annotated VCF, because the partner of a rare SNV can be common or
-    synonymous. A VCF whose CSQ has no Codons field gives no table.
+    scripts/31-slivar.sh runs) lists each codon with two or more SNVs and
+    calculates what applying only those substitutions to the reference codon
+    would spell, beside raw genotypes, per-pair caller GT/PS phase, and
+    fragment counts. It reads the whole annotated VCF, because the partner of
+    a rare SNV can be common or synonymous. A VCF whose CSQ has no Codons field
+    gives a file that says so: without one, the table of an earlier run would
+    stay in the results folder.
 
     Equivalent to: scripts/31-slivar.sh, the SNVs that share a codon
 */
@@ -398,7 +399,7 @@ process CODON_PHASE {
     tuple val(meta), path(vcf, stageAs: 'annotated.vcf.gz'), path(bam, stageAs: 'sample.bam'), path(bai, stageAs: 'sample.bam.bai')
 
     output:
-    tuple val(meta), path("${meta.id}_same_codon.tsv"), emit: codons, optional: true
+    tuple val(meta), path("${meta.id}_same_codon.tsv"), emit: codons
     path "versions.yml",                                emit: versions
 
     when:
@@ -417,7 +418,8 @@ process CODON_PHASE {
 
     stub:
     """
-    printf 'GENE\\tTRANSCRIPT\\tTRANSCRIPT_SET\\tPROTEIN_POSITION\\tVARIANTS\\tGENOTYPES\\tCODON_REF\\tPROTEIN_ALONE\\tCODON_TOGETHER\\tPROTEIN_TOGETHER\\tEFFECT\\tCOPIES\\tPHASE\\tCIS_READS\\tTRANS_READS\\tPHASE_NOTE\\tLOWEST_AF\\tFREQ_TIER\\tPGP_READ_PHASE_V2\\n' > ${meta.id}_same_codon.tsv
+    printf '# Limit: missing calls, other changes in this codon, nearby insertions or deletions, and earlier frameshifts in the gene are not checked. Confirm before use.\\n' > ${meta.id}_same_codon.tsv
+    printf 'SAMPLE\\tGENE\\tTRANSCRIPT\\tCODON_POS\\tREF_CODON\\tREF_AA\\tVARIANTS\\tGENOTYPES\\tPHASE_SETS\\tCALLER_PHASE\\tREAD_COUNTS\\tREADS_NOTE\\tCOMBINED_CODON\\tCOMBINED_AA\\tEFFECT\\tEXCLUDED_IN_CODON\\tLOWEST_AF\\tFREQ_TIER\\tIN_FILE_NOTE\\tSTATUS\\tREADING\\n' >> ${meta.id}_same_codon.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

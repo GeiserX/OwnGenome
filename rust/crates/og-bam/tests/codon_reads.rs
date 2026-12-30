@@ -1,9 +1,11 @@
-//! `og comphet codons` from a VEP VCF and a BAM: the reads say which SNVs of a
-//! codon share a copy, and only those are read as one codon.
+//! Tests for `og comphet codons` BAM fragment counting, all-pairs read
+//! tuples, contradictory homozygous reads, and writer-to-parser round trips.
 
-use rust_htslib::bam::{self, header::HeaderRecord, record::Cigar, record::CigarString};
 use std::fs;
 use std::path::PathBuf;
+
+use og_vcf::codon::{NOT_READ_MITO, NOT_READ_SAME_BASE, NOT_READ_TGA, Status, Table, parse_table};
+use rust_htslib::bam::{self, header::HeaderRecord, record::Cigar, record::CigarString};
 
 struct Scratch(PathBuf);
 
@@ -15,7 +17,7 @@ impl Drop for Scratch {
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("og-codons-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("og-codons-v6-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
@@ -26,195 +28,417 @@ impl Scratch {
     }
 }
 
-/// CGT (Arg) at positions 101 to 103: T at 101 gives Cys, A at 103 is
-/// synonymous, both together TGA, a stop.
-const RECORDS: &str = "chr1\t101\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|G|ENSG1|ENST1|NM_1.1|YES|141|Cgt/Tgt|0.2\tGT\tGT1\n\
-                       chr1\t103\t.\tT\tA\t50\tPASS\tCSQ=A|synonymous_variant|G|ENSG1|ENST1|NM_1.1|YES|141|cgT/cgA|0.0001\tGT\tGT2\n";
-
-fn vcf(s: &Scratch, gts: [&str; 2]) -> String {
-    let path = s.path("vep.vcf");
+fn write_vcf(s: &Scratch, name: &str, records: &str) -> String {
+    let path = s.path(name);
     let fields = "Allele|Consequence|SYMBOL|Gene|Feature|MANE_SELECT|CANONICAL|Protein_position|Codons|MAX_AF";
-    let records = RECORDS.replace("GT1", gts[0]).replace("GT2", gts[1]);
-    fs::write(&path, format!(
-        "##fileformat=VCFv4.2\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: {fields}\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{records}"
-    )).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "##fileformat=VCFv4.2\n\
+             ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: {fields}\">\n\
+             ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
+             ##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"Phase set\">\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+             {records}"
+        ),
+    )
+    .unwrap();
     path
 }
 
-/// A BAM of 60-base reads from position 71: `n` of each (base at 101, base at
-/// 103, base quality).
-fn reads(s: &Scratch, kinds: &[(u8, u8, u8, usize)]) -> String {
-    let path = s.path("reads.bam");
+fn run_cli(s: &Scratch, vcf: &str, extra: &[&str]) -> (u8, String, String, Option<String>) {
+    let out = s.path("codons.tsv");
+    let mut argv = vec![
+        "--vcf".to_owned(),
+        vcf.to_owned(),
+        "--out".to_owned(),
+        out.clone(),
+        "--evidence-sample".to_owned(),
+        "S1".to_owned(),
+    ];
+    argv.extend(extra.iter().map(|x| (*x).to_owned()));
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = og_bam::codon::cli(&argv, &mut o, &mut e);
+    (
+        code,
+        String::from_utf8(o).unwrap(),
+        String::from_utf8(e).unwrap(),
+        fs::read_to_string(out).ok(),
+    )
+}
+
+fn parse_written(text: &str) -> Table {
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    parse_table(&lines).expect("writer output must parse cleanly with shared schema")
+}
+
+struct ReadSpec<'a> {
+    qname: &'a str,
+    pos0: i64,
+    seq: Vec<u8>,
+    qual: Vec<u8>,
+    mapq: u8,
+    flags: u16,
+}
+
+fn build_bam(s: &Scratch, name: &str, contigs: &[&str], specs: &[ReadSpec<'_>]) -> String {
+    let path = s.path(name);
     let mut header = bam::Header::new();
     header.push_record(HeaderRecord::new(b"HD").push_tag(b"SO", "coordinate"));
-    header.push_record(
-        HeaderRecord::new(b"SQ")
-            .push_tag(b"SN", "chr1")
-            .push_tag(b"LN", 1000),
-    );
+    for &c in contigs {
+        header.push_record(
+            HeaderRecord::new(b"SQ")
+                .push_tag(b"SN", c)
+                .push_tag(b"LN", 2000),
+        );
+    }
     {
         let mut w = bam::Writer::from_path(&path, &header, bam::Format::Bam).unwrap();
-        for (k, &(first, second, quality, n)) in kinds.iter().enumerate() {
-            for i in 0..n {
-                let mut seq = b"ACGTAC".repeat(10);
-                (seq[30], seq[31], seq[32]) = (first, b'G', second);
-                let mut rec = bam::Record::new();
-                rec.set(
-                    format!("r{k}_{i}").as_bytes(),
-                    Some(&CigarString(vec![Cigar::Match(60)])),
-                    &seq,
-                    &[quality; 60],
-                );
-                rec.set_tid(0);
-                rec.set_pos(70);
-                rec.set_mapq(60);
-                rec.set_flags(0);
-                w.write(&rec).unwrap();
-            }
+        for sp in specs {
+            let mut rec = bam::Record::new();
+            rec.set(
+                sp.qname.as_bytes(),
+                Some(&CigarString(vec![Cigar::Match(sp.seq.len() as u32)])),
+                &sp.seq,
+                &sp.qual,
+            );
+            rec.set_tid(0);
+            rec.set_pos(sp.pos0);
+            rec.set_mapq(sp.mapq);
+            rec.set_flags(sp.flags);
+            w.write(&rec).unwrap();
         }
     }
     bam::index::build(&path, None, bam::index::Type::Bai, 1).unwrap();
     path
 }
 
-/// (exit code, standard output, the table when there is one)
-fn run(s: &Scratch, vcf: &str, more: [&str; 2]) -> (u8, String, Option<String>) {
-    let out = s.path("codons.tsv");
-    let argv: Vec<String> = [
-        "--vcf",
-        vcf,
-        "--out",
-        &out,
-        "--evidence-sample",
-        "S1",
-        more[0],
-        more[1],
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    let (mut o, mut e) = (Vec::new(), Vec::new());
-    let code = og_bam::codon::cli(&argv, &mut o, &mut e);
-    assert!(e.is_empty(), "{}", String::from_utf8_lossy(&e));
-    (
-        code,
-        String::from_utf8(o).unwrap(),
-        fs::read_to_string(out).ok(),
-    )
+fn read_seq(b101: u8, b102: u8, b103: u8) -> Vec<u8> {
+    let mut seq = b"ACGTAC".repeat(10);
+    seq[30] = b101;
+    seq[31] = b102;
+    seq[32] = b103;
+    seq
 }
-
-/// The named cells of the one row.
-fn row<const N: usize>(table: &str, columns: [&str; N]) -> [String; N] {
-    let mut lines = table.lines();
-    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
-    let cells: Vec<&str> = lines.next().expect("a row").split('\t').collect();
-    assert_eq!((head.len(), lines.next()), (cells.len(), None));
-    columns.map(|c| cells[head.iter().position(|h| *h == c).unwrap()].to_owned())
-}
-
-const SEEN: [&str; 6] = [
-    "PROTEIN_TOGETHER",
-    "EFFECT",
-    "COPIES",
-    "PHASE",
-    "CIS_READS",
-    "TRANS_READS",
-];
 
 #[test]
-fn the_reads_decide_whether_the_codon_is_a_stop() {
-    let cases: [(&str, &[(u8, u8, u8, usize)], [&str; 6]); 4] = [
-        // Twelve reads with both changes and twelve with neither, which say cis too.
-        (
-            "cis",
-            &[(b'T', b'A', 40, 12), (b'C', b'T', 40, 12)],
-            ["p.Arg141Ter", "stop_gained", "one", "cis", "24", "0"],
-        ),
-        // The control: the same calls, each change on its own copy.
-        (
-            "trans",
-            &[(b'T', b'T', 40, 12), (b'C', b'A', 40, 12)],
-            [".", "as_alone", ".", "trans", "0", "24"],
-        ),
-        // One read is not enough.
-        (
-            "few",
-            &[(b'T', b'A', 40, 1)],
-            ["p.Arg141Ter", "stop_gained", ".", "unknown", "1", "0"],
-        ),
-        // Bases below quality 20 are no evidence.
-        (
-            "lowq",
-            &[(b'T', b'A', 10, 12)],
-            ["p.Arg141Ter", "stop_gained", ".", "unknown", "0", "0"],
-        ),
+fn fragment_counts_mates_filters_other_alts_zero_and_no_bam() {
+    let s = Scratch::new("filters");
+    // CGT at 101..=103: C>T at 101, T>A at 103
+    let vcf = write_vcf(
+        &s,
+        "vep.vcf",
+        "chr1\t101\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|G1|ENSG1|ENST1|NM_1|YES|141|Cgt/Tgt|0.001\tGT\t0/1\n\
+         chr1\t103\t.\tT\tA\t50\tPASS\tCSQ=A|synonymous_variant|G1|ENSG1|ENST1|NM_1|YES|141|cgT/cgA|0.001\tGT\t0/1\n",
+    );
+
+    // Build a BAM exercising every fragment rule:
+    // 1. Overlapping proper pair (flags 0x1 | 0x2 | 0x40 and 0x1 | 0x2 | 0x80) agreeing on both -> 1 "both" fragment
+    // 2. Overlapping proper pair whose mates disagree at pos 101 (T vs C) -> excluded (0)
+    // 3. Partial coverage (only covers 101, stops at 102) -> excluded (0)
+    // 4. Duplicate flag (0x400) with both alts -> excluded (0)
+    // 5. Low MAPQ (10 < 20) with both alts -> excluded (0)
+    // 6. Low baseQ (10 < 20) at pos 103 -> excluded (0)
+    // 7. Other alternate allele (G at pos 101, neither C nor T) -> excluded from ALL four buckets (0)
+    // 7b. Overlapping proper pair with TGA (alt/alt) on mate 1 and GGA (high-Q third allele G at 101)
+    //     on mate 2 -> mates disagree at pos 101, so excluded (must NOT count as "both")!
+    // 8. Clean first_only (T, T) x 2 -> first_only = 2
+    // 9. Clean second_only (C, A) x 3 -> second_only = 3
+    // 10. Clean neither (C, T) x 4 -> neither = 4
+    // 6. Low baseQ at 103
+    let mut low_bq = vec![35; 60];
+    low_bq[32] = 10;
+    let mut specs = vec![
+        // 1. Agreeing proper pair
+        ReadSpec {
+            qname: "pair_ok",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0x1 | 0x2 | 0x40,
+        },
+        ReadSpec {
+            qname: "pair_ok",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0x1 | 0x2 | 0x80,
+        },
+        // 2. Disagreeing mates at pos 101
+        ReadSpec {
+            qname: "pair_conflict",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0x1 | 0x2 | 0x40,
+        },
+        ReadSpec {
+            qname: "pair_conflict",
+            pos0: 70,
+            seq: read_seq(b'C', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0x1 | 0x2 | 0x80,
+        },
+        // 3. Partial coverage (covers pos 101 at index 30, length 31 ends at 101 1-based, misses 103)
+        ReadSpec {
+            qname: "partial",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A')[..31].to_vec(),
+            qual: vec![35; 31],
+            mapq: 60,
+            flags: 0,
+        },
+        // 4. Duplicate
+        ReadSpec {
+            qname: "dup",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0x400,
+        },
+        // 5. Low MAPQ
+        ReadSpec {
+            qname: "low_mapq",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 10,
+            flags: 0,
+        },
+        // 6. Low baseQ at 103
+        ReadSpec {
+            qname: "low_bq",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A'),
+            qual: low_bq,
+            mapq: 60,
+            flags: 0,
+        },
+        // 7. Third/other alternate allele (G at 101, neither ref C nor alt T)
+        ReadSpec {
+            qname: "other_alt",
+            pos0: 70,
+            seq: read_seq(b'G', b'G', b'T'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0,
+        },
+        // 7b. Overlapping proper pair: mate 1 shows TGA (alt/alt), mate 2 shows GGA
+        //     (high-Q third allele G at 101). Must be excluded, NOT counted as "both".
+        ReadSpec {
+            qname: "pair_mixed_third_alt",
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0x1 | 0x2 | 0x40,
+        },
+        ReadSpec {
+            qname: "pair_mixed_third_alt",
+            pos0: 70,
+            seq: read_seq(b'G', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0x1 | 0x2 | 0x80,
+        },
     ];
-    for (name, kinds, want) in cases {
-        let s = Scratch::new(name);
-        let (code, _, table) = run(&s, &vcf(&s, ["0/1", "0/1"]), ["--bam", &reads(&s, kinds)]);
-        assert_eq!(code, 0);
-        assert_eq!(row(&table.unwrap(), SEEN), want, "{name}");
+    // 8. first_only x 2
+    for q in ["fo1", "fo2"] {
+        specs.push(ReadSpec {
+            qname: q,
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'T'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0,
+        });
     }
+    // 9. second_only x 3
+    for q in ["so1", "so2", "so3"] {
+        specs.push(ReadSpec {
+            qname: q,
+            pos0: 70,
+            seq: read_seq(b'C', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0,
+        });
+    }
+    // 10. neither (ref/ref) x 4
+    for q in ["n1", "n2", "n3", "n4"] {
+        specs.push(ReadSpec {
+            qname: q,
+            pos0: 70,
+            seq: read_seq(b'C', b'G', b'T'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0,
+        });
+    }
+
+    let bam = build_bam(&s, "reads.bam", &["chr1"], &specs);
+    let (code, _out, err, text) = run_cli(&s, &vcf, &["--bam", &bam]);
+    assert_eq!(code, 0, "stderr: {err}");
+    let Table::Rows(rows) = parse_written(&text.unwrap()) else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].read_counts, "1/2/3/4");
+    assert_eq!(rows[0].reads_note, ".");
+    assert_eq!(rows[0].read_display(), "1/2/3/4");
+
+    // Zero qualifying fragments (empty BAM on chr1): writes 0/0/0/0 with READS_NOTE=.
+    let empty_bam = build_bam(&s, "empty.bam", &["chr1"], &[]);
+    let (code0, _out0, err0, text0) = run_cli(&s, &vcf, &["--bam", &empty_bam]);
+    assert_eq!(code0, 0, "stderr: {err0}");
+    let Table::Rows(rows0) = parse_written(&text0.unwrap()) else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows0[0].read_counts, "0/0/0/0");
+    assert_eq!(rows0[0].reads_note, ".");
+    assert_eq!(rows0[0].read_display(), "0/0/0/0 (0 qualifying fragments)");
+
+    // Absent BAM (--skip): writes . with READS_NOTE and distinct display.
+    let (code_skip, _out_s, err_s, text_s) = run_cli(&s, &vcf, &["--skip", "no BAM"]);
+    assert_eq!(code_skip, 0, "stderr: {err_s}");
+    let Table::Rows(rows_s) = parse_written(&text_s.unwrap()) else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows_s[0].read_counts, ".");
+    assert_eq!(rows_s[0].reads_note, "no BAM");
+    assert_eq!(rows_s[0].read_display(), "not checked (no BAM)");
+
+    // Arbitrary --skip text never leaks into read_display().
+    let (code_arb, _out_a, err_a, text_a) = run_cli(&s, &vcf, &["--skip", "custom note BRCA1"]);
+    assert_eq!(code_arb, 0, "stderr: {err_a}");
+    let Table::Rows(rows_a) = parse_written(&text_a.unwrap()) else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows_a[0].read_display(), "not checked (reads skipped)");
+
+    // Control characters in --skip or --evidence-sample are refused before writing TSV.
+    let bad_out = s.path("bad_skip.tsv");
+    let bad_skip_argv = vec![
+        "--vcf".to_owned(),
+        vcf.clone(),
+        "--out".to_owned(),
+        bad_out.clone(),
+        "--evidence-sample".to_owned(),
+        "S1".to_owned(),
+        "--skip".to_owned(),
+        "no\tBAM".to_owned(),
+    ];
+    let (mut bo, mut be) = (Vec::new(), Vec::new());
+    assert_eq!(og_bam::codon::cli(&bad_skip_argv, &mut bo, &mut be), 2);
+    assert!(!std::path::Path::new(&bad_out).exists());
+
+    let bad_sample_argv = vec![
+        "--vcf".to_owned(),
+        vcf.clone(),
+        "--out".to_owned(),
+        bad_out.clone(),
+        "--evidence-sample".to_owned(),
+        "S1\nBAD".to_owned(),
+        "--skip".to_owned(),
+        "no BAM".to_owned(),
+    ];
+    let (mut so, mut se) = (Vec::new(), Vec::new());
+    assert_eq!(og_bam::codon::cli(&bad_sample_argv, &mut so, &mut se), 2);
+    assert!(!std::path::Path::new(&bad_out).exists());
 }
 
 #[test]
-fn a_homozygous_change_needs_no_reads_and_the_rarest_one_sets_the_frequency() {
-    let s = Scratch::new("hom");
-    let (code, said, table) = run(&s, &vcf(&s, ["1/1", "0/1"]), ["--skip", "no BAM"]);
-    let table = table.unwrap();
-    assert_eq!(code, 0);
-    assert_eq!(
-        row(&table, SEEN),
-        ["p.Arg141Ter", "stop_gained", "one", "cis", ".", "."]
+fn codon_genotype_phase_wording_and_contradictory_reads() {
+    let s = Scratch::new("hom_contra");
+    // CGT with C>T 1/1 and T>A 1/1, yet BAM has 6 TGT (first_only) and 6 CGA (second_only), 0 TGA.
+    // Also includes mito, unsupported TGA, and same-base codons to confirm every row kind round-trips.
+    let vcf = write_vcf(
+        &s,
+        "vep.vcf",
+        "chr1\t101\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|GHOM|ENSG1|ENST1|NM_1|YES|141|Cgt/Tgt|0.001\tGT\t1/1\n\
+         chr1\t103\t.\tT\tA\t50\tPASS\tCSQ=A|synonymous_variant|GHOM|ENSG1|ENST1|NM_1|YES|141|cgT/cgA|0.001\tGT\t1/1\n\
+         chrM\t101\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MT-ND1|ENSG_M|ENST_M||YES|5|Cgt/Tgt|0.001\tGT\t1/1\n\
+         chrM\t103\t.\tT\tA\t50\tPASS\tCSQ=A|synonymous_variant|MT-ND1|ENSG_M|ENST_M||YES|5|cgT/cgA|0.001\tGT\t1/1\n\
+         chr1\t201\t.\tG\tC\t50\tPASS\tCSQ=C|missense_variant|SELENOP|ENSG_S|ENST_S|NM_S|YES|50|tGa/tCa|0.001\tGT:PS\t1|0:100\n\
+         chr1\t202\t.\tA\tC\t50\tPASS\tCSQ=C|missense_variant|SELENOP|ENSG_S|ENST_S|NM_S|YES|50|tgA/tgC|0.001\tGT:PS\t0|1:100\n\
+         chr1\t301\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|GSAME|ENSG_B|ENST_B|NM_B|YES|12|Cgt/Tgt|0.001\tGT\t0/1\n\
+         chr1\t301\t.\tC\tA\t50\tPASS\tCSQ=A|missense_variant|GSAME|ENSG_B|ENST_B|NM_B|YES|12|Cgt/Agt|0.001\tGT\t0/1\n",
     );
-    assert_eq!(
-        row(
-            &table,
-            [
-                "VARIANTS",
-                "GENOTYPES",
-                "PROTEIN_ALONE",
-                "LOWEST_AF",
-                "FREQ_TIER",
-                "PGP_READ_PHASE_V2"
-            ]
-        ),
-        [
-            "chr1:101 C>T + chr1:103 T>A",
-            "1/1 + 0/1",
-            "p.Arg141Cys + p.Arg141=",
-            "0.0001",
-            "rare",
-            "S1"
-        ]
-    );
-    assert!(
-        said.contains("1 codons; 1 read differently together, 0 would"),
-        "{said}"
-    );
-}
 
-#[test]
-fn without_a_bam_two_hets_are_unknown_with_the_reason() {
-    let s = Scratch::new("nobam");
-    let (_, _, table) = run(&s, &vcf(&s, ["0/1", "0/1"]), ["--skip", "no BAM"]);
-    assert_eq!(
-        row(&table.unwrap(), ["EFFECT", "PHASE", "PHASE_NOTE"]),
-        ["stop_gained", "unknown", "no BAM"]
-    );
-}
+    #[allow(clippy::vec_init_then_push)]
+    let mut specs = Vec::new();
+    for i in 0..6 {
+        specs.push(ReadSpec {
+            qname: Box::leak(format!("fo_{i}").into_boxed_str()),
+            pos0: 70,
+            seq: read_seq(b'T', b'G', b'T'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0,
+        });
+        specs.push(ReadSpec {
+            qname: Box::leak(format!("so_{i}").into_boxed_str()),
+            pos0: 70,
+            seq: read_seq(b'C', b'G', b'A'),
+            qual: vec![35; 60],
+            mapq: 60,
+            flags: 0,
+        });
+    }
+    let bam = build_bam(&s, "contra.bam", &["chr1"], &specs);
+    let (code, _out, err, text) = run_cli(&s, &vcf, &["--bam", &bam]);
+    assert_eq!(code, 0, "stderr: {err}");
+    let Table::Rows(rows) = parse_written(&text.unwrap()) else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows.len(), 4);
 
-#[test]
-fn a_csq_without_codons_gives_a_note_and_no_table() {
-    let s = Scratch::new("nocodons");
-    let path = vcf(&s, ["0/1", "0/1"]);
-    let old = fs::read_to_string(&path)
-        .unwrap()
-        .replace("|Codons|", "|Other|");
-    fs::write(&path, old).unwrap();
-    let (code, said, table) = run(&s, &path, ["--skip", "no BAM"]);
-    assert_eq!((code, table), (0, None));
-    assert!(
-        said.starts_with("NOTE: ") && said.contains("no Codons in the CSQ"),
-        "{said}"
+    // 1. Homozygous pair STILL gets fragment counts (0/6/6/0) beside both_on_both!
+    assert_eq!(rows[0].gene, "GHOM");
+    assert_eq!(rows[0].status, Status::Conditional);
+    assert_eq!(rows[0].caller_phase, "both_on_both");
+    assert_eq!(rows[0].read_counts, "0/6/6/0");
+    assert_eq!(rows[0].reads_note, ".");
+    assert_eq!(
+        rows[0].caller_phase_sentences(),
+        "Both changes are called on both copies."
+    );
+
+    // 2. Mito not_read with empty REF_AA
+    assert_eq!(rows[1].gene, "MT-ND1");
+    assert_eq!(rows[1].status, Status::NotRead);
+    assert_eq!(rows[1].ref_aa, ".");
+    assert_eq!(rows[1].reading, NOT_READ_MITO);
+
+    // 3. Unsupported TGA not_read with empty REF_AA
+    assert_eq!(rows[2].gene, "SELENOP");
+    assert_eq!(rows[2].status, Status::NotRead);
+    assert_eq!(rows[2].ref_aa, ".");
+    assert_eq!(rows[2].reading, NOT_READ_TGA);
+
+    // 4. Same base not_read with empty REF_AA
+    assert_eq!(rows[3].gene, "GSAME");
+    assert_eq!(rows[3].status, Status::NotRead);
+    assert_eq!(rows[3].ref_aa, ".");
+    assert_eq!(rows[3].reading, NOT_READ_SAME_BASE);
+
+    // Unavailable VCF (no CSQ Codons) writes #unavailable and parses cleanly.
+    let no_codons = s.path("nocodons.vcf");
+    fs::write(
+        &no_codons,
+        "##fileformat=VCFv4.2\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Consequence|SYMBOL|Feature\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+    )
+    .unwrap();
+    let (u_code, u_out, u_err, u_text) = run_cli(&s, &no_codons, &["--skip", "no BAM"]);
+    assert_eq!(u_code, 0, "stderr: {u_err}");
+    assert!(u_out.contains("NOTE:"));
+    assert_eq!(
+        parse_written(&u_text.unwrap()),
+        Table::Unavailable("no Codons, Protein_position in the CSQ".to_owned())
     );
 }

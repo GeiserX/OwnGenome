@@ -156,8 +156,10 @@ pub(crate) fn counts_of<'t>(ts: impl IntoIterator<Item = &'t Task>) -> Counts {
 /// Pairs `(first, next)` of one step's processes where a task of `next`
 /// always follows once a task of `first` has ended well: `next` reads
 /// `first`'s output, and nothing in main.nf or workflows/*.nf can leave it
-/// out after that. A trace has a row only for a task that has ended, so
-/// while `next` waits or runs, the trace shows `first` alone; these pairs
+/// out after that. SLIVAR_PRIORITIZE and CODON_PHASE read the same VCF beside
+/// each other, so either can end first: they are a pair in both directions,
+/// which only says that a step with one of them needs the other. A trace has
+/// a row only for a task that has ended, so while `next` waits or runs, the trace shows `first` alone; these pairs
 /// keep such a step from reading done before its last process ends. They
 /// apply when the run's tasks come from the trace alone: weblog messages
 /// show a task from the moment Nextflow submits it.
@@ -185,6 +187,8 @@ pub const FOLLOWS: &[(&str, &str)] = &[
     ("VCFANNO", "VCFANNO_INDEX"),
     ("SLIVAR_PRIORITIZE", "SLIVAR"),
     ("SLIVAR", "COMPHET_PHASE"),
+    ("SLIVAR_PRIORITIZE", "CODON_PHASE"),
+    ("CODON_PHASE", "SLIVAR_PRIORITIZE"),
     ("SOMALIER", "SOMALIER_RELATE"),
     ("PARAPHASE_CHECK", "PARAPHASE"),
     ("PARAPHASE", "PARAPHASE_REPORT"),
@@ -412,6 +416,15 @@ fn had_nothing_to_read(
 /// pipeline_results_whole (IDLE_PROCESSES, scripts/lib/common.sh) read the
 /// table by the same rules: change all. A producer with no row was never
 /// started, so the step is not finished either.
+///
+/// Except `CODON_PHASE`, which 1.0.1 did not have: a table without its row is
+/// taken as a complete one of an older release. But a table can also be cut at
+/// the end of a line. `VERIFY_REALIGN` tells the two apart: 1.0.1 did not have
+/// it either, and main.nf now calls it in every run and before step 31. So a
+/// cut table of this release that has the other rows of step 31 has its row
+/// too. The live site, `og run eta` and the recheck read the table here as
+/// well. In bash, pipeline_results_whole has no such exception on purpose: it
+/// says whether the files of a run that was cut off are safe to use.
 fn state_from_process_status(
     step: &Step,
     rows: &[(&str, &ProcessCounts)],
@@ -432,7 +445,8 @@ fn state_from_process_status(
             return StepState::NotFinished;
         }
     }
-    let made = |p: &String| rows.iter().any(|(q, _)| q == p);
+    let older = !all.contains_key("VERIFY_REALIGN");
+    let made = |p: &String| older && p == "CODON_PHASE" || rows.iter().any(|(q, _)| q == p);
     if step.producers.iter().all(made) && rows.iter().any(|(_, r)| r.ran()) {
         StepState::Done
     } else {
@@ -1173,6 +1187,163 @@ mod tests {
         let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
         assert_eq!(states(&st), ["done", "not finished"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Step 31 reads the codons from the annotated VCF, beside the tiers, so
+    /// CODON_PHASE can end before, between or after the other three.
+    #[test]
+    fn slivar_is_not_done_before_its_codons_are_read() {
+        let procs = [
+            "SLIVAR_PRIORITIZE",
+            "SLIVAR",
+            "COMPHET_PHASE",
+            "CODON_PHASE",
+        ];
+        let steps = [step("31", &procs, None)];
+        let mut status = RunStatus::default();
+        status.steps.insert("31".into(), "planned".into());
+        let mut ended = status.clone();
+        ended
+            .meta
+            .insert("finished_utc".into(), "2026-01-03 05:12:00 UTC".into());
+        let state = |order: &[usize], status| {
+            let done = |&i: &usize| task(&i.to_string(), procs[i], "COMPLETED", Some(150.0));
+            let inp = Inputs {
+                status: Some(status),
+                trace_tasks: order.iter().map(done).collect(),
+                ..Inputs::default()
+            };
+            states(&build("S1", &steps, &inp, 1000.0, &TimeZone::UTC))[0]
+        };
+        for order in [[0, 1, 2, 3], [3, 0, 1, 2], [0, 3, 1, 2], [0, 1, 3, 2]] {
+            for n in 1..4 {
+                assert_eq!(state(&order[..n], &status), "running", "{:?}", &order[..n]);
+                assert_eq!(state(&order[..n], &ended), "not finished");
+            }
+            assert_eq!(state(&order, &status), "done", "{order:?}");
+            assert_eq!(state(&order, &ended), "done", "{order:?}");
+        }
+    }
+
+    /// The states of step 31 in a direct run (no run_status.tsv), one for each
+    /// table of `rows`.
+    fn slivar_of_direct_runs(name: &str, tables: &[Vec<(&str, &str)>]) -> Vec<StepState> {
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        let d = std::env::temp_dir().join(format!("og-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("nextflow")).unwrap();
+        let src = Sources {
+            traces: &[],
+            events: None,
+            stale: false,
+        };
+        let mut got = Vec::new();
+        for rows in tables {
+            let mut table = "process\tsucceeded\tcached\tfailed\tignored\tunfinished\n".to_owned();
+            for (p, counts) in rows {
+                table += &format!("{p}\t{}\n", counts.replace(' ', "\t"));
+            }
+            std::fs::write(d.join("nextflow/process_status.tsv"), table).unwrap();
+            let run = RunFiles::read(&d, &src).unwrap();
+            let st = run.state("S1", &steps, 0.0, &TimeZone::UTC);
+            got.push(st.steps.iter().find(|o| o.step.step == "31").unwrap().state);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+        got
+    }
+
+    const RAN: &str = "1 0 0 0 0";
+    const NO_TASK: &str = "0 0 0 0 0";
+
+    /// A complete table of 1.0.1 has no row of CODON_PHASE and none of the recovery
+    /// processes, and step 31 stays done. With the row of VERIFY_REALIGN the table is
+    /// of a release that has CODON_PHASE, so its row is missing.
+    #[test]
+    fn slivar_stays_done_without_a_codon_row_only_in_an_older_table() {
+        let older = [
+            ("SLIVAR_PRIORITIZE", RAN),
+            ("SLIVAR", RAN),
+            ("COMPHET_PHASE", RAN),
+        ];
+        let with = |row| older.iter().copied().chain([row]).collect::<Vec<_>>();
+        let without = |p| older.iter().copied().filter(|r| r.0 != p).collect();
+        let cases = [
+            (older.to_vec(), StepState::Done),
+            (with(("VERIFY_REALIGN", NO_TASK)), StepState::NotFinished),
+            (with(("VERIFY_REALIGN", RAN)), StepState::NotFinished),
+            (with(("CODON_PHASE", RAN)), StepState::Done),
+            (with(("CODON_PHASE", "0 1 0 0 0")), StepState::Done),
+            (with(("CODON_PHASE", NO_TASK)), StepState::NotFinished),
+            (with(("CODON_PHASE", "0 0 0 0 1")), StepState::NotFinished),
+            (with(("CODON_PHASE", "0 0 1 0 0")), StepState::Failed),
+            (without("COMPHET_PHASE"), StepState::NotFinished),
+            (without("SLIVAR_PRIORITIZE"), StepState::NotFinished),
+        ];
+        let tables: Vec<_> = cases.iter().map(|(rows, _)| rows.clone()).collect();
+        let got = slivar_of_direct_runs("codon-row", &tables);
+        for ((rows, want), got) in cases.iter().zip(got) {
+            assert_eq!(got, *want, "{rows:?}");
+        }
+    }
+
+    /// A table of this release that was cut after any of its lines, as by a copy that
+    /// stopped. main.nf writes the rows in the order in which it calls the processes:
+    /// the recovery first, the codons after the other three.
+    #[test]
+    fn a_cut_table_never_hides_codons_that_were_not_read() {
+        let order = [
+            "ALIGNMENT_PRECHECK",
+            "CRAM_TO_BAM",
+            "PRIVATE_BAI",
+            "PROBE_CRAM_REF",
+            "FETCH_CRAM_REF",
+            "RECOVER_READS",
+            "REALIGN_INDEX",
+            "BWA_REALIGN_INDEX",
+            "REALIGN_FASTP",
+            "BWA_REALIGN_SAM",
+            "REALIGN_RG",
+            "FINALIZE_REALIGN",
+            "VERIFY_REALIGN",
+            "PUBLISH_REALIGN",
+            "FASTP",
+            "MINIMAP2_INDEX",
+            "ALIGN_MINIMAP2",
+            "INDEXCOV",
+            "DEEPVARIANT",
+            "GVCF_PRECHECK",
+            "VCF_PRECHECK",
+            "VEP_NORM",
+            "VEP_CLINVAR_NORM",
+            "VEP",
+            "VCFANNO",
+            "VCFANNO_INDEX",
+            "SLIVAR_PRIORITIZE",
+            "SLIVAR",
+            "COMPHET_PHASE",
+            "CODON_PHASE",
+            "CLINICAL_FILTER",
+        ];
+        for codons in ["0 0 1 0 0", NO_TASK] {
+            let rows: Vec<(&str, &str)> = order
+                .iter()
+                .map(|p| (*p, if *p == "CODON_PHASE" { codons } else { RAN }))
+                .collect();
+            let tables: Vec<_> = (0..=rows.len()).map(|n| rows[..n].to_vec()).collect();
+            let got = slivar_of_direct_runs("codon-cut", &tables);
+            for (n, state) in got.iter().enumerate() {
+                assert_ne!(
+                    *state,
+                    StepState::Done,
+                    "{codons}, cut after {:?}",
+                    rows[..n].last()
+                );
+            }
+        }
     }
 
     /// Each pair of [`FOLLOWS`] names two processes of one step in
