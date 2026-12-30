@@ -230,6 +230,18 @@ case "${1:-}" in
     esac
     jvm_heap_check "$@"
     record "run image=$1"
+    if [[ ${2:-} == bash && ( ${3:-} == /pgp-input-validation.sh || ${3:-} == /pgp/input-validation.sh ) && ${4:-} == classify ]]; then
+      case "${FAKE_CLASSIFY-match}" in
+        match) echo match; exit 0 ;;
+        hook)
+          [[ -f ${FAKE_DOCKER_RUN_HOOK:-} && -x $FAKE_DOCKER_RUN_HOOK ]] || { echo "classify needs an executable hook" >&2; exit 2; }
+          FAKE_DOCKER_VOLUMES=$volumes exec "$FAKE_DOCKER_RUN_HOOK" "$@" ;;
+        recover) printf 'recover\tFirst difference: sequence 1 is chr1 (249250621 bp) in the BAM and chr1 (248956422 bp) in the reference.\n'; exit 0 ;;
+        empty) exit 0 ;;
+        corrupt) echo "ERROR: fails samtools quickcheck" >&2; exit 1 ;;
+        *) echo "Unknown FAKE_CLASSIFY" >&2; exit 2 ;;
+      esac
+    fi
     if [ -n "${FAKE_DOCKER_RUN_HOOK:-}" ]; then
       FAKE_DOCKER_VOLUMES=$volumes exec "$FAKE_DOCKER_RUN_HOOK" "$@"
     fi
