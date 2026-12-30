@@ -116,13 +116,13 @@ fn line(out: &mut Vec<String>, l: &Line) {
 
 /// The genome viewer on this computer, which a Viewer cell opens.
 pub const VIEWER_URL: &str = "http://127.0.0.1:8765/";
-/// Under the viewer note: where the Viewer links fail. They name the
-/// viewer's port on this computer, so they work only here, while it runs.
+/// Under the viewer note: when the Viewer links work. They name the
+/// viewer's port on this computer, so the viewer runs here, or an ssh
+/// forward leads to it (docs/viewer.md, "On a remote machine").
 /// The live site drops it when it points the links at its own viewer.
-pub const VIEWER_OFFLINE: &str = "    <p class=\"viewer-offline\">The links go to 127.0.0.1:8765, the viewer on the \
-    computer where you open this report. They work only while the viewer runs there. A copy of the report on \
-    another computer cannot connect: open the report on the computer that holds the run, and start the viewer \
-    there.</p>";
+pub const VIEWER_OFFLINE: &str = "    <p class=\"viewer-offline\">The links go to 127.0.0.1:8765 on the computer \
+    where you open this report. They work only while the viewer answers there: start it on that computer, or \
+    forward the port over ssh from the computer that holds the run (docs/viewer.md).</p>";
 
 fn cell(c: &Cell) -> String {
     match c {
