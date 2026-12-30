@@ -155,6 +155,26 @@ has_gvcf() {
     [ "$(awk -F'\t' '$1 == "TRAITS_SITES" { print $2 + $3 }' "${WORK}/rows/process_status.tsv")" -eq 5 ]
 }
 check rows "exit 0" rc rows 0
+# A prebuilt ordinary index cannot turn a failed precheck into completed
+# recovery. Even a companion with pair proof cannot enter the call channel.
+mkdir "$WORK/conflict"
+touch "$WORK/conflict/prebuilt.sr.mmi"
+cat > "$WORK/conflict/input.csv" << EOF
+sample,sex,bam,bam_index,vcf,vcf_index,gvcf,gvcf_index
+stub_realign,male,$BAM,$VCF,$GVCF
+EOF
+rc=0
+(cd "$WORK/conflict" && nextflow run "$REPO/main.nf" -profile test -stub --tools traits \
+  --input input.csv --outdir out --minimap2_index prebuilt.sr.mmi) > "$WORK/conflict/log" 2>&1 || rc=$?
+echo "$rc" > "$WORK/conflict/rc"
+check conflict "companion conflict stops the run" rc conflict 1
+check conflict "the diagnostic identifies the conflict" grep -q 'unverified alignment' "$WORK/conflict/log"
+check conflict "precheck left the sample pending" grep -q $'\tstub_realign\tpending\t' "$WORK/conflict/alignment-route.tsv"
+# shellcheck disable=SC2016  # awk field references
+check conflict "no extraction, calls or publication" awk -F'\t' '
+    $1 ~ /ALIGNMENT_PRECHECK$/ {seen++}
+    $1 ~ /(GVCF_PRECHECK|VCF_PRECHECK|RECOVER_READS|DEEPVARIANT|PUBLISH_REALIGN)$/ && $2+$3+$4+$5+$6 {bad=1}
+    END {exit (!seen || bad)}' "$WORK/conflict/process_status.tsv"
 check rows "the record says no gVCF for the samples that main.nf skips for that" no_gvcf
 check rows "it says yes for as many as ch_gvcf holds" has_gvcf
 echo

@@ -200,4 +200,90 @@ done
 check_eq "control: the check sees the CPSR card, which never runs here, as Not run" \
   "$(card "${FQ}/${P}_report.html" "Cancer Predisposition")" "Not run"
 
+# Two copies of the same reads. One has an unused ALT contig. Its vendor
+# index stays untouched and its sibling CRAM must survive the archive task.
+REAL="nf-realign"
+mkdir -p "$G/$REAL" "$CASE_TMP/recovery"
+sam view -H --no-PG "$BAM" | awk '!added && !/^@HD|^@SQ/ {print "@SQ\tSN:unused_alt\tLN:200"; added=1} {print}' > "$G/$REAL/header"
+sam reheader -P "$REAL/header" "$BAM" > "$G/$REAL/vendor.bam"
+sam index "$REAL/vendor.bam"
+vendor_identity() {
+  sha256sum "$G/$REAL/vendor.bam"{,.bai}
+  stat -c '%i %s %y' "$G/$REAL/vendor.bam"{,.bai}
+}
+before=$(vendor_identity)
+cat > "$CASE_TMP/recovery/input.csv" << EOF
+sample,sex,bam,bam_index
+match,male,$G/$BAM,$G/$BAM.bai
+recover,male,$G/$REAL/vendor.bam,$G/$REAL/vendor.bam.bai
+EOF
+dest="$G/$REAL/results"
+mkdir -p "$dest/recover/aligned"
+echo preserved > "$dest/recover/aligned/recover_sorted.cram"
+# shellcheck disable=SC2329  # check invokes this function with its arguments
+recover_run() {
+  (cd "$CASE_TMP/recovery" && nextflow run "$REPO/main.nf" -profile docker -ansi-log false \
+     -work-dir "$1" --input input.csv --outdir "$dest" --tools cram_archive \
+     --reference "$REFDIR/GRCh38_no_alt_analysis_set.fasta" --intervals "$INTERVALS" \
+     --sex_check warn --max_cpus 4 --max_memory 14.GB "${@:2}")
+}
+check "the two alignments pass the workflow" recover_run "$CASE_TMP/recovery/work"
+route_file="$CASE_TMP/recovery/alignment-route.tsv"
+check "the matching BAM bypassed recovery" grep -q $'\tmatch\tbam\t' "$route_file"
+check "only the mismatch needed extraction" grep -q $'\trecover\tmiss\t' "$route_file"
+rel=$(awk -F'\t' '$2=="recover" {print $6}' "$route_file")
+if [[ $rel =~ ^aligned/realigned/[a-f0-9]{64}/g\.[a-zA-Z0-9]{8}/recover_sorted\.bam$ ]]; then
+  result="$REAL/results/recover/$rel"
+  dir="${result%/*}"
+  check "manifest binds the BAM" test "$(jq -r .bam "$G/$dir/manifest.json")" = "$(sha256sum "$G/$result" | cut -d' ' -f1)"
+  check "private CRAM" nonempty "$dir/archive/recover_sorted.cram"
+  check "private CRAI" nonempty "$dir/archive/recover_sorted.cram.crai"
+  check "archive receipt covers the BAM and four archive files" awk 'length != 64 || /[^0-9a-f]/ {bad=1} END {exit (bad || NR!=5)}' "$G/$dir/archive/archive.sha256"
+  check "the committed generation has no pending marker" test ! -e "$G/${dir%/*}/.pending-${dir##*/}"
+  check "completion record" nonempty "${dir%/*}/complete"
+  check "full BAM passes quickcheck" sam quickcheck "$result"
+  check_ge "indexed chr20 query" "$(sam view -c "$result" chr20)" 1
+  check_eq "all retained primaries have the library tag" "$(sam view -c -F 0x900 -d ZL:0 "$result")" "$(sam view -c -F 0xB00 "$BAM")"
+  check_eq "exact target dictionary" "$(sam view -H "$result" | awk -F'\t' '$1=="@SQ" {print substr($2,4),substr($3,4)}')" \
+    "$(awk '{print $1,$2}' "$REFDIR/GRCh38_no_alt_analysis_set.fasta.fai")"
+  sam view -H "$result" > "$CASE_TMP/recovery/header"
+  check "normalized RG" grep -q $'^@RG\tID:g00\tSM:recover' "$CASE_TMP/recovery/header"
+  check "one report count" grep -q $'^read_count_check\tok' "$G/$dir/recover_read_count.tsv"
+  check "sibling CRAM preserved" grep -qx preserved "$dest/recover/aligned/recover_sorted.cram"
+  check "vendor bytes, inode and modification time unchanged" test "$before" = "$(vendor_identity)"
+  # Leave the generation in place, with fresh call destinations.
+  mv "$dest/recover/vcf" "$CASE_TMP/recovery/initial-vcf"
+  check "resume uses the first work directory" recover_run "$CASE_TMP/recovery/work" -resume
+  # shellcheck disable=SC2016  # awk field references
+  check "resume prechecks both sources and reuses verification" awk -F'\t' '
+    $1 ~ /ALIGNMENT_PRECHECK$/ {pre=$3}
+    $1 ~ /VERIFY_REALIGN$/ {verified=$3}
+    $1 ~ /RECOVER_READS$/ {again=$2+$3}
+    END {exit !(pre==2 && verified==1 && !again)}' "$CASE_TMP/recovery/process_status.tsv"
+  mv "$dest/recover/vcf" "$CASE_TMP/recovery/resumed-vcf"
+  check "empty work uses the committed bundle" recover_run "$CASE_TMP/recovery/empty"
+  check "reopened as a verified hit" grep -q $'\trecover\thit\t' "$route_file"
+  # shellcheck disable=SC2016  # awk field references
+  check "no recovery producer ran on a hit" awk -F'\t' '
+    $1 ~ /VERIFY_REALIGN$/ && $2+$3==1 {seen=1}
+    $1 ~ /(RECOVER_READS|REALIGN_RG|PUBLISH_REALIGN)$/ && $2+$3 {bad=1}
+    END {exit (!seen || bad)}' "$CASE_TMP/recovery/process_status.tsv"
+  # Replace only the published copy. Keep size and mtime unchanged so a
+  # metadata-only check would let this bad archive through.
+  cram="$G/$dir/archive/recover_sorted.cram"
+  mv "$dest/recover/vcf" "$CASE_TMP/recovery/empty-work-vcf"
+  if cp "$cram" "$cram.changed" && printf X | dd of="$cram.changed" bs=1 count=1 conv=notrunc status=none &&
+     touch -r "$cram" "$cram.changed" && ln "$cram" "$cram.original" && mv "$cram.changed" "$cram"; then
+    if recover_run "$CASE_TMP/recovery/empty" -resume > "$CASE_TMP/recovery/tampered.log" 2>&1; then
+      fail "accepted a corrupted recovery archive"
+    else
+      check "a changed archive fails its digest check" grep -qE '^[[:space:]]*Archive digest mismatch for recover' "$CASE_TMP/recovery/tampered.log"
+    fi
+    mv "$cram.original" "$cram" || fail "could not restore the test archive"
+  else
+    fail "could not prepare the archive tamper control"
+  fi
+else
+  fail "missing or unsafe generation path"
+fi
 finish

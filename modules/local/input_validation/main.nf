@@ -61,28 +61,68 @@ process GVCF_PRECHECK {
 
 process ALIGNMENT_PRECHECK {
     tag "$meta.id"
-    label 'process_single'
+    label 'process_low'
+    cache 'deep'
 
-    // call_model: the DeepVariant model that will call a row with no VCF, or
-    // '' for a row that brings its VCF. The checker refuses a long-read BAM
-    // (by its @RG or @PG lines) that a short-read model would call, and a file
-    // samtools quickcheck refuses, such as one a copy cut short.
     input:
-    tuple val(meta), path(alignment), path(index), val(call_model)
-    path reference
-    path reference_fai
-    path reference_dict
+    tuple val(meta), path(alignment, stageAs: 'source/*'), path(index, stageAs: 'index/*'),
+          val(call_model), val(has_vcf), val(policy), path(decode, stageAs: 'decode/*'), path(installed, stageAs: 'installed/*')
+    path(reference, stageAs: 'target/*')
+    path(reference_fai, stageAs: 'target/*')
+    path(reference_dict, stageAs: 'dict/*')
     path validator
+    path(recipe, stageAs: 'recipe/*')
 
     output:
-    tuple val(meta), path(alignment, includeInputs: true), path(index, includeInputs: true), emit: alignment
+    tuple val(meta), path('route.tsv'), emit: alignment
     path "versions.yml", emit: versions
 
     script:
-    def dict = reference_dict ?: ''
     """
-    bash "${validator}" alignment "${alignment}" "${reference}" "${reference_fai}" "${dict}" "${call_model}"
-
+    ref=(target/*)
+    bash input-validation.sh classify source/* "\${ref[0]}" "\${ref[0]}.fai" "" "${call_model}" "${policy.model}" > verdict
+    test "\$(wc -l < verdict)" = 1
+    if grep -qx match verdict; then
+        echo match > route.tsv
+    else
+        grep -q '^recover[[:space:]].' verdict
+        cat verdict >&2
+        if ${has_vcf}; then
+            echo 'The VCF belongs to another or unverified alignment. Choose BAM or CRAM alone to realign and call into an empty results folder, or choose VCF-only Path C.' >&2
+            exit 1
+        fi
+        digest() { sha256sum "\$@" | cut -d' ' -f1; }
+        src=\$(digest source/*)
+        target_sha=\$(digest target/* | sha256sum | cut -d' ' -f1)
+        # An installed index is usable only with a complete, current receipt.
+        proof=-
+        if [ -d installed ]; then
+            receipt=(installed/*.realign.sha256)
+            prefix=\${receipt[0]%.realign.sha256}
+            . recipe/versions.env
+            if [ '${policy.aligner}' = bwamem2 ]; then
+                parts=(.0123 .amb .ann .pac .bwt.2bit.64)
+                printf '%s\\n' "\$BWAMEM2_IMAGE" mem-K100000000 > expected
+                expected_md5=\$(md5sum "\${ref[0]}" | cut -d' ' -f1)
+                recorded_md5=\$(cat "\$prefix.bwa-mem2.md5")
+                test "\$expected_md5" = "\$recorded_md5" || echo stale >> expected
+            else
+                parts=('')
+                printf '%s\\n' "\$MINIMAP2_IMAGE" sr > expected
+            fi
+            digest target/* >> expected
+            for x in "\${parts[@]}"; do digest "\$prefix\$x" >> expected; done
+            if cmp -s expected "\${receipt[0]}"; then proof=\$(digest expected); fi
+        fi
+        key=\$({
+            printf '%s\\n' realign-nf-v1 '${meta.id}' '${policy.kind}' '${policy.aligner}' '${policy.trim}' '${policy.fetch}' "\$src" "\$proof"
+            og --tree-hash
+            echo "\$target_sha"
+            digest input-validation.sh recipe/*
+            if [ -d decode ]; then digest decode/*; fi
+        } | sha256sum | cut -d' ' -f1)
+        printf 'recover\\t%s\\t%s\\t%s\\t%s\\n' "\$key" "\$src" "\$proof" "\$target_sha" > route.tsv
+    fi
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
@@ -90,7 +130,11 @@ process ALIGNMENT_PRECHECK {
     """
 
     stub:
+    def mismatch = meta.id in ['stub_realign', 'stub_refget', 'stub_hit']
+    def target_sha = 'd' * 64
+    def key = (meta.id == 'stub_hit' ? 'a' : meta.id == 'stub_refget' ? 'b' : 'c') * 64
     """
+    echo '${mismatch ? "recover\t${key}\t${key}\t-\t${target_sha}" : "match"}' > route.tsv
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
