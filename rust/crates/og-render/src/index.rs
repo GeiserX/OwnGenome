@@ -654,6 +654,90 @@ pub fn build(
     Ok(Value::Object(idx))
 }
 
+/// Gives a saved index the family results of `summary`, the sample's summary
+/// without what the relationship check holds: the index can be older than the
+/// check. The items of these sections are never taken from the index. For a
+/// `held` sample an item that names no section goes too, and the answers of
+/// `why`, which can name a ranked gene, are made again.
+pub fn with_family_of(index: &mut Value, summary: Option<&Value>, held: bool, spans: &[Closable]) {
+    use og_summary::collect::family_hold::SECTIONS;
+    let Value::Object(top) = index else {
+        if held {
+            *index = Value::Null;
+        }
+        return;
+    };
+    let is_family = |s: &str| SECTIONS.contains(&s);
+    let mut fresh = match summary {
+        Some(Value::Object(o)) => {
+            let mut part = o.clone();
+            if let Some(Value::Object(sections)) = part.get_mut("sections") {
+                sections.retain(|key, _| is_family(key));
+            }
+            // These sections have no table that the index reads.
+            match build(&Value::Object(part), None, spans, &mut std::io::sink()) {
+                Ok(Value::Object(mut idx)) => match idx.shift_remove("terms") {
+                    Some(Value::Object(terms)) => terms,
+                    _ => IndexMap::new(),
+                },
+                _ => IndexMap::new(),
+            }
+        }
+        _ => IndexMap::new(),
+    };
+    if let Some(Value::Object(terms)) = top.get_mut("terms") {
+        for (term, items) in terms.iter_mut() {
+            let mut new = match fresh.shift_remove(term) {
+                Some(Value::Array(new)) => new,
+                _ => Vec::new(),
+            };
+            let Value::Array(items) = items else {
+                *items = Value::Array(new);
+                continue;
+            };
+            let section = |item: &Value| match item {
+                Value::Object(o) => match o.get("section") {
+                    Some(Value::Str(s)) => Some(s.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let mut out = Vec::new();
+            for item in items.drain(..) {
+                match section(&item) {
+                    Some(s) if is_family(&s) => {
+                        // Each stands where it stood.
+                        if let Some(i) = new.iter().position(|n| section(n).as_ref() == Some(&s)) {
+                            out.push(new.remove(i));
+                        }
+                    }
+                    None if held => {}
+                    _ => out.push(item),
+                }
+            }
+            out.append(&mut new);
+            *items = out;
+        }
+        terms.retain(|_, items| !matches!(items, Value::Array(a) if a.is_empty()));
+        if !fresh.is_empty() {
+            terms.extend(fresh);
+            terms.sort_keys();
+        }
+    } else if held {
+        top.shift_remove("terms");
+    }
+    if held {
+        match summary {
+            Some(s) if top.contains_key("why") => {
+                top.insert("why".into(), why_block(s));
+            }
+            _ => {
+                top.shift_remove("why");
+            }
+        }
+    }
+}
+
 /// The answers of [`Why`], each written once. An rsID whose answer is that of
 /// an unlisted one is left out. A listed gene never is: a name that also starts
 /// other terms (F2 beside F2R) has an answer only when the index lists it.
@@ -963,6 +1047,29 @@ fn read_json(path: &str) -> Result<Value, String> {
     Ok(v)
 }
 
+/// [`with_family_of`] for an index in the folder of its sample, as the live
+/// site asks it. An index anywhere else is shown as it is.
+fn family_of_folder(path: &str, idx: &mut Value, closable: fn(&Value) -> Vec<Closable>) {
+    let sample = match &*idx {
+        Value::Object(o) => match o.get("sample") {
+            Some(Value::Str(s)) => s.clone(),
+            _ => return,
+        },
+        _ => return,
+    };
+    let Some(dir) = og_summary::collect::family_hold::folder_of(path.as_ref(), idx) else {
+        return;
+    };
+    let gate = og_summary::collect::family_hold::Gate::around(&dir);
+    let mut summary = read_json(&dir.join("summary.json").to_string_lossy()).ok();
+    if let Some(s) = &mut summary {
+        og_summary::collect::family_hold::hold_steady(gate.clone(), &dir, s);
+    }
+    let spans = summary.as_ref().map(closable).unwrap_or_default();
+    let held = gate.sample(&sample).or(gate.again().sample(&sample));
+    with_family_of(idx, summary.as_ref(), held.is_some(), &spans);
+}
+
 /// `og report index build|query ARGS` without the live closable findings,
 /// the tests' entry point (og itself runs [`cli_using`]): 0 when the index
 /// is written or a query names an rsID or a gene, 2 for a position, a query
@@ -1023,6 +1130,7 @@ pub fn cli_using(
             ) {
                 return fail(err, why);
             }
+            crate::render::hold_family(summary, o.get("--sample-dir").map(String::as_str), &mut s);
             let idx = match build(
                 &s,
                 o.get("--sample-dir").map(String::as_str),
@@ -1061,10 +1169,11 @@ pub fn cli_using(
             let (Some(path), [q]) = (o.get("--index"), pos.as_slice()) else {
                 return usage(err, "give --index and one QUERY");
             };
-            let idx = match read_json(path) {
+            let mut idx = match read_json(path) {
                 Ok(i) => i,
                 Err(why) => return fail(err, why),
             };
+            family_of_folder(path, &mut idx, closable);
             let a = query(&idx, q);
             for line in query_lines(&a) {
                 let _ = writeln!(out, "{line}");
@@ -1170,6 +1279,61 @@ mod tests {
         assert_eq!(veil_of(&spans, "TP53 chr7:300").as_deref(), Some("c"));
         assert_eq!(veil_of(&spans, "TP53 chr7:501"), None);
         assert_eq!(veil_of(&[], "BRCA2"), None);
+    }
+
+    fn index(summary: &Value) -> Value {
+        build(summary, None, &[], &mut Vec::new()).unwrap()
+    }
+
+    fn shown(index: &Value, gene: &str) -> Vec<String> {
+        let sections = |i: &Value| field(i, "section");
+        query(index, gene).items.iter().map(sections).collect()
+    }
+
+    /// The family sections of a saved index come from the summary of now, and
+    /// everything else from the index.
+    #[test]
+    fn a_saved_index_takes_its_family_sections_from_the_summary() {
+        let ranked = r#""exomiser": {"title": "Ranking", "step": "48", "state": "ok", "data": {"genes": [
+            {"gene": "BRCA1"}, {"gene": "PLANTR"}]}}"#;
+        let with = |family: &str| {
+            v(&format!(
+                r#"{{"sample": "S1", "generated_utc": "2026-01-01 00:00 UTC", "sections": {{
+                "clinvar": {{"title": "ClinVar", "step": "06", "state": "ok", "data": {{"hits": [{{"gene": "BRCA1"}}]}}}}{family}}}}}"#
+            ))
+        };
+        let (full, without) = (with(&format!(", {ranked}")), with(""));
+        let saved = index(&full);
+        assert_eq!(shown(&saved, "BRCA1"), ["clinvar", "exomiser"], "control");
+        // Nothing held: not a byte changes, in a new index and an old one.
+        let mut now = saved.clone();
+        with_family_of(&mut now, Some(&full), false, &[]);
+        assert_eq!(now, saved);
+        // Held: the same time in both, and the summary has no ranking.
+        for summary in [Some(&without), None] {
+            let mut now = saved.clone();
+            with_family_of(&mut now, summary, true, &[]);
+            assert_eq!(shown(&now, "BRCA1"), ["clinvar"]);
+            assert!(shown(&now, "PLANTR").is_empty());
+            let text = dumps(&now, &Dump::default()).unwrap();
+            assert!(!text.contains("PLANTR"), "{text}");
+        }
+        // An entry that names no section goes for a held person alone.
+        let mut unnamed = saved.clone();
+        if let Value::Object(top) = &mut unnamed
+            && let Some(Value::Object(terms)) = top.get_mut("terms")
+        {
+            terms.insert("OLD9".into(), v(r#"[{"title": "x"}]"#));
+        }
+        for held in [false, true] {
+            let mut now = unnamed.clone();
+            with_family_of(&mut now, Some(&without), held, &[]);
+            assert_eq!(query(&now, "OLD9").items.is_empty(), held);
+        }
+        // The other way round: an index of before finds a ranking made since.
+        let mut now = index(&without);
+        with_family_of(&mut now, Some(&full), false, &[]);
+        assert_eq!(shown(&now, "PLANTR"), ["exomiser"]);
     }
 }
 

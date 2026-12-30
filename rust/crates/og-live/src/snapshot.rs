@@ -184,7 +184,7 @@ fn visible_addons(addons: &mut Value, d: &Path, root: &Path, publication: Option
 
 // Chart fields are addressed by name. Search sorts its matches, and
 // arrays carry the display order in both files.
-fn canonical_sidecar(value: &mut Value) {
+pub(crate) fn canonical_sidecar(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             fields.sort_keys();

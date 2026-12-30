@@ -12,7 +12,7 @@
 //!                  [--par-bed PAR.bed]
 //!                  [--sample-qc ID=SAMPLE_QC.tsv ...] [--sex-check ID=INDEXCOV.ped ...]
 //!                  [--declared-sex ID={male,female,} ...]
-//!                  [--relationships RELATIONSHIPS.tsv --members MEMBERS.tsv] --out-dir D
+//!                  [--family-dir FAMILY_DIR] --out-dir D
 //! ```
 //!
 //! For every two samples the pedigree marks as partners, and that both have
@@ -37,8 +37,9 @@
 //! degree or closer, get a note at the top of their report: a shared
 //! ancestor raises the chance that both carry the same recessive variant,
 //! often one this screen cannot see. The measured value is from step 38's
-//! `relationships.tsv` (`--relationships`). It counts only when the table is
-//! of the run that wrote `--members` and that run did not refuse the family.
+//! `relationships.tsv` in the family's folder (`--family-dir`, with
+//! `members.tsv` and `sex_check.tsv`). It counts only when that check is whole
+//! and passed.
 //!
 //! A rerun discards prior outputs for the named pairs before checking the
 //! screen inputs. Every couple is computed before any new report is written.
@@ -65,7 +66,7 @@ const USAGE: &str =
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
                         [--sample-qc ID=TSV] [--sex-check ID=PED]
                         [--declared-sex ID={male,female,}]
-                        [--relationships TSV --members TSV] --out-dir OUT_DIR
+                        [--family-dir DIR] --out-dir OUT_DIR
 ";
 
 const SPEC: Spec = Spec {
@@ -89,8 +90,7 @@ const SPEC: Spec = Spec {
         ("--benign-sv", Kind::One),
         ("--par-bed", Kind::One),
         ("--declared-sex", Kind::Append),
-        ("--relationships", Kind::One),
-        ("--members", Kind::One),
+        ("--family-dir", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &["--pedigree", "--genes", "--out-dir"],
@@ -408,21 +408,15 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
         }
     }
     let par = Pars::read(a.one("--par-bed"))?;
-    let relationships = match (a.one("--relationships"), a.one("--members")) {
-        (Some(table), Some(of_run)) => {
-            for (k, p) in [("--relationships", table), ("--members", of_run)] {
-                if !Path::new(p).is_file() {
-                    return Err(Die::one(format!("{k}: no file {p}")));
-                }
-            }
-            Relationships::read(table, of_run)?
+    let relationships = match a.one("--family-dir").map(Path::new) {
+        Some(dir) if !dir.is_dir() => {
+            return Err(Die::one(format!(
+                "--family-dir: no folder {}",
+                dir.display()
+            )));
         }
-        (None, None) => Relationships::none(),
-        _ => {
-            return Err(Die::one(
-                "--relationships and --members go together: members.tsv says which run the table is of",
-            ));
-        }
+        Some(dir) => Relationships::of_family(dir)?,
+        None => Relationships::none(),
     };
     let mut kinship = Kinship::new(&members);
     std::fs::create_dir_all(out_dir)

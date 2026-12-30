@@ -78,9 +78,6 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             need.join(", ")
         ));
     }
-    if t.rows.is_empty() {
-        c.partner_not_refused()?;
-    }
     let sample = c.sample;
     let cell = |r: &pycompat::csv::DictRow, k: &str| r.get(k).flatten().unwrap_or("").to_owned();
     let mut expected_partner: Option<String> = None;
@@ -112,7 +109,6 @@ pub fn couple(c: &Ctx<'_>) -> Out {
                 i + 2
             ));
         }
-        c.not_refused(&[pa, pb])?;
     }
     // Step 06's cDNA read check of a partner's hits, as the table gives it.
     // A table from before these columns says nothing of it: null, not clear.
@@ -1245,95 +1241,6 @@ pub fn lpa(c: &Ctx<'_>) -> Out {
 mod tests {
     use super::super::optin::text_at;
     use super::*;
-
-    /// The table is still in its place after the check refused the family.
-    #[test]
-    fn a_couple_of_a_refused_family_has_no_chance_until_a_check_accepts_it() {
-        let d = crate::testutil::Dir::new("couple-refused");
-        d.put(
-            "A/couple/A_couple_carrier.tsv",
-            "gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n\
-             G\tC\tshared\t1 in 4\tA\tx\tB\ty\tz\n",
-        );
-        let family = |name: &str, people: [&str; 2], verdict: &str| {
-            let [a, b] = people;
-            let m = d.put(
-                &format!("{name}/members.tsv"),
-                format!("sample\tsequenced\trun\n{a}\tyes\t{name}\n{b}\tyes\t{name}\n"),
-            );
-            let mark = og_pedigree::run_mark::of_members(m).unwrap();
-            d.put(
-                &format!("{name}/relationships.tsv"),
-                format!("sample_a\tsample_b\tverdict\trun\n{a}\t{b}\t{verdict}\t{mark}\n"),
-            );
-        };
-        let root = d.path("A");
-        let chance = || {
-            let index = crate::collect::scan::FolderIndex::walk_within(std::path::Path::new(&root))
-                .unwrap();
-            let c = Ctx {
-                sample: "A",
-                dir: &root,
-                assets: "",
-                tables: "",
-                index: &index,
-                secondary_findings: true,
-            };
-            couple(&c).map(|x| pycompat::json::dumps(&x.unwrap().1, &Default::default()).unwrap())
-        };
-        let shown = chance().unwrap();
-        assert!(shown.contains("1 in 4"), "no family folder: {shown}");
-        let refused = Err(crate::collect::REFUSED_FAMILY.to_owned());
-        family("fam1", ["A", "B"], "mismatch");
-        assert_eq!(chance(), refused);
-        family("fam2", ["A", "B"], "ok");
-        assert_eq!(chance(), refused, "one of two families is refused");
-        family("fam1", ["A", "B"], "ok");
-        assert_eq!(chance().unwrap(), shown, "a new check accepts it");
-        family("fam1", ["A", "C"], "mismatch");
-        assert_eq!(chance().unwrap(), shown, "a family without the partner");
-    }
-
-    /// A screen with no finding is a header only: the pedigree of the refused
-    /// family names the partner, on either one's row.
-    #[test]
-    fn a_couple_table_with_no_finding_is_refused_with_its_family() {
-        let d = crate::testutil::Dir::new("couple-refused-empty");
-        d.put(
-            "A/couple/A_couple_carrier.tsv",
-            "gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n",
-        );
-        let root = d.path("A");
-        let result = |partner_of_a: &str, partner_of_b: &str, verdict: &str| {
-            let m = d.put(
-                "fam/members.tsv",
-                format!(
-                    "sample\tpartner\tsequenced\nA\t{partner_of_a}\tyes\nB\t{partner_of_b}\tyes\n"
-                ),
-            );
-            let mark = og_pedigree::run_mark::of_members(m).unwrap();
-            d.put(
-                "fam/relationships.tsv",
-                format!("sample_a\tsample_b\tverdict\trun\nA\tB\t{verdict}\t{mark}\n"),
-            );
-            let index = crate::collect::scan::FolderIndex::walk_within(std::path::Path::new(&root))
-                .unwrap();
-            let c = Ctx {
-                sample: "A",
-                dir: &root,
-                assets: "",
-                tables: "",
-                index: &index,
-                secondary_findings: true,
-            };
-            couple(&c).map(|x| x.is_some())
-        };
-        let refused = Err(crate::collect::REFUSED_FAMILY.to_owned());
-        assert_eq!(result("B", ".", "mismatch"), refused);
-        assert_eq!(result(".", "A", "mismatch"), refused, "named by the other");
-        assert_eq!(result("B", "A", "ok"), Ok(true), "the check accepts them");
-        assert_eq!(result(".", ".", "mismatch"), Ok(true), "no partner there");
-    }
 
     #[test]
     fn bloodtype_keeps_limits_and_phase_notes() {

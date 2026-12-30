@@ -1049,6 +1049,14 @@ impl Live {
                 }
             }
         }
+        if let Value::Object(addons) = &mut plugins
+            && let Some(Value::Object(search)) = addons.get_mut("search")
+            && let Some(data) = search.get_mut("data")
+            && *data != Value::Null
+        {
+            self.family_of_index(&run.name, data, summary);
+            crate::snapshot::canonical_sidecar(data);
+        }
         let stamp = match (file_stamp(&d.join("summary.json")), show_secondary) {
             (Some((m, n)), true) => s(&format!("{m}-{n}")),
             (Some((m, n)), false) => s(&format!("{m}-{n}-filtered")),
@@ -1060,14 +1068,84 @@ impl Live {
             o.insert("headlines".into(), headlines);
             o.insert("plugins".into(), plugins);
             o.insert("results_stamp".into(), stamp);
-            if !show_secondary && !runs::filtered_report_exists(&run.name, &d, publication) {
-                o.insert(
-                    "report_pending".into(),
-                    s(og_summary::secondary_findings::REPORT_PENDING),
-                );
+            if let Some(why) = self.report_pending(&run.name, &d, publication) {
+                o.insert("report_pending".into(), s(why));
             }
         }
         v
+    }
+
+    /// Gives a saved search index of `name` the family results of `summary`,
+    /// which is without what the relationship check holds: the index can be
+    /// older than the check.
+    pub(crate) fn family_of_index(&self, name: &str, index: &mut Value, summary: Option<&Value>) {
+        let gate = crate::family::refused_families(&self.root);
+        let held = [Some(name), summary.and_then(|s| get_str(s, "sample"))]
+            .into_iter()
+            .flatten()
+            .find_map(|n| gate.sample(n));
+        let spans = summary.map(crate::results::closable_of).unwrap_or_default();
+        og_render::index::with_family_of(index, summary, held.is_some(), &spans);
+    }
+
+    /// The names of the person whose results are in `d`: the folder's, and
+    /// the one in the saved summary, for a folder that was renamed.
+    pub(crate) fn names_of(
+        &self,
+        name: &str,
+        d: &Path,
+        publication: Option<&Publication>,
+    ) -> Vec<String> {
+        let saved = match publication {
+            Some(p) => p.value("summary").cloned(),
+            None => SavedSummary::read(d, &self.root).and_then(|s| s.parse().ok().flatten()),
+        };
+        let old = saved.as_ref().and_then(|s| get_str(s, "sample"));
+        [Some(name), old.filter(|old| *old != name)]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Whether the relationship check holds a ranking or a couple of `name`.
+    /// Their saved report then opens only when a line in it says that it has
+    /// no family result: nothing else in a page says what it shows.
+    pub(crate) fn report_held(
+        &self,
+        name: &str,
+        d: &Path,
+        publication: Option<&Publication>,
+        gate: &og_pedigree::gate::Gate,
+    ) -> bool {
+        if !gate.holds_any() {
+            return false;
+        }
+        let saved = match publication {
+            Some(p) => p.value("summary").cloned(),
+            None => SavedSummary::read(d, &self.root).and_then(|s| s.parse().ok().flatten()),
+        };
+        gate.couple(name, None).is_some()
+            || saved.is_some_and(|v| og_summary::collect::family_hold::held(gate, d, &v).is_some())
+    }
+
+    /// Why the person's page does not offer the saved report.
+    pub(crate) fn report_pending(
+        &self,
+        name: &str,
+        d: &Path,
+        publication: Option<&Publication>,
+    ) -> Option<&'static str> {
+        let gate = crate::family::refused_families(&self.root);
+        if self.report_held(name, d, publication, &gate)
+            && runs::report_page(name, d, publication)
+                .is_some_and(|page| !og_summary::collect::family_hold::is_marked(&page))
+        {
+            return Some(og_summary::collect::family_hold::REPORT_CLOSED);
+        }
+        let hidden =
+            !secondary_findings_enabled(d) && !runs::filtered_report_exists(name, d, publication);
+        hidden.then_some(og_summary::secondary_findings::REPORT_PENDING)
     }
 
     /// The saved publication, or a collection from completed steps when none exists.
@@ -1088,7 +1166,7 @@ impl Live {
         self.summary_for_snapshot(sample, d, st, publication.as_ref())
     }
 
-    /// Without the results of a family the relationship check refused.
+    /// Without the results of a family that the relationship check holds.
     pub(crate) fn summary_for_snapshot(
         &self,
         sample: &str,
@@ -1098,8 +1176,8 @@ impl Live {
     ) -> SummaryRead {
         let mut read = self.saved_or_collected(sample, d, st, publication)?;
         if let Some(summary) = &mut read {
-            let refused = crate::family::refused_families(&self.root);
-            crate::family::hold_refused(&refused, Arc::make_mut(summary));
+            let gate = crate::family::refused_families(&self.root);
+            crate::family::hold_refused(&gate, d, Arc::make_mut(summary));
         }
         Ok(read)
     }
@@ -1156,20 +1234,18 @@ impl Live {
     }
 
     /// The saved summary's overview and its time. The content hash keys the
-    /// cache, which is not used while the check refuses a family: the refusal
-    /// is not in the saved summary.
+    /// cache, which is not used while the check holds a family: the saved
+    /// summary does not say so.
     pub fn overview(&self, d: &Path) -> (Overview, Option<f64>) {
         let show_secondary = secondary_findings_enabled(d);
-        let refused = crate::family::refused_families(&self.root);
+        let gate = crate::family::refused_families(&self.root);
         match self.publication(d) {
             Ok(Some(publication)) => {
                 let summary = publication.value("summary").and_then(|summary| {
                     visible_saved_summary(Cow::Borrowed(summary), show_secondary)
                 });
                 let summary = summary.map(|mut summary| {
-                    if !refused.is_empty() {
-                        crate::family::hold_refused(&refused, summary.to_mut());
-                    }
+                    crate::family::hold_refused(&gate, d, summary.to_mut());
                     summary
                 });
                 let value = self
@@ -1184,14 +1260,14 @@ impl Live {
             Ok(None) => {}
         }
         let saved = SavedSummary::read(d, &self.root);
-        self.saved_overview(d, saved.as_ref(), &refused)
+        self.saved_overview(d, saved.as_ref(), &gate)
     }
 
     fn saved_overview(
         &self,
         d: &Path,
         saved: Option<&SavedSummary>,
-        refused: &[og_pedigree::layout::People],
+        gate: &og_pedigree::gate::Gate,
     ) -> (Overview, Option<f64>) {
         let Some(saved) = saved else {
             return (None, None);
@@ -1204,7 +1280,7 @@ impl Live {
             return (None, saved.modified);
         };
         let show_secondary = secondary_findings_enabled(d);
-        let cached = show_secondary && refused.is_empty();
+        let cached = show_secondary && !gate.holds_any();
         if cached
             && let Some((digest, value)) = lock(&self.attention_cache).get(&p)
             && *digest == saved.digest
@@ -1214,11 +1290,12 @@ impl Live {
         if let Ok(Some(summary)) = saved.parse()
             && let Some(mut summary) = visible_saved_summary(Cow::Owned(summary), show_secondary)
             && let Ok(value) = {
-                crate::family::hold_refused(refused, summary.to_mut());
+                crate::family::hold_refused(gate, d, summary.to_mut());
                 (fns.overview)(&summary)
             }
         {
-            if cached {
+            // The check can have started again meanwhile: what it holds is not kept.
+            if cached && !gate.again().holds_any() {
                 lock(&self.attention_cache).insert(p, (saved.digest, value.clone()));
             }
             return (Some(value), saved.modified);

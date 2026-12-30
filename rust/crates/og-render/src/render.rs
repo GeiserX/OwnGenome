@@ -2,7 +2,7 @@
 //! written beside them (summary.json, the search index, the charts).
 //!
 //! ```text
-//! og report render (--summary IN.json (--sample-dir DIR | --detached)
+//! og report render (--summary IN.json (--sample-dir DIR [--json OUT.json] [--results-root ROOT] | --detached)
 //!                   | --sample S --sample-dir DIR [--json OUT.json]
 //!                   [--declared-sex SEX] [--assets DIR] [--run-id ID])
 //!                  [-o REPORT.txt] [-o REPORT.html]
@@ -14,7 +14,12 @@
 //! must still match DIR's secondary-findings setting (exit 3 when it does
 //! not, so the caller collects again), or `--detached` for a saved export or
 //! fixture, rendered as it is. og never guesses the sample from where the
-//! summary sits; with neither it exits 2. Without `--summary` it collects the
+//! summary sits; with neither it exits 2. A couple screen and a ranking of
+//! step 48 that the relationship check (step 38) holds back for DIR's sample
+//! are left out of every file written here, and `--json` writes the summary
+//! without them. While one is held, both are left out, those of any family,
+//! and a line in the HTML report says so: the live site opens it then. The family folders are those beside DIR, or those under
+//! `--results-root` when DIR is a copy somewhere else. A `--detached` one is shown as it is. Without `--summary` it collects the
 //! summary of the sample folder first (`og summary collect`) and keeps it in
 //! `--json` (default `DIR/summary.json`). `-o` writes the text report for a
 //! `.txt` name and the HTML report for `.html`; it repeats. The HTML report
@@ -40,7 +45,7 @@ use crate::chapters::{Failed, WriterFn, guarded, writer};
 use crate::model::{Summary, py};
 use crate::{charts, html, index, text};
 
-const USAGE: &str = "usage: og report render (--summary IN.json (--sample-dir SAMPLE_DIR | --detached) | --sample SAMPLE --sample-dir SAMPLE_DIR \
+const USAGE: &str = "usage: og report render (--summary IN.json (--sample-dir SAMPLE_DIR [--json OUT.json] [--results-root ROOT] | --detached) | --sample SAMPLE --sample-dir SAMPLE_DIR \
 [--json OUT.json] [--declared-sex SEX] [--assets ASSETS] [--run-id ID]) [-o REPORT.txt] [-o REPORT.html] \
 [--search-index INDEX.json] [--charts-json CHARTS.json]";
 
@@ -55,6 +60,7 @@ struct Args {
     sample: Option<String>,
     sample_dir: Option<String>,
     json: Option<String>,
+    results_root: Option<String>,
     declared_sex: Option<String>,
     run_id: Option<String>,
     assets: Option<String>,
@@ -88,6 +94,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--sample" => a.sample = Some(value()?),
             "--sample-dir" => a.sample_dir = Some(value()?),
             "--json" => a.json = Some(value()?),
+            "--results-root" => a.results_root = Some(value()?),
             "--declared-sex" => a.declared_sex = Some(value()?),
             "--run-id" => a.run_id = Some(value()?),
             "--assets" => a.assets = Some(value()?),
@@ -107,6 +114,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
             (true, true) => return Err("give --sample-dir or --detached, not both".to_owned()),
             (false, false) => return Err(NEEDS_SAMPLE_OR_DETACHED.to_owned()),
             _ => {}
+        }
+        if a.detached && (a.json.is_some() || a.results_root.is_some()) {
+            return Err(
+                "--json and --results-root go with --sample-dir, not with --detached".to_owned(),
+            );
         }
     } else if a.detached {
         return Err("--detached goes with --summary".to_owned());
@@ -313,6 +325,22 @@ fn render(
     } else if let Err(why) = apply_visibility(&path, a.sample_dir.as_deref(), s.root_mut()) {
         return fail(err, why);
     }
+    let mut no_family = false;
+    if let Some(dir) = a.sample_dir.as_ref().filter(|_| !a.detached) {
+        use og_summary::collect::family_hold::{Gate, hold_for_report};
+        let gate = match &a.results_root {
+            Some(root) => Gate::read(root.as_ref()),
+            None => Gate::around(dir.as_ref()),
+        };
+        no_family = hold_for_report(gate, dir.as_ref(), s.root_mut());
+        if a.summary.is_some()
+            && let Some(dest) = &a.json
+            && let Err(why) = json_text(s.root())
+                .and_then(|b| og_io::write_atomic(dest, b.as_bytes()).map_err(|e| e.to_string()))
+        {
+            return fail(err, format!("{dest}: {why}"));
+        }
+    }
     let mut failed: Vec<Failed> = Vec::new();
     // The search index, for the HTML report's appendix and --search-index;
     // a text report alone does not read the step 23 and 31 tables.
@@ -345,7 +373,10 @@ fn render(
             text::report_using(&s, writers)
         } else {
             // Without an index the appendix is left out, which `failed` names.
-            html::report_using(&s, idx.as_ref(), writers)
+            html::report_using(&s, idx.as_ref(), writers).map(|(page, failed)| match no_family {
+                true => (og_summary::collect::family_hold::mark_page(&page), failed),
+                false => (page, failed),
+            })
         };
         let done = made.map_err(|e| format!("{path}: {e}")).and_then(|(b, f)| {
             og_io::write_atomic(o, b.as_bytes()).map_err(|e| format!("{o}: {e}"))?;
@@ -444,6 +475,16 @@ fn setting_differs(
             if on { "shows" } else { "withholds" },
         )
     }))
+}
+
+/// Takes out what the relationship check holds of a sample's summary: the
+/// sample of `sample_dir`, or the one in whose folder the file lies.
+pub(crate) fn hold_family(path: &str, sample_dir: Option<&str>, data: &mut Value) {
+    use og_summary::collect::family_hold::{hold_file, hold_in};
+    match sample_dir {
+        Some(dir) => hold_in(dir.as_ref(), data),
+        None => hold_file(path.as_ref(), data),
+    };
 }
 
 /// A saved summary associated with a sample must agree with its opt-out

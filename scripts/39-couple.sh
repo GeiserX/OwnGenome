@@ -180,21 +180,30 @@ else
   echo "No benign SV set at ${BENIGN}: common deletions are not filtered (./scripts/setup.sh --annotsv-data installs it)."
 fi
 
-if [ -f "${OUT}/relationships.tsv" ] && [ -f "${OUT}/members.tsv" ]; then
-  ARGS+=(--relationships "${OUT_C}/relationships.tsv" --members "${OUT_C}/members.tsv")
+mkdir -p "$OUT"
+# og reads the check of step 38 there, and the report says when there is none that passed.
+ARGS+=(--family-dir "$OUT_C")
+if [ -f "${OUT}/relationships.tsv" ]; then
   echo "Relatedness: ${OUT}/relationships.tsv (step 38)"
 else
-  MISSING=relationships.tsv
-  [ ! -f "${OUT}/relationships.tsv" ] || MISSING=members.tsv
-  echo "No ${MISSING} in ${OUT}: the partners' relatedness is not measured (run step 38 first)."
+  echo "No relationships.tsv in ${OUT}: the partners' relatedness is not measured (run step 38 first)."
 fi
 
-mkdir -p "$OUT"
 if [ -n "$FAMILIES_COPY" ]; then
   place_copy "$FAMILIES_COPY" "${OUT}/families.tsv"
   echo "Family ${FAMILY} of ${PEDIGREE}: its rows are ${OUT}/pedigree.tsv"
 fi
 place_copy "$SCREEN_PEDIGREE" "${OUT}/pedigree.tsv"
+# Two people who left the pedigree keep no copy of the couple report that goes now.
+for t in "${OUT}"/couple_*.tsv; do
+  for copy in "${GENOME_DIR}"/*/couple/*_couple_carrier.tsv; do
+    s=${copy##*/} s=${s%_couple_carrier.tsv} pair=${t##*/couple_}
+    pair=${pair%.tsv}
+    if [ "$copy" != "${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv" ]; then continue; fi
+    if [[ "$pair" != "${s}_"* && "$pair" != *"_${s}" ]]; then continue; fi
+    if cmp -s "$t" "$copy"; then results_aside "$copy"; fi
+  done
+done
 results_aside "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md "${OUT}"/*_couple_carrier.tsv
 # and each named sample's copy, so a failed screen or a sample no longer
 # paired leaves no stale table for its own reports to read.

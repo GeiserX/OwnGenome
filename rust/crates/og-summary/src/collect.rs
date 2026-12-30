@@ -35,6 +35,7 @@ pub mod cdna_check;
 pub(crate) mod clinical;
 pub mod clinvar;
 pub mod cpsr;
+pub mod family_hold;
 pub mod genes;
 pub mod group_b;
 pub mod group_c;
@@ -57,12 +58,6 @@ use scan::FolderIndex;
 use sections::{Callability, Coverage, Data, Mosaic, ReadCount, SampleQc, SexCheck, Variants};
 use std::io::Write;
 use std::path::Path;
-
-/// The note of a couple screen or a family ranking that is not shown.
-pub const REFUSED_FAMILY: &str = "not shown: the relationship check (step 38) refused the family this \
-    result came from, so its samples may be swapped. Correct the samples or the pedigree and run the \
-    family check again (step 38, or the pipeline with the pedigree), then make this result and the \
-    report again";
 
 const USAGE: &str = "usage: og summary collect --sample SAMPLE --sample-dir SAMPLE_DIR [--out OUT]
                           [--declared-sex {male,female,}] [--assets ASSETS] [--only {a,b,c}] [--run-id ID]
@@ -168,6 +163,9 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
         Ok(v) => v,
         Err(e) => return crate::finish(Err(e), err),
     };
+    if input.group != Group::All {
+        family_hold::hold_in(Path::new(&input.sample_dir), &mut value);
+    }
     if let Some(run_id) = a.get("--run-id")
         && let pycompat::json::Value::Object(fields) = &mut value
     {

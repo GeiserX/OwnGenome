@@ -251,7 +251,7 @@
         return;
       }
       if (c.held) {
-        p.textContent = c.a + ' and ' + c.b + ': the carrier screen is not shown, because the relationship check refused this family (step 38).';
+        p.textContent = c.held_text || c.a + ' and ' + c.b + ': the carrier screen is not shown, because of the relationship check (step 38).';
         add(s, p);
         return;
       }

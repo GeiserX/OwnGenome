@@ -56,6 +56,7 @@ use std::time::SystemTime;
 
 use indexmap::IndexMap;
 use og_io::{Lines, Utf8};
+use og_pedigree::gate::{self, Answer, Gate, Why};
 use og_pedigree::layout::{self, People};
 use og_pedigree::{PED_COLUMNS, run_mark};
 pub use og_summary::repeat_holds::hold_saved;
@@ -408,10 +409,15 @@ pub fn couple_names(people: &People) -> Vec<(String, String, String)> {
 /// there, inside the folder.
 pub fn served_files(d: &Path, people: &People) -> Vec<String> {
     // a file of the check that cannot be read vouches for nothing
-    served(d, people, &Verdict::of(d).unwrap_or_default())
+    served(
+        d,
+        people,
+        &Verdict::of(d).unwrap_or_default(),
+        &Gate::around(d),
+    )
 }
 
-fn served(d: &Path, people: &People, verdict: &Verdict) -> Vec<String> {
+fn served(d: &Path, people: &People, verdict: &Verdict, gate: &Gate) -> Vec<String> {
     let opted_out = opted_out_members(d, people);
     let mut names: Vec<String> = FIXED.iter().map(|f| (*f).to_owned()).collect();
     // a plan that cannot be read may name anyone
@@ -435,10 +441,7 @@ fn served(d: &Path, people: &People, verdict: &Verdict) -> Vec<String> {
         names.extend(people.keys().map(|s| format!("{s}_segments.svg")));
     }
     for (a, b, base) in couple_names(people) {
-        if verdict.check == Check::Refused {
-            break;
-        }
-        if opted_out.contains(&a) || opted_out.contains(&b) {
+        if gate.couple(&a, Some(&b)).is_some() || opted_out.contains(&a) || opted_out.contains(&b) {
             continue;
         }
         names.push(format!("{base}.md"));
@@ -876,6 +879,8 @@ impl Verdict {
             unreadable,
             ..Verdict::default()
         };
+        // The gate decides; the tables read here only say it in more words.
+        let answer = gate::check(d).answer;
         if v.pairs.is_empty() && v.sex.is_empty() {
             if no_sex {
                 v.check = Check::Unreadable;
@@ -884,20 +889,21 @@ impl Verdict {
             if ["family_report.md", "ibd_report.md", "de_novo.tsv"]
                 .iter()
                 .any(|f| here(f))
+                || answer != Answer::NeverChecked
             {
                 v.check = Check::Again;
             }
             return Ok(v);
         }
-        let rows = v.pairs.iter().chain(&v.sex);
-        let rows = rows.map(|r| (cell(r, run_mark::COLUMN), cell(r, "verdict")));
-        let refused = mark.and_then(|m| run_mark::refused_rows(&m, rows));
+        let mut rows = v.pairs.iter().chain(&v.sex);
+        let disagrees = rows.clone().any(|r| cell(r, "verdict") == Some("mismatch"));
+        let of_run = mark.is_some_and(|m| rows.all(|r| cell(r, run_mark::COLUMN) == Some(&m)));
         // No pair, or a report that says the check gave no result: the tables alone are no match.
         let no_result = no_result || v.pairs.is_empty();
-        v.check = match refused {
-            Some(true) => Check::Refused,
-            Some(false) if !no_result && no_sex => Check::Unreadable,
-            Some(false) if !no_result => Check::Passed,
+        v.check = match answer {
+            Answer::Refused if of_run && disagrees => Check::Refused,
+            _ if of_run && !disagrees && !no_result && no_sex => Check::Unreadable,
+            Answer::Passed if of_run && !disagrees && !no_result => Check::Passed,
             _ => {
                 v.pairs.clear();
                 v.sex.clear();
@@ -968,6 +974,10 @@ fn check_outcome(verdict: &Verdict) -> Value {
 
 /// state.json's `plugins.family` on the family's page.
 pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
+    state_of(name, d, &Gate::around(d))
+}
+
+fn state_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
     let people = match members_of(d) {
         Ok(p) => p,
         // The reader's own words hold the folder's path and can hold a name.
@@ -982,7 +992,7 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         }
     };
     let verdict = Verdict::of(d)?;
-    let files = served(d, &people, &verdict);
+    let files = served(d, &people, &verdict, gate);
     let opted_out = opted_out_members(d, &people);
     let url = format!("/family/{name}/");
     let link = |f: &str| {
@@ -1032,9 +1042,9 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         .collect();
     let mut couples = Vec::new();
     for (a, b, base) in couple_names(&people) {
-        // after a refusal the samples may be swapped: no couple screen is shown
-        let held = verdict.check == Check::Refused;
-        let table = if held {
+        // the samples may be swapped, in this family or in another one of the two people: no screen is shown
+        let held = held_couple(gate, &verdict, &a, &b);
+        let table = if held.is_some() {
             None
         } else {
             couple_table(
@@ -1045,7 +1055,7 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
                 opted_out.contains(&a) || opted_out.contains(&b),
             )?
         };
-        let screened = !held && table.is_some();
+        let screened = held.is_none() && table.is_some();
         let rows = table.unwrap_or_default();
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
@@ -1079,7 +1089,8 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ("report", link(&md)),
             ("table", link(&format!("{base}.tsv"))),
             ("screened", Value::Bool(screened)),
-            ("held", Value::Bool(held)),
+            ("held", Value::Bool(held.is_some())),
+            ("held_text", held.map_or(Value::Null, Value::Str)),
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),
             ("unresolved", Value::Int(count("unresolved"))),
@@ -1116,6 +1127,27 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         ("reports", Value::Array(reports)),
         ("files", Value::Array(files.iter().map(|f| s(f)).collect())),
     ]))
+}
+
+/// The sentence for a couple whose screen is held.
+fn held_couple(gate: &Gate, verdict: &Verdict, a: &str, b: &str) -> Option<String> {
+    let why = gate.couple(a, Some(b))?;
+    let reason = match (verdict.check, why) {
+        (Check::Refused, _) => {
+            "not shown, because the relationship check refused this family (step 38)."
+        }
+        (Check::Passed | Check::NotRun, Why::Refused | Why::NotFinished) => {
+            "not shown, because of the relationship check of another family folder (step 38)."
+        }
+        (_, Why::Left) => {
+            "not shown, because this family's relationship check (step 38) does not include both of them."
+        }
+        _ => {
+            "not shown: the family's relationship check (step 38) is not finished. If step 38 is running, \
+             wait until it ends. If not, run it again."
+        }
+    };
+    Some(format!("{a} and {b}: the carrier screen is {reason}"))
 }
 
 /// `ibd_pairs.tsv`; none unless it is the current run's.
@@ -1191,7 +1223,11 @@ fn with_verdict_words(rows: &mut Value) {
 /// state, the layout, the full pair rows and couple rows, each child's
 /// stretches and the trio tables.
 pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
-    let st = family_state(name, d)?;
+    page_of(name, d, &Gate::around(d))
+}
+
+fn page_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
+    let st = state_of(name, d, gate)?;
     let mut out = obj([
         ("state", st.clone()),
         ("layout", Value::Null),
@@ -1220,8 +1256,8 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
     o.insert("ibd_pairs".into(), rows(&ibd_rows(d, &verdict)?, &IBD_KEYS));
     let mut couples = IndexMap::new();
     for (a, b, base) in couple_names(&people) {
-        if verdict.check == Check::Refused {
-            break;
+        if gate.couple(&a, Some(&b)).is_some() {
+            continue;
         }
         let mut rs = couple_table(
             d,
@@ -1630,92 +1666,16 @@ pub fn with_candidates(status: &mut Value, given: &HashMap<String, Option<Given>
     }
 }
 
-/// The people of each family under `root` that the relationship check refused.
-pub fn refused_families(root: &Path) -> Vec<People> {
-    family_dirs(root)
-        .iter()
-        .filter_map(|(_, d)| run_mark::refused_people(d))
-        .collect()
+/// Which results of the families under `root` their relationship check holds.
+pub fn refused_families(root: &Path) -> Gate {
+    Gate::read(root)
 }
 
-/// Takes the results of the `refused` families out of a sample's summary: the
-/// couple screen with a partner of that family, and the ranking made from its
-/// joint call. The summary is from the sample's last report, which can be
-/// older than the refusal. The section says why, and so does `not_assessed`.
-pub fn hold_refused(refused: &[People], summary: &mut Value) {
-    if refused.is_empty() {
-        return;
-    }
-    fn at<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
-        path.iter()
-            .fold(v, |v, k| get(v, k).ok().flatten().unwrap_or(&Value::Null))
-    }
-    let text = |v: &Value| match v {
-        Value::Str(s) => Some(s.clone()),
-        _ => None,
-    };
-    let mut named: Vec<(&str, Vec<String>)> = Vec::new();
-    if let Value::Array(members) = at(
-        summary,
-        &["sections", "exomiser", "data", "family", "members"],
-    ) {
-        named.push((
-            "exomiser",
-            members
-                .iter()
-                .filter_map(|m| text(at(m, &["id"])))
-                .collect(),
-        ));
-    }
-    if let Some(sample) = text(at(summary, &["sample"])) {
-        let couple = |k: &[&str]| text(at(at(summary, &["sections", "couple"]), k));
-        // A couple table with no finding names no partner: the pedigree does.
-        if let Some(partner) = couple(&["data", "partner"]) {
-            named.push(("couple", vec![sample, partner]));
-        } else if couple(&["state"]).as_deref() == Some("ok")
-            && refused.iter().any(|f| layout::has_partner(f, &sample))
-        {
-            named.push(("couple", vec![sample]));
-        }
-    }
-    named.retain(|(_, people)| {
-        !people.is_empty()
-            && refused
-                .iter()
-                .any(|f| people.iter().all(|p| f.contains_key(p)))
-    });
-    if named.is_empty() {
-        return;
-    }
-    let Value::Object(o) = summary else { return };
-    let mut lines = Vec::new();
-    if let Some(Value::Object(sections)) = o.get_mut("sections") {
-        for (key, _) in &named {
-            let Some(Value::Object(sec)) = sections.get_mut(*key) else {
-                continue;
-            };
-            let title = sec
-                .get("title")
-                .and_then(text)
-                .unwrap_or_else(|| (*key).to_owned());
-            lines.push(Value::Str(format!(
-                "{title}: {}",
-                og_summary::collect::REFUSED_FAMILY
-            )));
-            for k in ["source", "file_date"] {
-                sec.insert(k.into(), Value::Null);
-            }
-            sec.insert("state".into(), s("unreadable"));
-            sec.insert("note".into(), s(og_summary::collect::REFUSED_FAMILY));
-            sec.insert("data".into(), Value::Object(IndexMap::new()));
-        }
-    }
-    match o.get_mut("not_assessed") {
-        Some(Value::Array(a)) => a.extend(lines),
-        _ => {
-            o.insert("not_assessed".into(), Value::Array(lines));
-        }
-    }
+/// Takes the results of the families that `gate` holds out of the summary of
+/// the sample folder `dir`, which can be older than the check. The section says why, and so
+/// does `not_assessed` ([`og_summary::collect::family_hold`]).
+pub fn hold_refused(gate: &Gate, dir: &Path, summary: &mut Value) {
+    og_summary::collect::family_hold::hold_steady(gate.clone(), dir, summary);
 }
 
 /// A member run's summary.json, or `None`: none yet, unreadable, not an
@@ -2292,13 +2252,14 @@ pub fn site_page(name: &str, d: &Path, root: &Path, input: &Value) -> Result<Val
 /// while the pedigree cannot be read; `unreadable` while family.json cannot
 /// be built from the folder.
 pub fn families(root: &Path) -> Vec<Value> {
+    let gate = Gate::read(root);
     family_dirs(root)
         .into_iter()
         .map(|(n, d)| {
             let people = members_of(&d).map(|p| people_rows(&p)).unwrap_or_default();
             let readable = !people.is_empty()
                 && fs::read_dir(&d).is_ok()
-                && family_page(&n, &d).is_ok_and(|p| {
+                && page_of(&n, &d, &gate).is_ok_and(|p| {
                     let st = get(&p, "state").ok().flatten().unwrap_or(&Value::Null);
                     get(st, "error").ok().flatten().is_none()
                 });

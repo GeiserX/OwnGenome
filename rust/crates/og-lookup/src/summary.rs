@@ -19,7 +19,8 @@ pub const APOE_WARNING: &str = "APOE and Alzheimer's disease: a risk factor, not
 /// A loaded `summary.json`, or why it could not be read.
 pub type Summary = Result<Value, Error>;
 
-/// Reads `path` as Python's `json.load(open(path))` does (UTF-8, strict).
+/// Reads `path` as Python's `json.load(open(path))` does (UTF-8, strict),
+/// without the family results that step 38 holds of a sample in its folder.
 pub fn load(path: &str) -> Summary {
     let bytes = std::fs::read(path).map_err(|e| Error::io(&e, path))?;
     let text =
@@ -29,6 +30,7 @@ pub fn load(path: &str) -> Summary {
         other => Error::value(other.to_string()),
     })?;
     og_summary::repeat_holds::hold_saved(&mut summary);
+    og_summary::collect::family_hold::hold_file(path.as_ref(), &mut summary);
     Ok(summary)
 }
 
@@ -917,5 +919,50 @@ mod tests {
         );
         assert_eq!(look("BRCA1", ""), hit[..2]);
         assert_eq!(look("BRCA2", ""), ["  none of the reports mentions BRCA1"]);
+    }
+    /// Every lookup reads its summary here: what step 38 holds of the sample
+    /// in whose folder the file lies is not in it. A copy anywhere else is a
+    /// record of its own.
+    #[test]
+    fn a_ranking_that_step_38_holds_is_not_looked_up() {
+        let root = std::env::temp_dir().join(format!("og-lookup-family-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |name: &str, text: &str| {
+            let p = root.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p.to_str().unwrap().to_owned()
+        };
+        let members = "sample\tsequenced\trun\nS1\tyes\tr\nS2\tyes\tr\n";
+        put("fam/members.tsv", members);
+        let mark = og_io::sha256(members.as_bytes());
+        put(
+            "fam/sex_check.tsv",
+            &format!("sample\tverdict\treason\trun\nS1\tok\tr\t{mark}\nS2\tok\tr\t{mark}\n"),
+        );
+        let pairs = |verdict: &str| {
+            let head = "sample_a\tsample_b\tverdict\treason\trun";
+            let text = format!("{head}\nS1\tS2\t{verdict}\tr\t{mark}\n");
+            put("fam/relationships.tsv", &text)
+        };
+        let saved = r#"{"sample": "S1", "sections": {"exomiser": {"title": "Ranking", "step": "48",
+            "state": "ok", "source": "exomiser/x", "data": {"genes": [{"gene": "BRCA1"}]}}}}"#;
+        let (own, copy) = (put("S1/summary.json", saved), put("copy/a.json", saved));
+        let look = |path: &str| {
+            let genes = BTreeSet::from(["BRCA1".to_owned()]);
+            super::lines(Some(&super::load(path)), &genes, &[])
+                .unwrap()
+                .join("\n")
+        };
+        pairs("ok");
+        assert!(look(&own).contains("Ranking (step 48):"), "{}", look(&own));
+        pairs("mismatch");
+        let held = look(&own);
+        assert!(
+            !held.contains("Ranking (step 48):") && held.contains("not read: Ranking"),
+            "{held}"
+        );
+        assert!(look(&copy).contains("Ranking (step 48):"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
