@@ -204,20 +204,23 @@ partners_of() {
 # couples_of BASE: each couple that BASE.tsv or BASE.md can be the report of, in
 # the form of partners_of. A name with a `_` can be read in more than one way;
 # then the rows of the table or the heading of the report decide. Fails when the
-# two files, or the rows, are not of one couple of that name.
+# two files, or the rows, are not of one couple of that name, and for such a name
+# also when a file that is there does not say whose it is.
 couples_of() {
-  local base=$1 pair=${1##*/couple_} list="" said="" heading="" rc=0 i
+  local base=$1 pair=${1##*/couple_} list="" said="" heading="" rc=0 ways=0 i
   for ((i = 1; i < ${#pair} - 1; i++)); do
-    if [ "${pair:i:1}" = _ ]; then list+="${pair:0:i}"$'\t'"${pair:i+1}"$'\n'; fi
+    if [ "${pair:i:1}" = _ ]; then list+="${pair:0:i}"$'\t'"${pair:i+1}"$'\n'; ways=$((ways + 1)); fi
   done
   # No couple has a file of such a name.
   [ -n "$list" ] || return 0
   if [ -f "${base}.tsv" ]; then
     said=$(partners_of "${base}.tsv") || rc=$?
     [ "$rc" -lt 2 ] || return 1
+    [ "$rc" -eq 0 ] || [ "$ways" -eq 1 ] || return 1
   fi
   if [ -f "${base}.md" ]; then
-    heading=$(sed -n $'1s/^# Couple carrier screen: \\([^ ]*\\) and \\([^ ]*\\)$/\\1\t\\2/p' "${base}.md")
+    heading=$(sed -n $'1s/^# Couple carrier screen: \\([^ ]*\\) and \\([^ ]*\\)$/\\1\t\\2/p' "${base}.md") || return 1
+    [ -n "$heading" ] || [ "$ways" -eq 1 ] || return 1
     [ -z "$said" ] || [ -z "$heading" ] || [ "$said" = "$heading" ] || return 1
   fi
   said=${said:-$heading}

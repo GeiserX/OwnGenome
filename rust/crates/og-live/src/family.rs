@@ -796,9 +796,8 @@ fn couple_table(
         rows.push(r);
     }
     // Without a row the table names no one, and its name can be another couple's.
-    if rows.is_empty()
-        && gate::couple_of_file(d, &format!("{base}.tsv")).is_none_or(|c| c != (a.into(), b.into()))
-    {
+    // The report beside it can also be of another couple.
+    if gate::couple_of_file(d, &format!("{base}.tsv")).is_none_or(|c| c != (a.into(), b.into())) {
         return Ok(None);
     }
     if hide {
@@ -2538,6 +2537,24 @@ mod tests {
         assert!(sent(tsv, empty));
         fs::write(d.join(md), heading("A_B", "C")).unwrap();
         assert!(!sent(tsv, empty) && served_file(&d, md, &gate).is_none());
+        // The table is of A and B_C and its report is not: neither one is shown.
+        let shown = || {
+            let gate = Gate::read(&root);
+            let rows = couple_table(&d, "A", "B_C", "couple_A_B_C", false);
+            let files = [tsv, md].map(|f| served_file(&d, f, &gate).is_some());
+            (matches!(rows, Ok(Some(_))), files)
+        };
+        let row = COUPLE_REQUIRED.map(|k| match k {
+            "partner_a" => "A",
+            "partner_b" => "B_C",
+            "result" => "shared",
+            _ => "x",
+        });
+        let whole = [COUPLE_REQUIRED, row].map(|cells| cells.join("\t") + "\n");
+        fs::write(d.join(tsv), whole.concat()).unwrap();
+        assert_eq!(shown(), (false, [false, false]));
+        fs::write(d.join(md), heading("A", "B_C")).unwrap();
+        assert_eq!(shown(), (true, [true, true]), "control");
         assert!(sent("members.tsv", "x"), "no couple's file");
         // The gate of before is no longer the one of now, with the same people.
         assert!(gate != gate.again());
