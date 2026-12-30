@@ -921,6 +921,17 @@ fn viewer_slash(req: &mut Req<'_>, raw: &str) -> io::Result<()> {
     req.redirect(301, &to)
 }
 
+/// Opens a non-`File` viewer slot confined to the live root and run folder.
+fn open_viewer_slot(
+    live: &Live,
+    d: &Path,
+    f: &viewer::Served,
+    generation: Option<&str>,
+    range: Option<&str>,
+) -> Result<viewer::Body, (u16, &'static str)> {
+    viewer::open_slot_within(f, generation, range, &[&live.root, d])
+}
+
 /// `GET /runs/<run>/viewer/<file>`: the page, its script, igv.js, the
 /// config and the config's files by byte range.
 fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
@@ -990,12 +1001,7 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
         if let viewer::Served::File(p) = f {
             return viewer_file(req, data, open_data(live, &d, &files, p));
         }
-        return match viewer::open_slot_within(
-            f,
-            generation.as_deref(),
-            req.header("range"),
-            &[&live.root, &d],
-        ) {
+        return match open_viewer_slot(live, &d, f, generation.as_deref(), req.header("range")) {
             Ok(mut b) => viewer_part(req, data, &mut b.reader, b.size),
             Err((code, why)) => viewer_send(req, code, TEXT, format!("{why}\n").as_bytes()),
         };
@@ -1140,7 +1146,16 @@ mod tests {
             assert_eq!(m.len(), s.len() as u64);
             io::Result::Ok(s)
         };
+        let mine_gen = viewer::reads::version(&mine).unwrap();
+        let other_gen = viewer::reads::version(&other).unwrap();
+        let read_slot = |g: &str| -> Result<String, (u16, &'static str)> {
+            let mut b = open_viewer_slot(&live, &d, slot, Some(g), None)?;
+            let mut s = String::new();
+            b.reader.read_to_string(&mut s).map_err(|_| (500, "read"))?;
+            Ok(s)
+        };
         assert_eq!(read(slot.path()).unwrap(), "own reads");
+        assert_eq!(read_slot(&mine_gen).unwrap(), "own reads");
         assert!(read(&fasta).unwrap().starts_with(">chr1"));
         let place = |link: bool| {
             let next = base.join("next");
@@ -1153,6 +1168,10 @@ mod tests {
         place(true);
         assert_eq!(fs::read_to_string(&bam).unwrap(), "someone else's");
         assert!(read(slot.path()).is_err(), "the link was followed");
+        assert!(
+            matches!(read_slot(&other_gen), Err((404, _))),
+            "open_viewer_slot followed the BAM symlink swapped after slot selection"
+        );
         assert!(read(&other).is_err());
         // Both answers are checked above. Which of them the race meets is up
         // to the scheduler, so it only has to show that no read leaks while
@@ -1173,10 +1192,15 @@ mod tests {
             while start.elapsed() < Duration::from_secs(2)
                 || (met == 0 && start.elapsed() < Duration::from_secs(120))
             {
-                match read(slot.path()).as_deref() {
+                match read_slot(&mine_gen).as_deref() {
                     Ok("own reads") => own += 1,
                     Ok(_) => leaked += 1,
                     Err(_) => refused += 1,
+                }
+                if let Ok(s) = read_slot(&other_gen)
+                    && s != "own reads"
+                {
+                    leaked += 1;
                 }
                 met = swaps.load(Ordering::Relaxed) - before;
             }

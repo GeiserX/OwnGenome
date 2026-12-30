@@ -2777,6 +2777,7 @@ fn reads_only(fa: &Path, reads: &Path) -> Config {
 
 #[test]
 fn a_stale_bai_is_never_served() {
+    let _shared = shared_builds();
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-stale-bai");
     let gd = scratch.path().join("genome");
     let (fa, contigs) = make_sample(&gd);
@@ -3110,6 +3111,7 @@ fn the_page_adds_the_reads_when_their_index_is_ready() {
     let Some(chrome) = chrome_or_skip("load the viewer page while the reads index builds") else {
         return;
     };
+    let _shared = shared_builds();
     let scratch = Scratch::new(
         Path::new(env!("CARGO_TARGET_TMPDIR")),
         "viewer-browser-pending",
@@ -3367,12 +3369,40 @@ fn live_viewer_route_refuses_swapped_reads_link_and_outside_bai_link() {
         &[&gd, &run_dir],
     )
     .unwrap();
-    let cfg_text =
-        pycompat::json::dumps(&cfg_confined.json, &pycompat::json::Dump::default()).unwrap();
     assert!(
-        !cfg_text.contains(r#""type":"variant""#),
-        "build_config_within must not add a track for an outside VCF symlink: {cfg_text}"
+        tracks(&cfg_confined.json).is_empty(),
+        "build_config_within must not add a track for an outside VCF symlink: {:?}",
+        tracks(&cfg_confined.json)
     );
+    assert!(
+        cfg_confined
+            .notes
+            .iter()
+            .any(|n| n.contains("cannot be read")),
+        "build_config_within must record a refusal note for an outside VCF symlink: {:?}",
+        cfg_confined.notes
+    );
+    // Positive control: the exact same VCF copied inside the run produces its variant track.
+    let inside_vcf = gd.join("S/vcf/inside.vcf.gz");
+    fs::copy(&outside_vcf, &inside_vcf).unwrap();
+    let cfg_inside = og_live::viewer::build_config_within(
+        "S",
+        &fa,
+        None,
+        Some(&inside_vcf),
+        None,
+        None,
+        true,
+        &[&gd, &run_dir],
+    )
+    .unwrap();
+    let inside_tracks = tracks(&cfg_inside.json);
+    assert_eq!(
+        inside_tracks.len(),
+        1,
+        "positive control: same VCF inside the run must produce 1 variant track: {inside_tracks:?}"
+    );
+    assert_eq!(str_at(&inside_tracks[0], &["type"]), Some("variant"));
 
     // Restore the BAM, and place a stale `.bai` symlink pointing outside the root.
     // Build a valid `.bai` with 0 reads (different counts) in `out/foreign.bai`.
