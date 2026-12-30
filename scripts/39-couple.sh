@@ -201,11 +201,14 @@ partners_of() {
     { who = $a "\t" $b; if ($a == "" || $b == "" || (said != "" && who != said)) mixed = 1; said = who }
     END { if (!(a && b)) exit 1; if (mixed) exit 2; if (said != "") print said }' "$1"
 }
-# couples_of BASE: each couple that BASE.tsv or BASE.md can be the report of, in
-# the form of partners_of. A name with a `_` can be read in more than one way;
-# then the rows of the table or the heading of the report decide. Fails when the
-# two files, or the rows, are not of one couple of that name, and for such a name
-# also when a file that is there does not say whose it is.
+# there FILE: set_previous_aside would move FILE. That is so for a link that leads nowhere too.
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+# couples_of BASE: the couple that BASE.tsv or BASE.md is the report of, in the
+# form of partners_of. A name with a `_` can be read in more than one way; then
+# the rows of the table or the heading of the report decide. Fails when the two
+# files, or the rows, are not of one couple of that name, and for such a name
+# also when a file that is there cannot be read or does not say whose it is, or
+# when a table without a row has no report.
 couples_of() {
   local base=$1 pair=${1##*/couple_} list="" said="" heading="" rc=0 ways=0 i
   for ((i = 1; i < ${#pair} - 1; i++)); do
@@ -213,6 +216,9 @@ couples_of() {
   done
   # No couple has a file of such a name.
   [ -n "$list" ] || return 0
+  for i in tsv md; do
+    if [ "$ways" -gt 1 ] && there "${base}.${i}" && [ ! -f "${base}.${i}" ]; then return 1; fi
+  done
   if [ -f "${base}.tsv" ]; then
     said=$(partners_of "${base}.tsv") || rc=$?
     [ "$rc" -lt 2 ] || return 1
@@ -227,6 +233,8 @@ couples_of() {
   if [ -n "$said" ]; then
     grep -qxF -- "$said" <<< "$list" || return 1
     list="${said}"$'\n'
+  elif [ "$ways" -gt 1 ]; then
+    return 1
   fi
   printf '%s' "$list"
 }
@@ -235,8 +243,8 @@ couples_of() {
 # is then the last word that this couple was in the family.
 COPIES=()
 for base in "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md; do
-  [ -f "$base" ] || continue
-  case "$base" in *.md) [ ! -f "${base%.md}.tsv" ] || continue ;; esac
+  there "$base" || continue
+  case "$base" in *.md) ! there "${base%.md}.tsv" || continue ;; esac
   base=${base%.*}
   couples=$(couples_of "$base") || {
     echo "ERROR: step 39 cannot tell whose couple screen ${base##*/} is, so it moved nothing. Move its files out of the family's folder, and its copies out of the folders of the people it names, then run step 39 again." >&2
@@ -247,7 +255,7 @@ for base in "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md; do
       copy="${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv"
       # A person of this pedigree loses the copy below in any case.
       case " ${NAMED[*]-} " in *" ${s} "*) continue ;; esac
-      [ -f "$copy" ] || continue
+      there "$copy" || continue
       if cmp -s "${base}.tsv" "$copy"; then COPIES+=("$copy"); continue; fi
       for t in "${GENOME_DIR}"/*/"${base##*/}.tsv"; do
         # The same couple in another family's folder.
