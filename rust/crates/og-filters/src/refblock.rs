@@ -504,10 +504,17 @@ fn scan_calls(
             ));
         }
         let pos = int_at(path, number, "POS", c[1])?;
-        let end = match info_end(c[7]) {
-            Some(e) => int_at(path, number, "END", e)?,
-            None => pos + i128::try_from(crate::chars(c[3])).unwrap_or(i128::MAX) - 1,
+        let ref_end = pos + i128::try_from(crate::chars(c[3])).unwrap_or(i128::MAX) - 1;
+        let mut end = match info_end(c[7]) {
+            Some(e) => int_at(path, number, "END", e)?.max(ref_end),
+            None => ref_end,
         };
+        if let Some(beg) = pos.checked_sub(1).and_then(|p| u64::try_from(p).ok()) {
+            let svlen_end = og_io::tabix::vcf_svlen_end(beg, c[4].as_bytes(), c[7].as_bytes());
+            if svlen_end > 0 {
+                end = end.max(i128::from(svlen_end));
+            }
+        }
         if call(&c, min_gq, from_gvcf, None) == Call::FailedAlternate {
             held.entry(chrom.to_owned()).or_default().push((pos, end));
         }
@@ -650,7 +657,7 @@ pub struct Outcome {
     pub held_references: usize,
 }
 
-/// Fills the expanded VCF from `input` into `out`.
+/// Fills the expanded VCF from `input` into `out` (`--input-kind gvcf`).
 pub fn run(
     positions: &str,
     gvcf: &str,
@@ -659,6 +666,17 @@ pub fn run(
     out: impl Write,
 ) -> Result<(usize, Outcome), RefblockError> {
     filter(positions, gvcf, min_gq, true, input, out)
+}
+
+/// Filters a plain VCF stream from `input` into `out` (`--input-kind vcf`).
+pub fn run_vcf(
+    positions: &str,
+    calls: &str,
+    min_gq: i128,
+    input: impl BufRead,
+    out: impl Write,
+) -> Result<(usize, Outcome), RefblockError> {
+    filter(positions, calls, min_gq, false, input, out)
 }
 
 fn filter(

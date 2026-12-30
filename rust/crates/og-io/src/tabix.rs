@@ -352,7 +352,7 @@ pub(crate) fn svlen_on_ref(alt: &[u8]) -> bool {
 /// at the 1-based anchor `POS = beg + 1` and spans `|SVLEN|` bases after it,
 /// ending at 1-based inclusive `POS + |SVLEN|` = 0-based exclusive
 /// `beg + 1 + |SVLEN|`.
-pub(crate) fn vcf_svlen_end(beg: u64, alt_field: &[u8], info_field: &[u8]) -> u64 {
+pub fn vcf_svlen_end(beg: u64, alt_field: &[u8], info_field: &[u8]) -> u64 {
     let Some(svlen_vals) = info_field
         .split(|&c| c == b';')
         .find_map(|kv| kv.strip_prefix(b"SVLEN="))
