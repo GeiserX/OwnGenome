@@ -487,6 +487,7 @@ fn main() -> ExitCode {
             answer(og_cache::cli::cli, rest)
         }
         "setup" => match rest.first().map(String::as_str) {
+            Some("realign") => answer(og_setup::realign::cli, &rest[1..]),
             Some("check") => io(og_setup::check::cli, &rest[1..]),
             // Not io(): an installer runs containers and downloads whose
             // output goes to the terminal between its own lines.
