@@ -1237,6 +1237,13 @@ mod tests {
     fn run_routes() {
         assert_eq!(run_route("/runs/S1/map.json", "/map.json"), Some("S1"));
         assert_eq!(run_route("/runs/a/b/map.json", "/map.json"), None);
-        assert_eq!(run_route("/runs/.x/map.json", "/map.json"), None);
+        // A family folder of an earlier version can have such a name.
+        assert_eq!(run_route("/runs/.x/map.json", "/map.json"), Some(".x"));
+        for name in [".", "..", "-x", ""] {
+            assert_eq!(
+                run_route(&format!("/runs/{name}/map.json"), "/map.json"),
+                None
+            );
+        }
     }
 }
