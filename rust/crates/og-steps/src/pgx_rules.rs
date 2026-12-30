@@ -105,6 +105,15 @@ pub const CYP2D6_GT_DOSAGE_OK: &str = "ok (defining ALT copies verified)";
 /// still reads as a quality with nothing weak in it, and it is no proof: a
 /// run that has it is from before the copies were counted.
 pub const CYP2D6_GT_PRESENT: &str = "ok (defining ALT genotypes verified)";
+/// The step 32 phenotype of a PyPGx phenotype-rule gene (other than CYP2D6,
+/// TPMT, and NUDT15) whose defining-site VCF evidence does not verify the call.
+pub const PYPGX_EVIDENCE_HOLD: &str = "Indeterminate (defining-site variant evidence)";
+/// Explicit allowlist of the nine PyPGx phenotype-rule genes beyond CYP2D6,
+/// TPMT, and NUDT15. Used directly so missing tables or an unknown target gene
+/// never drag NAT2 or the other 16 no-rule genes onto `PYPGX_EVIDENCE_HOLD`.
+pub const PYPGX_PHENOTYPE_GENES: [&str; 9] = [
+    "CYP2C19", "CYP2B6", "SLCO1B1", "G6PD", "CYP2C9", "CYP3A5", "DPYD", "UGT1A1", "IFNL3",
+];
 /// The reason a lone CYP2D6 caller is not passed on.
 pub(crate) const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";

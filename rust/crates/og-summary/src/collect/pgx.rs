@@ -1483,6 +1483,43 @@ mod tests {
         assert!(probable("None", normal, verified.as_ref(), None, Some("ok")).is_none());
     }
 
+    /// A step 27 comparison row marked `unresolved` (from a held PyPGx call
+    /// beside a differing complete PharmCAT call) stays out of `conflict_genes`,
+    /// so PharmCAT stands independently without a disagreement caveat.
+    #[test]
+    fn unresolved_held_pypgx_comparison_does_not_create_a_conflict() {
+        let mut p = Pypgx {
+            genes_total: 0,
+            genes_called: 0,
+            cyp2d6: String::new(),
+            cnv_call: IndexMap::new(),
+            not_callable: Vec::new(),
+            low_gq: Vec::new(),
+            cyp2d6_evidence: None,
+            depth_check: None,
+            gene_depth_check: None,
+            comparison: None,
+            unresolved_comparisons: 0,
+            conflict_genes: Vec::new(),
+        };
+        let rows: Vec<DictRow> = pycompat::csv::DictReader::new(
+            [
+                "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\tCalled_by\n",
+                "CYP2B6\t*1/*1\t*1/*6x2\tunresolved\tunresolved\n",
+            ]
+            .into_iter()
+            .map(Ok::<_, std::io::Error>),
+            '\t',
+            pycompat::csv::Quoting::Minimal,
+        )
+        .map(Result::unwrap)
+        .collect();
+        p.count_comparison(&rows);
+        assert!(p.conflict_genes.is_empty());
+        assert_eq!(p.unresolved_comparisons, 1);
+        assert_eq!(p.comparison, Some([0, 0, 0]));
+    }
+
     /// A step 27 warning names its drug on the indented lines below it; the
     /// summary keeps them with the warning, and stops at the next entry.
     #[test]
