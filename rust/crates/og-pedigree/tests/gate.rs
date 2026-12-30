@@ -5,7 +5,7 @@
 //!
 //! The families are invented.
 
-use og_pedigree::gate::{Answer, Gate, Why, check};
+use og_pedigree::gate::{Answer, Gate, Why, check, couple_of_file};
 use og_pedigree::run_mark;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -262,6 +262,11 @@ fn files_that_are_not_one_whole_check() {
         ("no members, passed", "", |d| {
             fs::remove_file(d.join("members.tsv")).unwrap()
         }),
+        ("no members but the header", "", |d| {
+            edit(d, "members.tsv", |t| {
+                format!("{}\n", t.lines().next().unwrap())
+            })
+        }),
         ("the members are not a table", "", |d| {
             fs::write(d.join("members.tsv"), "x\n").unwrap()
         }),
@@ -478,6 +483,14 @@ fn older(bad: &str) -> PathBuf {
     d
 }
 
+/// KID3's last cell becomes `cell`, and only the pair of the other two is left.
+fn last_member(d: &Path, cell: &str) {
+    edit(d, "members.tsv", |t| {
+        format!("{}{cell}\n", t.strip_suffix("\tyes\n").unwrap())
+    });
+    without(d, "relationships.tsv", "KID3");
+}
+
 #[test]
 fn an_older_folder_shows_its_results_only_when_it_is_whole() {
     type Change = fn(&Path);
@@ -498,6 +511,23 @@ fn an_older_folder_shows_its_results_only_when_it_is_whole() {
         ("a pair disagrees", "not finished", |d| {
             edit(d, "relationships.tsv", |t| {
                 t.replacen("\tok\t", "\tmismatch\t", 1)
+            })
+        }),
+        ("one is cut in the last cell", "not finished", |d| {
+            last_member(d, "\tye")
+        }),
+        ("one has an empty last cell", "not finished", |d| {
+            last_member(d, "\t")
+        }),
+        ("one was not sequenced", "unmarked", |d| {
+            last_member(d, "\tno")
+        }),
+        ("the members have the run twice", "not finished", |d| {
+            edit(d, "members.tsv", |t| {
+                let lines = t.lines().enumerate();
+                lines
+                    .map(|(i, l)| format!("{l}{}\n", if i == 0 { "\trun\trun" } else { "\tx\tx" }))
+                    .collect()
             })
         }),
         ("a member more", "not finished", |d| {
@@ -624,6 +654,95 @@ fn everyone_a_held_folder_names_is_held() {
     assert_eq!(g.sample("C"), None, "its father is not known");
 }
 
+/// A trace of a check beside a list that names no one: it can be anyone's. So
+/// a header alone holds as much as no file.
+#[test]
+fn a_list_without_people_holds_everybody() {
+    let d = family("");
+    let whole = fs::read_to_string(d.join("members.tsv")).unwrap();
+    let header = format!("{}\n", whole.lines().next().unwrap());
+    let asked = |g: &Gate| (g.person("XEN7"), g.sample("ANA1"));
+    let held = Some(Why::NotFinished);
+    for trace in ["report", "previous"] {
+        for f in TABLES {
+            let _ = fs::remove_file(d.join(f));
+        }
+        if trace == "report" {
+            fs::write(d.join("family_report.md"), "# Family\n").unwrap();
+        } else {
+            tables(&d, TRIO, "", "r1");
+            aside(&d, &TABLES, "20260101T000000Z");
+        }
+        fs::write(d.join("members.tsv"), &header).unwrap();
+        assert_eq!(asked(&gate_of(&d)), (held, held), "{trace}: a header");
+        fs::remove_file(d.join("members.tsv")).unwrap();
+        assert_eq!(asked(&gate_of(&d)), (held, held), "{trace}: no file");
+        fs::write(d.join("members.tsv"), &whole).unwrap();
+        assert_eq!(asked(&gate_of(&d)), (None, held), "{trace}: the list");
+    }
+    let mark = members(&d, TRIO, "r2");
+    tables(&d, TRIO, "", &mark);
+    assert!(!gate_of(&d).holds_any(), "a new check");
+    // Without a trace of a check, a header says nothing.
+    let d = tmp().join("FAM");
+    fs::create_dir(&d).unwrap();
+    fs::write(d.join("members.tsv"), &header).unwrap();
+    assert!(!gate_of(&d).holds_any());
+}
+
+/// `couple_A_B_C` is of A and B_C, or of A_B and C. The family of now has the
+/// first two, and the file itself says whose it is.
+#[test]
+fn a_file_name_with_two_readings_shows_only_the_couple_it_is_of() {
+    let d = tmp().join("FAM");
+    fs::create_dir(&d).unwrap();
+    let now: Members<'_> = &[("A", "", "", "B_C", true), ("B_C", "", "", "A", true)];
+    let mark = members(&d, now, "r1");
+    tables(&d, now, "", &mark);
+    let table = |a: &str, b: &str| format!("partner_a\tpartner_b\tgene\n{a}\t{b}\tG1\n");
+    let heading = |a: &str, b: &str| format!("# Couple carrier screen: {a} and {b}\n");
+    let empty = "partner_a\tpartner_b\tgene\n";
+    let (now, gone) = (("A", "B_C"), ("A_B", "C"));
+    // The table, the report, and whom they are of.
+    let cases = [
+        (Some(table("A", "B_C")), None, Some(now)),
+        (Some(table("A_B", "C")), None, Some(gone)),
+        (Some(empty.into()), Some(heading("A", "B_C")), Some(now)),
+        (Some(empty.into()), Some(heading("A_B", "C")), Some(gone)),
+        (None, Some(heading("A", "B_C")), Some(now)),
+        (None, Some(heading("A_B", "C")), Some(gone)),
+        // Nothing says it.
+        (Some(empty.into()), None, None),
+        (Some("x".into()), None, None),
+        (None, Some("x".into()), None),
+        (Some(table("A", "B_C") + "A_B\tC\tG1\n"), None, None),
+    ];
+    for (i, (tsv, md, of)) in cases.into_iter().enumerate() {
+        for (end, text) in [("tsv", tsv), ("md", md)] {
+            let f = d.join(format!("couple_A_B_C.{end}"));
+            let _ = fs::remove_file(&f);
+            if let Some(text) = text {
+                fs::write(f, text).unwrap();
+            }
+        }
+        let g = gate_of(&d);
+        // Not known whose: the couple of now is in the check, the other one is held.
+        let left = (of != Some(now)).then_some(Why::Left);
+        for (a, b) in [gone, (gone.1, gone.0)] {
+            assert_eq!(g.couple(a, Some(b)), left, "{i}: {a} {b}");
+        }
+        assert_eq!(g.couple("A", Some("B_C")), None, "{i}: the couple of now");
+        let f = if d.join("couple_A_B_C.tsv").exists() {
+            "couple_A_B_C.tsv"
+        } else {
+            "couple_A_B_C.md"
+        };
+        let said = couple_of_file(&d, f);
+        let want = of.map(|(a, b)| (a.to_owned(), b.to_owned()));
+        assert_eq!(said, want, "{i}: {f}");
+    }
+}
+
 /// A couple's file of two people who have left the family: no check says
 /// anything about them. Both readings of a name with `_` count.
 #[test]
@@ -663,8 +782,33 @@ fn a_gate_sees_that_the_check_changed() {
     assert!(g == g.again() && g == Gate::around(&d.parent().unwrap().join("ANA1")));
     let shut = g.shut();
     assert_eq!(shut.person("XEN7"), Some(Why::NotFinished));
+    // Another run in its place, with the same people and the same answer.
+    let mark = members(&d, TRIO, "r2");
+    tables(&d, TRIO, "", &mark);
+    let other = g.again();
+    assert_eq!((said(&d), g.holds_any()), ("passed", other.holds_any()));
+    assert!(g != other && other == other.again());
+    // One value of the same run.
+    edit(&d, "relationships.tsv", |t| {
+        t.replacen("\t0.5\t", "\t0.4\t", 1)
+    });
+    let changed = other.again();
+    assert!(changed != other);
     aside(&d, &TABLES, "20260101T000000Z");
-    assert!(g != g.again());
+    assert!(changed != changed.again());
+}
+
+/// No folder to look in is no word that there is no family.
+#[test]
+fn a_results_folder_that_cannot_be_listed_holds_everybody() {
+    let root = tmp();
+    assert!(!Gate::read(&root).holds_any(), "control: an empty folder");
+    fs::write(root.join("file"), "x").unwrap();
+    for not_there in ["none", "file"] {
+        let g = Gate::read(&root.join(not_there));
+        assert_eq!(g.person("ANA1"), Some(Why::NotFinished), "{not_there}");
+        assert!(g == g.again());
+    }
 }
 
 // --- one reader ----------------------------------------------------------------------

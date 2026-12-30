@@ -753,13 +753,9 @@ fn report_closed(req: &mut Req<'_>, name: &str, why: &str) -> io::Result<()> {
     )
 }
 
-/// Whether the run's file `rel` is one of a couple screen or a ranking, set
-/// aside or not, that the relationship check holds. A link counts as the
-/// file it leads to. `names` gives the names of the person.
-fn family_file_held(gate: &Gate, names: impl FnOnce() -> Vec<String>, d: &Path, rel: &str) -> bool {
-    if !gate.holds_any() {
-        return false;
-    }
+/// Of which of the two family results the run's file `rel` is, set aside or
+/// not. A link counts as the file it leads to.
+fn family_file(d: &Path, rel: &str) -> Vec<&'static str> {
     let of = |rel: &Path| {
         let first = rel.components().next()?;
         let first = first.as_os_str().to_string_lossy().to_lowercase();
@@ -770,18 +766,11 @@ fn family_file_held(gate: &Gate, names: impl FnOnce() -> Vec<String>, d: &Path, 
     let real = real
         .as_deref()
         .and_then(|p| p.strip_prefix(realpath(d)).ok());
-    let kinds: Vec<&str> = [Some(Path::new(rel)), real]
+    [Some(Path::new(rel)), real]
         .into_iter()
         .flatten()
         .filter_map(of)
-        .collect();
-    !kinds.is_empty()
-        && names().iter().any(|name| {
-            kinds.iter().any(|kind| match *kind {
-                "couple" => gate.couple(name, None).is_some(),
-                _ => gate.sample(name).is_some(),
-            })
-        })
+        .collect()
 }
 
 /// A saved search index as the run's page may show it now.
@@ -796,6 +785,8 @@ fn index_now(
     let summary = live.summary_for_snapshot(&run.name, d, &st, publication);
     live.family_of_index(
         &run.name,
+        d,
+        publication,
         index,
         summary.as_ref().ok().and_then(Option::as_deref),
     );
@@ -859,21 +850,41 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         let publication = live.publication(d).ok().flatten();
         live.names_of(name, d, publication.as_ref())
     };
-    if let Some(d) = d
-        && family_file_held(&gate, names, d, &rel)
-    {
+    // Whether a couple or a ranking of the person is held.
+    let any_held = || {
+        d.is_some_and(|d| {
+            let publication = live.publication(d).ok().flatten();
+            live.family_held(name, d, publication.as_ref(), &gate)
+        })
+    };
+    let kinds = match d {
+        Some(d) if gate.holds_any() => family_file(d, &rel),
+        _ => Vec::new(),
+    };
+    if kinds.iter().any(|kind| match *kind {
+        "couple" => any_held(),
+        _ => names().iter().any(|name| gate.sample(name).is_some()),
+    }) {
         req.log("file", name, &rel, 404);
         return req.deny(404, Some(family_hold::FILE_HELD));
     }
-    let html = rel == "report.html" || rel == format!("{name}_report.html");
-    let report_file = html || rel.starts_with(&format!("{name}_report."));
+    // In a folder that was renamed, the report's file has the old name.
+    let report_of = rel
+        .contains("_report.")
+        .then(names)
+        .into_iter()
+        .flatten()
+        .find(|n| rel.starts_with(&format!("{n}_report.")));
+    let is_html = |n: &String| rel == format!("{n}_report.html");
+    let html = rel == "report.html" || report_of.as_ref().is_some_and(is_html);
+    let report_file = html || report_of.is_some();
     let mut held = false;
     if let Some(d) = d
         && (rest == "report.html" || report_file)
         && let Ok(publication) = req.live.publication(d)
     {
         let publication = publication.as_ref();
-        held = req.live.report_held(name, d, publication, &gate);
+        held = req.live.family_held(name, d, publication, &gate);
         // The text report has no line that says what it leaves out.
         if held && !html && rest != "report.html" {
             let why = format!(
@@ -889,7 +900,7 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         let page = d.and_then(|d| {
             let publication = req.live.publication(d).ok()?;
             let publication = publication.as_ref();
-            let page = runs::report_page(name, d, publication)?;
+            let page = runs::report_page(report_of.as_deref().unwrap_or(name), d, publication)?;
             if hide && !runs::opted_out_report_allowed(page.as_bytes(), publication) {
                 return None;
             }
@@ -998,6 +1009,19 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     if !current() {
         return req.deny(404, None);
     }
+    // The table can be newer than the summary, with another partner.
+    let couples = kinds
+        .contains(&"couple")
+        .then(|| og_pedigree::gate::table_couples(&String::from_utf8_lossy(&body)))
+        .flatten()
+        .unwrap_or_default();
+    if couples
+        .iter()
+        .any(|(a, b)| gate.couple(a, Some(b)).is_some())
+    {
+        req.log("file", name, &rel, 404);
+        return req.deny(404, Some(family_hold::FILE_HELD));
+    }
     if hide
         && (rel.ends_with("_search_index.json") || rel.ends_with("_charts.json"))
         && !crate::search::filtered_json(&body)
@@ -1017,7 +1041,7 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
                     body = state::dumps_compact(&now).into_bytes();
                 }
             }
-            Err(_) if names().iter().any(|name| gate.sample(name).is_some()) => {
+            Err(_) if any_held() => {
                 req.log("file", name, &rel, 404);
                 return req.deny(404, None);
             }

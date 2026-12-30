@@ -141,7 +141,7 @@ The couple screen and the family ranking show only while the family's folder hol
 - **A folder of version 1.0.1** has no marks and no `sex_check.tsv`. Its results show when it has `members.tsv` and every pair, and no pair disagrees. Without `members.tsv`, run step 38 again.
 - **A family that was never checked** shows its results. Step 39 can run alone.
 - **Who is held.** Everyone whom the folder names, in every other family too, because the sample itself may be another person's. The ranking of step 48 is also hidden for everyone who shares a family folder with one of them, and so is a ranking of the person's own VCF: its files do not always say with whom it was made.
-- **When a folder cannot be read** by the user that runs `og`, these results are hidden for everyone in the results folder. The terminal output of `og` names that folder.
+- **When a folder cannot be read** by the user that runs `og`, these results are hidden for everyone in the results folder. The terminal output of `og` names that folder. A folder whose name starts with a dot does not count here, because a disk can have hidden folders of its own with such a name.
 - **The saved HTML report** of a person who is held: an older one stays closed on the live site until the check has passed. A new one, made with `./scripts/24-html-report.sh your_name`, has no family part at all, so it opens. It has no couple screen and no ranking of any family, also not one that the live page still shows, because the check of another family can hold it later. After the check has passed, that report says that a new one shows the family results. The text report stays closed until then.
 
 ### On the live site

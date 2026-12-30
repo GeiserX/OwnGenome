@@ -16,7 +16,9 @@
 #   7. a family check (step 38) that refuses while a report is made: the report
 #      is saved without the couple screen, and when that report cannot be made
 #      nothing is saved and the step fails. A results folder that is not there
-#      stops the publisher.
+#      stops the publisher;
+#   8. the end of a pipeline run, for two samples, with the host's og and with
+#      the container's: each one's snapshot has the time.
 # 1 to 5 run without and with a run's snapshot (logs/run_snapshot.json).
 # The hook runs og report render with the host's bin/og, so the reports are
 # the real ones (the Guard fake-docker job builds it into bin/.og).
@@ -214,6 +216,37 @@ rc=0; "${REPO_ROOT}/bin/og" report publish standalone "$S" "" "$stage" --results
 rc=0; "${REPO_ROOT}/bin/og" report publish standalone "$S" "" "$stage" > "${CASE_WORK}/step.out" 2>&1 || rc=$?
 [ "$rc" -eq 2 ] || miss "7: a publisher that was given no results folder gave exit ${rc}, not 2"
 [ "$(files)" = "$before" ] || miss "7: a publisher that refused changed files"
+
+# --- 8. the end of a run ---
+# A tree whose og does not start on the host, so publish-run.sh takes the container.
+root="${CASE_WORK}/no-host-og"
+mkdir -p "${root}/bin"
+for d in scripts assets versions.env; do ln -s "${REPO_ROOT}/${d}" "${root}/${d}"; done
+cat > "${root}/bin/og" << EOF
+#!/bin/sh
+[ "\$1" != --version ] || exit 1
+exec "${REPO_ROOT}/bin/og" "\$@"
+EOF
+chmod +x "${root}/bin/og"
+seed_sample "$GENOME_DIR" sample2
+for mode in host container; do
+  publisher="${SCRIPTS}/publish-run.sh"
+  [ "$mode" = host ] || publisher="${root}/scripts/publish-run.sh"
+  : > "$FAKE_DOCKER_LOG"
+  for s in sample1 sample2; do
+    bash "$publisher" start "${GENOME_DIR}/${s}" "run-${mode}" || miss "8: ${s}: the start failed"
+  done
+  for s in sample1 sample2; do
+    stamp="2026-01-0${s#sample}T00:00:00Z"
+    bash "$publisher" finish "${GENOME_DIR}/${s}" "run-${mode}" "$stamp" || miss "8: ${s}: the end failed"
+    grep -qF "finished_utc\\t${stamp}\\n" "${GENOME_DIR}/${s}/logs/run_snapshot.json" || miss "8: ${s}: the snapshot has no time of the end"
+  done
+  if grep -q '^run ' "$FAKE_DOCKER_LOG"; then ran=container; else ran=host; fi
+  [ "$ran" = "$mode" ] || miss "8: the publisher ran with the ${ran}'s og"
+  # --wait is for a report alone.
+  rc=0; bash "$publisher" finish "${GENOME_DIR}/sample1" "run-${mode}" "$stamp" --wait 60 > /dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || miss "8: an end with an option of a report gave exit ${rc}, not 2"
+done
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} checks failed, see above"
 echo "PASS: the summary, the HTML report and the text report of a sample belong together, also after a step that failed or was cut short."

@@ -426,10 +426,7 @@ fn served(d: &Path, people: &People, verdict: &Verdict, gate: &Gate) -> Vec<Stri
         "family_plan.tsv" => !plan_hidden,
         "members.tsv" => !members_hold_others(d, people),
         "pedigree.tsv" => !pedigree_names_others(d, people),
-        "relationships.tsv" => matches!(
-            verdict.check,
-            Check::Refused | Check::Passed | Check::Unreadable
-        ),
+        "relationships.tsv" => verdict.whole(),
         "family_report.md" => verdict.results() || verdict.no_result,
         "ibd_report.md" | "ibd_pairs.tsv" => verdict.ibd(),
         _ => true,
@@ -444,8 +441,14 @@ fn served(d: &Path, people: &People, verdict: &Verdict, gate: &Gate) -> Vec<Stri
         if gate.couple(&a, Some(&b)).is_some() || opted_out.contains(&a) || opted_out.contains(&b) {
             continue;
         }
-        names.push(format!("{base}.md"));
-        names.push(format!("{base}.tsv"));
+        // The name can be another couple's too: the file says whose it is.
+        names.extend(
+            [format!("{base}.md"), format!("{base}.tsv")]
+                .into_iter()
+                .filter(|f| {
+                    gate::couple_of_file(d, f).is_some_and(|c| c == (a.clone(), b.clone()))
+                }),
+        );
     }
     let mut out: Vec<String> = names
         .into_iter()
@@ -753,6 +756,12 @@ fn couple_table(
         }
         rows.push(r);
     }
+    // Without a row the table names no one, and its name can be another couple's.
+    if rows.is_empty()
+        && gate::couple_of_file(d, &format!("{base}.tsv")).is_none_or(|c| c != (a.into(), b.into()))
+    {
+        return Ok(None);
+    }
     if hide {
         rows.retain(|row| !cell(row, "gene").is_some_and(og_summary::secondary_findings::hides));
     }
@@ -820,9 +829,9 @@ impl Check {
 #[derive(Debug, Default)]
 struct Verdict {
     check: Check,
-    /// `relationships.tsv`; empty unless it is the current run's.
+    /// `relationships.tsv`; empty unless it is of one whole check of the current run.
     pairs: Vec<Row>,
-    /// `sex_check.tsv`; empty unless it is the current run's.
+    /// `sex_check.tsv`; the same.
     sex: Vec<Row>,
     report: bool,
     /// `family_report.md` is the current run's and says only that the check
@@ -904,13 +913,18 @@ impl Verdict {
             Answer::Refused if of_run && disagrees => Check::Refused,
             _ if of_run && !disagrees && !no_result && no_sex => Check::Unreadable,
             Answer::Passed if of_run && !disagrees && !no_result => Check::Passed,
-            _ => {
-                v.pairs.clear();
-                v.sex.clear();
-                Check::Again
-            }
+            _ => Check::Again,
         };
+        if !v.whole() {
+            v.pairs.clear();
+            v.sex.clear();
+        }
         Ok(v)
+    }
+
+    /// Whether it is of one whole check: a part of one proves nothing.
+    fn whole(&self) -> bool {
+        matches!(self.check, Check::Refused | Check::Passed)
     }
 
     /// Whether the family report's tables and maps are the current run's.
