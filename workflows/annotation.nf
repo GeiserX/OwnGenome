@@ -24,6 +24,26 @@ include { CODON_PHASE     } from '../modules/local/slivar/main'
 include { CLINICAL_FILTER } from '../modules/local/clinical_filter/main'
 include { selected_tools } from './exome'
 
+// Join each sample's annotated VCF with its BAM (or [] when absent) for
+// CODON_PHASE, emitting a workflow-level warning whenever a sample has no BAM
+// so it is visible on fresh and resumed runs without falsely claiming
+// replacement if the task fails.
+def codon_phase_inputs(ch_current_vcf, ch_bam) {
+    return ch_current_vcf
+        .map { meta, vcf, _idx -> [meta.id, meta, vcf] }
+        .join(ch_bam.map { meta, bam, bai -> [meta.id, [bam, bai]] }, remainder: true)
+        .filter { row -> row[1] != null }
+        .map { row ->
+            def meta = row[1]
+            def bam = row[3] ? row[3][0] : []
+            def bai = row[3] ? row[3][1] : []
+            if (!bam) {
+                log.warn "Sample '${meta.id}': no BAM was given, so ${meta.id}_same_codon.tsv will contain no read counts and will replace any earlier codon table when published."
+            }
+            tuple(meta, row[2], bam, bai)
+        }
+}
+
 workflow ANNOTATION {
 
     take:
@@ -166,13 +186,7 @@ workflow ANNOTATION {
         )
         // The SNVs that share a codon, read together: from the whole annotated
         // VCF, not the tiers, with the same BAM or [].
-        CODON_PHASE(
-            ch_current_vcf
-                .map { meta, vcf, _idx -> [meta.id, meta, vcf] }
-                .join(ch_bam.map { meta, bam, bai -> [meta.id, [bam, bai]] }, remainder: true)
-                .filter { row -> row[1] != null }
-                .map { row -> tuple(row[1], row[2], row[3] ? row[3][0] : [], row[3] ? row[3][1] : []) }
-        )
+        CODON_PHASE(codon_phase_inputs(ch_current_vcf, ch_bam))
         ch_versions  = ch_versions.mix(SLIVAR_PRIORITIZE.out.versions, SLIVAR.out.versions, COMPHET_PHASE.out.versions,
                                        CODON_PHASE.out.versions)
         ch_slivar_vcf    = SLIVAR_PRIORITIZE.out.vcf

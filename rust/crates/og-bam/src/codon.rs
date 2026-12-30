@@ -1,78 +1,41 @@
 //! `og comphet codons`: the SNVs of one codon read together.
 //!
-//! VEP annotates each record alone. When two SNVs of one codon sit on the
-//! same copy of the gene, that copy holds one codon with both changes, which
-//! can be a stop neither gives alone, or no stop where one alone gives one.
-//! This lists each codon with two or more called SNVs ([`og_vcf::codon`]),
-//! asks the reads which of the heterozygous ones share a copy, with the rules
-//! of [`crate::comphet`], and writes the codon they make. A homozygous SNV
-//! sits on every copy, so it needs no reads. Without an answer from the reads
-//! the row says `unknown`: the codon applies only if the SNVs share a copy.
-//!
-//! The VEP annotation of each record is not changed.
+//! VEP annotates each record alone. This lists each codon with two or more
+//! called SNVs ([`og_vcf::codon`]), calculates what applying only the listed
+//! substitutions to the reference codon would give, and reports raw genotypes,
+//! per-pair caller `GT`/`PS` phase, and fragment 4-tuples `(both/first/second/
+//! neither)` beside it. It never claims which protein the person makes and
+//! never changes a VEP annotation.
 
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 use std::io::Write;
 
 use og_io::AtomicFile;
-use og_vcf::codon::{Group, Phase, Reading, Scan, scan};
+use og_vcf::codon::{
+    CodonRow, ExcludedSnv, Group, ReadQuad, RowVariant, Scan, Status, aa_name, format_caller_phase,
+    format_reading, scan_sample, translate, write_table, write_unavailable,
+};
 
 use crate::args::Args;
-use crate::comphet::{self, PROVENANCE_COLUMN, Pair, Reads, Var};
-
-/// The columns of the table; the last one names the sample, as in the
-/// compound-het pairs table.
-pub const COLUMNS: [&str; 18] = [
-    "GENE",
-    "TRANSCRIPT",
-    "TRANSCRIPT_SET",
-    "PROTEIN_POSITION",
-    "VARIANTS",
-    "GENOTYPES",
-    "CODON_REF",
-    "PROTEIN_ALONE",
-    "CODON_TOGETHER",
-    "PROTEIN_TOGETHER",
-    "EFFECT",
-    "COPIES",
-    "PHASE",
-    "CIS_READS",
-    "TRANS_READS",
-    "PHASE_NOTE",
-    "LOWEST_AF",
-    "FREQ_TIER",
-];
+use crate::comphet::{Reads, Var};
 
 /// The population frequency below which a variant is rare, as
 /// `og vcf csq-rank` has it.
 const RARE_AF: f64 = 0.01;
-
-/// What the reads say of one pair.
-type Verdicts = HashMap<(Var, Var), comphet::Row>;
 
 fn var(s: &Scan, g: &Group, member: usize) -> Var {
     let v = &s.snvs[g.members[member].snv];
     (v.chrom.clone(), v.pos, v.ref_.clone(), v.alt.clone())
 }
 
-/// The key of a pair: the lower position first.
-fn key(a: Var, b: Var) -> (Var, Var) {
-    if a <= b { (a, b) } else { (b, a) }
-}
-
-/// Each pair of heterozygous SNVs of a codon once, sorted.
-pub fn pairs(s: &Scan) -> Vec<Pair> {
-    let mut out: Vec<Pair> = Vec::new();
-    for g in &s.groups {
-        for (a, b) in g.open_pairs(&s.snvs) {
-            let (a, b) = key(var(s, g, a), var(s, g, b));
-            out.push((g.gene.clone(), a, b));
-        }
+fn row_variant(s: &Scan, g: &Group, member: usize) -> RowVariant {
+    let v = &s.snvs[g.members[member].snv];
+    RowVariant {
+        chrom: v.chrom.clone(),
+        pos: u64::try_from(v.pos).unwrap_or(0),
+        ref_: v.ref_.as_bytes()[0],
+        alt: v.alt.as_bytes()[0],
     }
-    // One pair in two genes is phased once.
-    out.sort_by(|x, y| (&x.1, &x.2).cmp(&(&y.1, &y.2)));
-    out.dedup_by(|x, y| x.1 == y.1 && x.2 == y.2);
-    out
 }
 
 /// The rare tier of the codon: a copy with every change is at most as common
@@ -90,108 +53,203 @@ fn tier(s: &Scan, afs: &[Option<f64>]) -> &'static str {
     }
 }
 
-/// One row of the table.
-fn cells(s: &Scan, g: &Group, r: &Reading, verdicts: &Verdicts) -> [String; 18] {
-    let snvs: Vec<_> = r
-        .members
-        .iter()
-        .map(|&m| &s.snvs[g.members[m].snv])
-        .collect();
-    // In the order of the VCF on each contig, which is the order of members.
-    let join = |f: &dyn Fn(usize) -> String| (0..snvs.len()).map(f).collect::<Vec<_>>().join(" + ");
-    // The pair with the fewest reads of those the phase rests on.
-    let read = g
-        .open_pairs(&s.snvs)
-        .into_iter()
-        .filter(|(a, b)| r.members.contains(a) && r.members.contains(b))
-        .filter_map(|(a, b)| verdicts.get(&key(var(s, g, a), var(s, g, b))))
-        .filter(|v| v.phase == r.phase.as_str())
-        .min_by_key(|v| v.counts.map_or(0, |(c, t)| c + t));
-    let count = |f: fn((u64, u64)) -> u64| {
-        read.and_then(|v| v.counts)
-            .map_or(".".to_owned(), |c| f(c).to_string())
-    };
-    let note = match (read, r.phase) {
-        (Some(v), _) => v.note.clone(),
-        (None, Phase::Cis) if r.every_copy => "homozygous: on every copy".to_owned(),
-        (None, Phase::Cis) => "one of them is homozygous, so it is on every copy".to_owned(),
-        (None, Phase::Trans) => "two alternate alleles of one base".to_owned(),
-        (None, Phase::Unknown) => {
-            "the phase of another SNV of this codon is unknown, or the pairs contradict".to_owned()
-        }
-    };
-    let afs: Vec<Option<f64>> = snvs.iter().map(|v| v.af).collect();
+fn frequency_cells(s: &Scan, afs: &[Option<f64>]) -> (String, String) {
     let lowest = afs.iter().flatten().copied().reduce(f64::min);
-    let codon = |c: [u8; 3]| String::from_utf8_lossy(&c).into_owned();
-    [
-        g.gene.clone(),
-        g.transcript.clone(),
-        g.set.as_str().to_owned(),
-        g.protein_position.to_string(),
-        join(&|i| {
-            let v = snvs[i];
-            format!("{}:{} {}>{}", v.chrom, v.pos, v.ref_, v.alt)
-        }),
-        join(&|i| snvs[i].gt.clone()),
-        codon(g.codon),
-        join(&|i| g.protein(g.with(&[r.members[i]]))),
-        r.together.map_or(".".to_owned(), |(c, _)| codon(c)),
-        r.together.map_or(".".to_owned(), |(c, _)| g.protein(c)),
-        r.together
-            .map_or("as_alone", |(_, effect)| effect.as_str())
-            .to_owned(),
-        match r.phase {
-            Phase::Cis if r.every_copy => "every",
-            Phase::Cis => "one",
-            _ => ".",
-        }
-        .to_owned(),
-        r.phase.as_str().to_owned(),
-        count(|c| c.0),
-        count(|c| c.1),
-        note,
-        lowest.map_or(".".to_owned(), |v| v.to_string()),
-        tier(s, &afs).to_owned(),
-    ]
+    let lowest_af = lowest.map_or(".".to_owned(), |v| format!("{v}"));
+    (lowest_af, tier(s, afs).to_owned())
 }
 
-/// Every row of the table, in the order of the VCF.
-pub fn rows(s: &Scan, verdicts: Vec<comphet::Row>) -> Vec<[String; 18]> {
-    let verdicts: Verdicts = verdicts
-        .into_iter()
-        .map(|r| ((r.v1.clone(), r.v2.clone()), r))
-        .collect();
+fn read_cells(
+    s: &Scan,
+    g: &Group,
+    members: &[usize],
+    reads: Option<&mut Reads>,
+    skip: Option<&str>,
+) -> Result<(String, String), String> {
+    if let Some(why) = skip {
+        return Ok((".".to_owned(), why.to_owned()));
+    }
+    let Some(r) = reads else {
+        return Ok((".".to_owned(), "no BAM".to_owned()));
+    };
+    let chrom = &s.snvs[g.members[members[0]].snv].chrom;
+    match *members {
+        [a, b] => {
+            let (v1, v2) = (var(s, g, a), var(s, g, b));
+            match r.pair_quad(&v1, &v2)? {
+                Some((both, first_only, second_only, neither)) => {
+                    let q = ReadQuad {
+                        both,
+                        first_only,
+                        second_only,
+                        neither,
+                    };
+                    Ok((q.format(), ".".to_owned()))
+                }
+                None => Ok((".".to_owned(), format!("the BAM has no contig {chrom}"))),
+            }
+        }
+        [a, b, c] => {
+            let (v1, v2, v3) = (var(s, g, a), var(s, g, b), var(s, g, c));
+            let q12 = r.pair_quad(&v1, &v2)?;
+            let q13 = r.pair_quad(&v1, &v3)?;
+            let q23 = r.pair_quad(&v2, &v3)?;
+            match (q12, q13, q23) {
+                (Some(a12), Some(a13), Some(a23)) => {
+                    let fmt = |(both, first_only, second_only, neither)| {
+                        ReadQuad {
+                            both,
+                            first_only,
+                            second_only,
+                            neither,
+                        }
+                        .format()
+                    };
+                    Ok((
+                        format!("1+2={}, 1+3={}, 2+3={}", fmt(a12), fmt(a13), fmt(a23)),
+                        ".".to_owned(),
+                    ))
+                }
+                _ => Ok((".".to_owned(), format!("the BAM has no contig {chrom}"))),
+            }
+        }
+        _ => Ok((".".to_owned(), "unsupported subset size".to_owned())),
+    }
+}
+
+/// Build all rows for `scan` using `reads` (or `skip`), tagged with `sample`.
+pub fn build_rows(
+    s: &Scan,
+    sample: &str,
+    mut reads: Option<&mut Reads>,
+    skip: Option<&str>,
+) -> Result<Vec<CodonRow>, String> {
     let mut out = Vec::new();
     for g in &s.groups {
-        let phase = |a, b| match verdicts
-            .get(&key(var(s, g, a), var(s, g, b)))
-            .map(|v| v.phase)
-        {
-            Some("cis") => Phase::Cis,
-            Some("trans") => Phase::Trans,
-            _ => Phase::Unknown,
+        let in_file = g.in_file_note(&s.snvs).to_owned();
+        if let Some(reason) = g.not_read_reason(&s.snvs) {
+            let indices: Vec<usize> = (0..g.members.len()).collect();
+            let afs: Vec<Option<f64>> = indices
+                .iter()
+                .map(|&m| s.snvs[g.members[m].snv].af)
+                .collect();
+            let (lowest_af, freq_tier) = frequency_cells(s, &afs);
+            out.push(CodonRow {
+                sample: sample.to_owned(),
+                gene: g.gene.clone(),
+                transcript: g.transcript.clone(),
+                codon_pos: g.protein_position,
+                ref_codon: g.codon,
+                ref_aa: ".".to_owned(),
+                variants: indices.iter().map(|&m| row_variant(s, g, m)).collect(),
+                genotypes: indices
+                    .iter()
+                    .map(|&m| s.snvs[g.members[m].snv].gt.clone())
+                    .collect(),
+                phase_sets: indices
+                    .iter()
+                    .map(|&m| s.snvs[g.members[m].snv].ps.clone())
+                    .collect(),
+                caller_phase: ".".to_owned(),
+                read_counts: ".".to_owned(),
+                reads_note: ".".to_owned(),
+                combined_codon: ".".to_owned(),
+                combined_aa: ".".to_owned(),
+                effect: None,
+                excluded_in_codon: None,
+                lowest_af,
+                freq_tier,
+                in_file_note: in_file,
+                status: Status::NotRead,
+                reading: reason.reading().to_owned(),
+            });
+            continue;
+        }
+
+        let Some(ref_aa_byte) = translate(g.codon) else {
+            continue;
         };
-        for r in g.readings(&s.snvs, phase) {
-            out.push(cells(s, g, &r, &verdicts));
+        let ref_aa = aa_name(ref_aa_byte).to_owned();
+
+        for (members, excluded) in g.subsets(&s.snvs) {
+            let combined = g.with(&members);
+            let Some(comb_aa_byte) = translate(combined) else {
+                continue;
+            };
+            let Some(effect) = g.effect(&members) else {
+                continue;
+            };
+            let Some(reading) = format_reading(members.len(), g.codon, combined) else {
+                continue;
+            };
+            let pair_inputs: Vec<_> = members
+                .iter()
+                .map(|&m| {
+                    let v = &s.snvs[g.members[m].snv];
+                    (&v.gt_parsed, v.ps.as_deref())
+                })
+                .collect();
+            let Some(caller_phase) = format_caller_phase(&pair_inputs) else {
+                continue;
+            };
+            let (read_counts, reads_note) = read_cells(s, g, &members, reads.as_deref_mut(), skip)?;
+            let afs: Vec<Option<f64>> = members
+                .iter()
+                .map(|&m| s.snvs[g.members[m].snv].af)
+                .collect();
+            let (lowest_af, freq_tier) = frequency_cells(s, &afs);
+            let excluded_in_codon = excluded.map(|ex| ExcludedSnv {
+                variant: row_variant(s, g, ex),
+                gt: s.snvs[g.members[ex].snv].gt.clone(),
+            });
+
+            out.push(CodonRow {
+                sample: sample.to_owned(),
+                gene: g.gene.clone(),
+                transcript: g.transcript.clone(),
+                codon_pos: g.protein_position,
+                ref_codon: g.codon,
+                ref_aa: ref_aa.clone(),
+                variants: members.iter().map(|&m| row_variant(s, g, m)).collect(),
+                genotypes: members
+                    .iter()
+                    .map(|&m| s.snvs[g.members[m].snv].gt.clone())
+                    .collect(),
+                phase_sets: members
+                    .iter()
+                    .map(|&m| s.snvs[g.members[m].snv].ps.clone())
+                    .collect(),
+                caller_phase,
+                read_counts,
+                reads_note,
+                combined_codon: String::from_utf8_lossy(&combined).into_owned(),
+                combined_aa: aa_name(comb_aa_byte).to_owned(),
+                effect: Some(effect),
+                excluded_in_codon,
+                lowest_af,
+                freq_tier,
+                in_file_note: in_file.clone(),
+                status: Status::Conditional,
+                reading,
+            });
         }
     }
-    out
+    Ok(out)
 }
 
-fn write(path: &str, rows: &[[String; 18]], sample: &str) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("cannot write {path}: {e}");
-    let mut f = AtomicFile::create(path).map_err(fail)?;
-    writeln!(f, "{}\t{PROVENANCE_COLUMN}", COLUMNS.join("\t")).map_err(fail)?;
-    for r in rows {
-        writeln!(f, "{}\t{sample}", r.join("\t")).map_err(fail)?;
+fn write_atomic(path: &str, rows: Result<&[CodonRow], &str>) -> Result<(), String> {
+    let mut f = AtomicFile::create(path).map_err(|e| format!("{path}: {e}"))?;
+    match rows {
+        Ok(rows) => write_table(&mut f, rows),
+        Err(reason) => write_unavailable(&mut f, reason),
     }
-    f.commit().map_err(fail)
+    .map_err(|e| format!("{path}: {e}"))?;
+    f.commit().map_err(|e| format!("{path}: {e}"))
 }
 
-/// `og comphet codons ARGS`: the exit code; a refused command line is exit 2.
-/// A VCF without the CSQ fields this reads gives a note, no table and exit 0.
+/// `og comphet codons`.
 pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    const USAGE: &str = "usage: og comphet codons --vcf VEP_VCF --out OUT --evidence-sample SAMPLE \
+    const USAGE: &str = "usage: og comphet codons --vcf VCF --out OUT --evidence-sample SAMPLE \
                          [--bam BAM] [--skip SKIP]";
     let refuse = |err: &mut dyn Write, e: &str| {
         let _ = writeln!(err, "{USAGE}\nog: error: {e}");
@@ -218,15 +276,24 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if bam.is_some() == skip.is_some() {
         return refuse(err, "give --bam or --skip REASON");
     }
-    let run = || -> Result<Result<Vec<[String; 18]>, String>, String> {
+    if sample.trim().is_empty() || sample.chars().any(char::is_control) {
+        return refuse(err, "--evidence-sample must not contain control characters");
+    }
+    if skip.is_some_and(|s| s.chars().any(char::is_control)) {
+        return refuse(err, "--skip must not contain control characters");
+    }
+    let run = || -> Result<Result<Vec<CodonRow>, String>, String> {
         let input = og_io::open(vcf).map_err(|e| format!("{vcf}: {e}"))?;
-        let s = match scan(input).map_err(|e| format!("{vcf}: {e}"))? {
+        let s = match scan_sample(input, Some(sample)).map_err(|e| format!("{vcf}: {e}"))? {
             Ok(s) => s,
-            Err(why) => return Ok(Err(why)),
+            Err(why) => {
+                write_atomic(path, Err(&why))?;
+                return Ok(Err(why));
+            }
         };
         let mut reads = bam.map(|b| Reads::open(b, true)).transpose()?;
-        let rows = rows(&s, comphet::phase(pairs(&s), reads.as_mut(), skip)?);
-        write(path, &rows, sample)?;
+        let rows = build_rows(&s, sample, reads.as_mut(), skip)?;
+        write_atomic(path, Ok(&rows))?;
         Ok(Ok(rows))
     };
     let rows = match run() {
@@ -243,18 +310,18 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 2;
         }
     };
-    let changed = |phase: &str| {
-        rows.iter()
-            .filter(|r| r[12] == phase && r[10] != "as_alone")
-            .count()
-    };
+    let codons: BTreeSet<(&str, &str, u64)> = rows
+        .iter()
+        .map(|r| (r.gene.as_str(), r.transcript.as_str(), r.codon_pos))
+        .collect();
+    let not_read = rows.iter().filter(|r| r.status == Status::NotRead).count();
     let tail = skip.map_or(String::new(), |s| format!(" ({s})"));
     match writeln!(
         out,
-        "SNVs that share a codon: {} codons; {} read differently together, {} would if on one copy (phase unknown){tail}",
+        "SNVs that share a codon: {} codons ({} rows; {} not read){tail}",
+        codons.len(),
         rows.len(),
-        changed("cis"),
-        changed("unknown"),
+        not_read,
     ) {
         Ok(()) => 0,
         Err(e) => {

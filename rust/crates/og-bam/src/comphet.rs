@@ -235,6 +235,108 @@ pub struct Reads {
     bam: Bam,
     join_mates: bool,
     cache: HashMap<Var, Fragments>,
+    codon_cache: HashMap<Var, Fragments>,
+}
+
+/// What a read shows at an SNV site for the same-codon fragment path,
+/// keeping high-quality third alleles and spanning deletions visible so
+/// overlapping proper-pair mates that disagree are dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodonSeen {
+    Ref,
+    Alt,
+    Other,
+}
+
+fn codon_snv_allele(
+    r: &impl crate::reads::ReadView,
+    pos0: i64,
+    ref_b: u8,
+    alt_b: u8,
+) -> Option<CodonSeen> {
+    if r.seq_len() == 0 {
+        return None;
+    }
+    let (mut rp, mut q) = (r.pos(), 0usize);
+    for (code, len) in crate::reads::ops(r.raw_cigar()) {
+        if rp > pos0 {
+            break;
+        }
+        let n = usize::try_from(len).ok()?;
+        match code {
+            crate::reads::op::M | crate::reads::op::EQ | crate::reads::op::DIFF => {
+                if pos0 >= rp && pos0 < rp + len {
+                    let i = q + usize::try_from(pos0 - rp).ok()?;
+                    let qual = r.base_quality(i)?;
+                    if qual < MIN_BASEQ {
+                        return None;
+                    }
+                    let b = r.base(i)?.to_ascii_uppercase();
+                    return if b == alt_b {
+                        Some(CodonSeen::Alt)
+                    } else if b == ref_b {
+                        Some(CodonSeen::Ref)
+                    } else {
+                        Some(CodonSeen::Other)
+                    };
+                }
+                rp += len;
+                q += n;
+            }
+            crate::reads::op::DEL => {
+                if pos0 >= rp && pos0 < rp + len {
+                    return Some(CodonSeen::Other);
+                }
+                rp += len;
+            }
+            crate::reads::op::INS | crate::reads::op::SOFT => q += n,
+            crate::reads::op::SKIP => rp += len,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn codon_site_alleles<R: crate::reads::ReadView>(
+    reads: impl IntoIterator<Item = Result<R, String>>,
+    pos0: i64,
+    ref_b: u8,
+    alt_b: u8,
+    join_mates: bool,
+) -> Result<Fragments, String> {
+    let mut seen: FxHashMap<(Vec<u8>, bool), CodonSeen> = FxHashMap::default();
+    let mut bad = Vec::new();
+    for r in reads {
+        let r = r?;
+        if !Filter::PHASE.keeps(&r) {
+            continue;
+        }
+        let Some(a) = codon_snv_allele(&r, pos0, ref_b, alt_b) else {
+            continue;
+        };
+        let joined = join_mates && r.flags() & (PAIRED | PROPER_PAIR) == PAIRED | PROPER_PAIR;
+        let key = (
+            r.qname().to_vec(),
+            !joined && r.has(crate::reads::flag::READ1),
+        );
+        if seen
+            .insert(key.clone(), a)
+            .is_some_and(|before| before != a)
+        {
+            bad.push(key);
+        }
+    }
+    for k in bad {
+        seen.remove(&k);
+    }
+    Ok(seen
+        .into_iter()
+        .filter_map(|(k, v)| match v {
+            CodonSeen::Ref => Some((k, Seen::Ref)),
+            CodonSeen::Alt => Some((k, Seen::Alt)),
+            CodonSeen::Other => None,
+        })
+        .collect())
 }
 
 impl Reads {
@@ -243,6 +345,7 @@ impl Reads {
             bam: Bam::open(Path::new(path)).map_err(|e| format!("{path}: {e}"))?,
             join_mates,
             cache: HashMap::new(),
+            codon_cache: HashMap::new(),
         })
     }
 
@@ -278,6 +381,63 @@ impl Reads {
             self.cache.insert(var.clone(), got);
         }
         Ok(&self.cache[var])
+    }
+
+    fn codon_at(&mut self, var: &Var) -> Result<&Fragments, String> {
+        if !self.codon_cache.contains_key(var) {
+            let (chrom, pos, reference, alt) = var;
+            let contig = self
+                .contig(chrom)
+                .ok_or_else(|| format!("the BAM has no contig {chrom}"))?;
+            let site = Site::new(pos - 1, reference, alt);
+            let (lo, hi) = site.window();
+            if lo < 0 {
+                return Err(format!("start out of range ({lo})"));
+            }
+            let (ref_b, alt_b) = match (reference.as_bytes(), alt.as_bytes()) {
+                ([r], [a]) => (r.to_ascii_uppercase(), a.to_ascii_uppercase()),
+                _ => return Err(format!("not an SNV: {reference}>{alt}")),
+            };
+            let join = self.join_mates;
+            let reads = self
+                .bam
+                .fetch(&contig, lo, hi)
+                .map_err(|e| format!("{contig}:{lo}-{hi}: {e}"))?
+                .map(|r| r.map_err(|e| format!("{contig}:{lo}-{hi}: {e}")));
+            let got = codon_site_alleles(reads, pos - 1, ref_b, alt_b, join)?;
+            self.codon_cache.insert(var.clone(), got);
+        }
+        Ok(&self.codon_cache[var])
+    }
+
+    /// Count fragments carrying an identifiable reference or listed alternate
+    /// allele at both positions: `(both, first_only, second_only, neither)`.
+    /// Overlapping proper-pair mates disagreeing with a high-quality third
+    /// allele or deletion are excluded before counting.
+    /// Returns `Ok(None)` when the BAM has no contig for `v1` or `v2` or they
+    /// lie on different contigs.
+    pub(crate) fn pair_quad(
+        &mut self,
+        v1: &Var,
+        v2: &Var,
+    ) -> Result<Option<(u64, u64, u64, u64)>, String> {
+        if v1.0 != v2.0 || self.contig(&v1.0).is_none() {
+            return Ok(None);
+        }
+        let a1 = self.codon_at(v1)?.clone();
+        let a2 = self.codon_at(v2)?;
+        let (mut both, mut first_only, mut second_only, mut neither) = (0u64, 0, 0, 0);
+        for (k, &s1) in &a1 {
+            if let Some(&s2) = a2.get(k) {
+                match (s1, s2) {
+                    (Seen::Alt, Seen::Alt) => both += 1,
+                    (Seen::Alt, Seen::Ref) => first_only += 1,
+                    (Seen::Ref, Seen::Alt) => second_only += 1,
+                    (Seen::Ref, Seen::Ref) => neither += 1,
+                }
+            }
+        }
+        Ok(Some((both, first_only, second_only, neither)))
     }
 }
 

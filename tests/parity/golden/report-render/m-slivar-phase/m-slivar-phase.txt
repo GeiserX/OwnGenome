@@ -118,6 +118,7 @@
   Phase from the reads: 2.5 trans, 1 cis, 1 unknown of 26 pairs
     ... 2.5 more in the pairs table
   (A pair can hit both copies of the gene only in trans. cis: one copy carries both variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or long reads can phase it. Every pair: slivar/<sample>_compound_het_pairs.tsv)
+  Same-codon table not available for this result.
 
 ## SV Consensus Merge
 ---

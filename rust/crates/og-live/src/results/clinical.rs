@@ -191,6 +191,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             }
             if get(d, "same_codon").is_some() {
                 out.lines.extend(comphet::codon_text(&D::of(&sec))?);
+            } else if matches!(
+                sec.state,
+                og_render::model::State::Ok | og_render::model::State::Stale
+            ) {
+                out.lines.push(format!("  {}", comphet::SAME_CODON_MISSING));
             }
         }
         "exomiser" => {

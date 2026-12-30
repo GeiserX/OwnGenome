@@ -23,6 +23,7 @@
 ## Variant Prioritization (slivar)
 ---
   Prioritized variants: 1
+  Same-codon table not available for this result.
 
 ################################################################################
 #  3. CARRIER: What could I pass on to a child?
