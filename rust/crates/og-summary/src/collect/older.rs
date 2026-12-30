@@ -194,6 +194,7 @@ const PARTS: [(&str, &[Part]); 29] = [
         &[
             (OWN, "{dir}/{s}_compound_hets.tsv"),
             (OWN, "{dir}/{s}_compound_het_pairs.tsv"),
+            (OWN, "{dir}/{s}_same_codon.tsv"),
         ],
     ),
     // How many SVs got no class comes from its status file. A run without that
@@ -1267,6 +1268,12 @@ mod tests {
                 d.put(&format!("S/{f}"), &plain);
             }
         }
+        let same_codon = format!(
+            "{}\n{}\nS\tGENEX\tENST00000000001\t141\tCGT\tArg\tchr1:1001 C>T + chr1:1003 T>A\t0/1 + 0/1\t. + .\tunphased\t10/0/0/10\t.\tTGA\tstop\tstop_gained\t.\t0.0001\trare\t.\tconditional\tApplying only these two substitutions to the reference codon gives TGA (stop) from CGT (Arg).\n",
+            og_vcf::codon::LIMIT_COMMENT,
+            og_vcf::codon::COLUMNS.join("\t"),
+        );
+        d.put("S/slivar/S_same_codon.tsv", same_codon);
         status(&d, "");
         let mut files = tree(&d.0.join("S"));
         files.retain(|f| !f.starts_with("logs/") && f != "run_manifest.tsv");

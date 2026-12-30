@@ -18,11 +18,12 @@
 # in <sample>_compound_het_pairs.tsv and the PHASE column of the per-variant
 # table. Without the BAM every pair is unknown.
 #
-# VEP reads each record alone. og comphet codons lists the codons that hold two
-# or more SNVs and what they give together on one copy (a stop neither gives
-# alone, no stop, another amino acid), phased the same way, in
-# <sample>_same_codon.tsv. It reads the whole input VCF, not the tiers: the
-# partner of a rare SNV can be common or synonymous.
+# VEP reads each record alone. og comphet codons lists codons that hold two or
+# more SNVs and calculates what applying only those substitutions to the
+# reference codon would spell, beside raw genotypes, per-pair caller GT/PS
+# phase, and fragment counts, in <sample>_same_codon.tsv. It reads the whole
+# input VCF, not the tiers: the partner of a rare SNV can be common or
+# synonymous.
 #
 # Input: vcfanno-enriched VCF (step 30) or VEP-annotated VCF (step 13), and
 #   aligned/<sample>_sorted.bam (ALIGN_DIR) with its .bai for the phase
@@ -49,12 +50,15 @@ VEP_VCF="${SAMPLE_DIR}/vep/${SAMPLE}_vep.vcf"
 CONSTRAINT_TSV="${GENOME_DIR}/annotations/gnomad_v4.1_constraint.tsv"
 
 mkdir -p "$OUTDIR"
-# The report reads the summary; a failed run must not leave an older one behind.
-rm -f "${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
 
 # shellcheck source=lib/clinical-input.sh
 . "$(dirname "$0")/lib/clinical-input.sh"
-select_clinical_input filters
+if ! select_clinical_input filters; then
+  # Required input missing or empty: withdraw the older summary so reports do
+  # not read it as current (tests/test_clinical_input.sh).
+  rm -f "${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
+  exit 1
+fi
 HAS_VCFANNO=0
 if [ "$INPUT" = "$ANNOTATED_VCF" ]; then HAS_VCFANNO=1; fi
 
@@ -417,10 +421,36 @@ rm -f "${CLINVAR_UNRANKED:?}"
 # Merge all tiers into a single prioritized VCF
 echo ""
 echo "  Merging filter tiers into prioritized VCF..."
+# Stage all step-31 outputs as .part files first. On any failure before the
+# final swap, remove only .part files so prior outputs and any recovery copy
+# (<sample>_same_codon.tsv.prev) stay intact.
+PRIORITIZED_VCF="${OUTDIR}/${SAMPLE}_prioritized.vcf.gz"
+PRIORITIZED_PART="${OUTDIR}/${SAMPLE}_prioritized.part.vcf.gz"
+COMPHET_VCF="${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz"
+COMPHET_VCF_PART="${OUTDIR}/${SAMPLE}_compound_hets.part.vcf.gz"
+COMPHET_TSV="${OUTDIR}/${SAMPLE}_compound_hets.tsv"
+COMPHET_PAIRS_TSV="${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv"
+CODON_TSV="${OUTDIR}/${SAMPLE}_same_codon.tsv"
+CODON_PREV="${OUTDIR}/${SAMPLE}_same_codon.tsv.prev"
+CODON_REPLACED="${OUTDIR}/${SAMPLE}_same_codon.tsv.replaced"
+SUMMARY_TSV="${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
+COMPHET_PED="${OUTDIR}/${SAMPLE}.ped"
+
+_cleanup_stage_parts() {
+  rm -f \
+    "$PRIORITIZED_PART" "${PRIORITIZED_PART}.tbi" \
+    "$COMPHET_VCF_PART" \
+    "${COMPHET_TSV}.part" "${COMPHET_PAIRS_TSV}.part" "${COMPHET_TSV}.unphased" \
+    "${CODON_TSV}.part" \
+    "${SUMMARY_TSV}.part" "${SUMMARY_TSV}.raw" "${SUMMARY_TSV}.tmp" \
+    "${OUTDIR}/${SAMPLE}_variants_raw.tsv" "${OUTDIR}/${SAMPLE}_compound_hets_raw.tsv"
+}
+_cleanup_stage_parts
+
 # bcftools concat can produce no stream when every input has only a header.
 # The merge needs only tiers with records, or a header from the ranked VCF.
 # shellcheck disable=SC2016 # The inner bash expands its own arguments.
-run_in --cpus 2 --memory 4g \
+if ! run_in --cpus 2 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
   bash -e -o pipefail -c '
     ranked=$1
@@ -438,14 +468,17 @@ run_in --cpus 2 --memory 4g \
       bcftools view -h -Oz -o "$prioritized" "$ranked"
     fi
     bcftools index -f -t "$prioritized"
-  ' _ "$RANKED" "${S}/${SAMPLE}_prioritized.vcf.gz" \
+  ' _ "$RANKED" "${S}/${SAMPLE}_prioritized.part.vcf.gz" \
     "${S}/${SAMPLE}_rare_high.vcf.gz" "${S}/${SAMPLE}_rare_moderate_del.vcf.gz" \
-    "$FREQ_UNKNOWN_FILE" "$CLINVAR_FILE"
+    "$FREQ_UNKNOWN_FILE" "$CLINVAR_FILE"; then
+  _cleanup_stage_parts
+  exit 1
+fi
 
 PRIORITIZED_COUNT=$(run_in \
   --cpus 2 --memory 2g \
   "${BCFTOOLS_IMAGE}" \
-  bcftools view -H "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz" 2>/dev/null | wc -l || echo 0)
+  bcftools view -H "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.part.vcf.gz" 2>/dev/null | wc -l || echo 0)
 echo "  Total prioritized variants: ${PRIORITIZED_COUNT}"
 
 # Columns both TSVs end with: the frequency fields VEP wrote ('.' for a field
@@ -479,23 +512,15 @@ echo "[4/5] Detecting compound heterozygote candidates..."
 #     Limitation: slivar 0.3.4 deduplicates pairs by variant keys and sample,
 #     not by gene, so a pair in two overlapping genes (including an intronic
 #     overlap) keeps only the first gene's slivar_comphet annotation.
-COMPHET_VCF="${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz"
-COMPHET_TSV="${OUTDIR}/${SAMPLE}_compound_hets.tsv"
-COMPHET_PAIRS_TSV="${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv"
-CODON_TSV="${OUTDIR}/${SAMPLE}_same_codon.tsv"
-COMPHET_PED="${OUTDIR}/${SAMPLE}.ped"
-
 # Generate minimal PED file for single sample (no parents, unaffected)
 # Format: family_id sample_id father mother sex phenotype
 # slivar looks the sample up by its name in the VCF, which can differ from the folder's.
 VCF_SAMPLE=$(run_in --cpus 2 --memory 2g \
   "${BCFTOOLS_IMAGE}" \
-  bcftools query -l "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz" | awk 'NR == 1')
+  bcftools query -l "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.part.vcf.gz" | awk 'NR == 1')
 printf '%s\t%s\t0\t0\t0\t-9\n' "$VCF_SAMPLE" "$VCF_SAMPLE" > "$COMPHET_PED"
 
 COMPHET_LOG="${OUTDIR}/${SAMPLE}_compound_hets.log"
-# Remove stale outputs from a previous run so a failure cannot leave old results behind
-rm -f "$COMPHET_VCF" "$COMPHET_TSV" "$COMPHET_PAIRS_TSV" "${COMPHET_TSV}.unphased" "$CODON_TSV"
 
 # A failure here (wrong image, slivar crash, broken input) stops the step with
 # slivar's own error. It must never be reported as "no candidates found".
@@ -504,16 +529,16 @@ if ! run_in --cpus 2 --memory 4g \
   slivar compound-hets \
     --allow-non-trios \
     --skip intergenic_region,upstream_gene,downstream_gene \
-    --vcf "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz" \
+    --vcf "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.part.vcf.gz" \
     --ped "/genome/${SAMPLE}/slivar/${SAMPLE}.ped" \
   2>"$COMPHET_LOG" | \
   run_in -i    --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
-    bcftools view -Oz -o "/genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.vcf.gz"; then
+    bcftools view -Oz -o "/genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.part.vcf.gz"; then
   echo "ERROR: slivar compound-hets failed (image: ${SLIVAR_IMAGE})." >&2
   echo "  Output of the failed command (also in ${COMPHET_LOG}):" >&2
   sed 's/^/    /' "$COMPHET_LOG" >&2 || true
-  rm -f "$COMPHET_VCF"
+  _cleanup_stage_parts
   exit 1
 fi
 
@@ -527,13 +552,13 @@ COMPHET_GENES=0
 COMPHET_RECORDS=$(run_in \
   --cpus 2 --memory 2g \
   "${BCFTOOLS_IMAGE}" \
-  bcftools view -H "/genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.vcf.gz" | wc -l | tr -d ' ')
+  bcftools view -H "/genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.part.vcf.gz" | wc -l | tr -d ' ')
 if [ "$COMPHET_RECORDS" -gt 0 ]; then
   COMPHET_STATS=$(run_in \
     --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
     bash -o pipefail -c "bcftools query -f '%INFO/slivar_comphet\n' \
-      /genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.vcf.gz \
+      /genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.part.vcf.gz \
     | tr ',' '\n' \
     | awk -F'/' '{pairs[\$3]=1; genes[\$2]=1} END{print length(pairs), length(genes)}'")
   COMPHET_PAIRS=$(echo "$COMPHET_STATS" | awk '{print $1}')
@@ -544,7 +569,7 @@ if [ "$COMPHET_RECORDS" -gt 0 ]; then
   run_in --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
     bash -o pipefail -c "bcftools +split-vep \
-        /genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.vcf.gz \
+        /genome/${SAMPLE}/slivar/${SAMPLE}_compound_hets.part.vcf.gz \
         -f '%SYMBOL\t%CHROM\t%POS\t%REF\t%ALT\t%IMPACT\t%Consequence[\t%GT]${EXTRA_FMT}\n' \
         -s worst -d \
       | sort -t\$'\t' -k1,1 -k2,2V -k3,3n \
@@ -570,35 +595,35 @@ fi
 # verdict and the read counts; the per-variant table gets a PHASE column after
 # GT. og reads the BAM itself and writes relative paths from OUTDIR.
 BAM="${SAMPLE_DIR}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam"
+HAS_BAM=0
 if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
+  HAS_BAM=1
   PHASE_ARGS=(--bam "$(cpath "$BAM")")
 else
   PHASE_ARGS=(--skip "no BAM (${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam with its .bai)")
 fi
 if ! run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "$PYPGX_IMAGE" \
-  /pgp-bin/og comphet phase --vcf "$(cpath "$COMPHET_VCF")" --out "${COMPHET_PAIRS_TSV##*/}.part" \
+  /pgp-bin/og comphet phase --vcf "$(cpath "$COMPHET_VCF_PART")" --out "${COMPHET_PAIRS_TSV##*/}.part" \
     --variants "$(cpath "${COMPHET_TSV}.unphased")" --variants-out "${COMPHET_TSV##*/}.part" \
     --evidence-sample "$SAMPLE" "${PHASE_ARGS[@]}"; then
   echo "ERROR: the phase of the compound-het pairs failed (og comphet phase)." >&2
-  echo "  Input: ${COMPHET_VCF} and ${PHASE_ARGS[*]}; would write ${COMPHET_PAIRS_TSV} and ${COMPHET_TSV}." >&2
-  rm -f "${COMPHET_PAIRS_TSV}.part" "${COMPHET_TSV}.part"
+  echo "  Input: ${COMPHET_VCF_PART} and ${PHASE_ARGS[*]}; would write ${COMPHET_PAIRS_TSV} and ${COMPHET_TSV}." >&2
+  _cleanup_stage_parts
   exit 1
 fi
-mv "${COMPHET_PAIRS_TSV}.part" "$COMPHET_PAIRS_TSV"
-mv "${COMPHET_TSV}.part" "$COMPHET_TSV"
-rm -f "${COMPHET_TSV}.unphased"
-PHASE_TRANS=$(awk -F'\t' 'NR > 1 && $10 == "trans"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
-PHASE_CIS=$(awk -F'\t' 'NR > 1 && $10 == "cis"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
-PHASE_UNKNOWN=$(awk -F'\t' 'NR > 1 && $10 == "unknown"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
 
 # The SNVs that share a codon, read together (og comphet codons). A VCF whose
-# CSQ has no Codons field gives a note and no table.
+# CSQ has no Codons field gives a note and a file that says so.
+if [ "$HAS_BAM" -eq 0 ]; then
+  echo "NOTE: no BAM was given for step 31, so ${SAMPLE}_same_codon.tsv will contain no read counts and will replace any earlier codon table when published."
+fi
 echo "  Reading the SNVs that share a codon together..."
 if ! run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "$PYPGX_IMAGE" \
-  /pgp-bin/og comphet codons --vcf "$CONTAINER_INPUT" --out "${CODON_TSV##*/}" \
+  /pgp-bin/og comphet codons --vcf "$CONTAINER_INPUT" --out "${CODON_TSV##*/}.part" \
     --evidence-sample "$SAMPLE" "${PHASE_ARGS[@]}"; then
   echo "ERROR: the SNVs that share a codon could not be read together (og comphet codons)." >&2
   echo "  Input: ${INPUT} and ${PHASE_ARGS[*]}; would write ${CODON_TSV}." >&2
+  _cleanup_stage_parts
   exit 1
 fi
 
@@ -606,18 +631,16 @@ fi
 echo ""
 echo "[5/5] Generating summary with gene constraint annotations..."
 
-SUMMARY_TSV="${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
-
-# Extract variant info from prioritized VCF into a TSV
+# Extract variant info from staged prioritized VCF into a TSV
 if ! run_in --cpus 2 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c "bcftools +split-vep \
-    /genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz \
+    /genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.part.vcf.gz \
     -f '%CHROM\t%POS\t%REF\t%ALT\t%IMPACT\t%SYMBOL\t%Consequence\t%Existing_variation[\t%GT]${EXTRA_FMT}\n' \
     -s worst -d \
   > /genome/${SAMPLE}/slivar/${SAMPLE}_variants_raw.tsv"; then
-  echo "ERROR: Summary extraction from ${OUTDIR}/${SAMPLE}_prioritized.vcf.gz failed." >&2
-  rm -f "${OUTDIR}/${SAMPLE}_variants_raw.tsv"
+  echo "ERROR: Summary extraction from ${PRIORITIZED_PART} failed." >&2
+  _cleanup_stage_parts
   exit 1
 fi
 
@@ -631,15 +654,43 @@ fi
 } > "${SUMMARY_TSV}.raw"
 if [ -f "$CONSTRAINT_TSV" ]; then
   echo "  Joining with gnomAD gene constraint metrics..."
-  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${BCFTOOLS_IMAGE}" /pgp-bin/og table constraint-join \
-    --gene-col SYMBOL --constrained "$(cpath "$CONSTRAINT_TSV")" "$(cpath "${SUMMARY_TSV}.raw")" > "${SUMMARY_TSV}.tmp"
+  if ! run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${BCFTOOLS_IMAGE}" /pgp-bin/og table constraint-join \
+    --gene-col SYMBOL --constrained "$(cpath "$CONSTRAINT_TSV")" "$(cpath "${SUMMARY_TSV}.raw")" > "${SUMMARY_TSV}.part"; then
+    _cleanup_stage_parts
+    exit 1
+  fi
   rm -f "${SUMMARY_TSV:?}.raw"
 else
   echo "  Gene constraint file not found (optional): ${CONSTRAINT_TSV}"
   echo "  Generating summary without constraint annotations."
-  mv "${SUMMARY_TSV}.raw" "${SUMMARY_TSV}.tmp"
+  mv "${SUMMARY_TSV}.raw" "${SUMMARY_TSV}.part"
 fi
-mv "${SUMMARY_TSV}.tmp" "$SUMMARY_TSV"
+
+# Publish staged outputs: set aside the previous codon table out of reader
+# view before renaming other outputs (into .prev if no recovery copy exists,
+# else into .replaced so an existing .prev recovery copy is never clobbered),
+# rename main's outputs in main's order, rename the new codon table last, and
+# only then remove the recovery copies.
+if [ -f "$CODON_TSV" ]; then
+  if [ ! -e "$CODON_PREV" ]; then
+    mv "$CODON_TSV" "$CODON_PREV"
+  else
+    mv "$CODON_TSV" "$CODON_REPLACED"
+  fi
+fi
+mv "$PRIORITIZED_PART" "$PRIORITIZED_VCF"
+mv "${PRIORITIZED_PART}.tbi" "${PRIORITIZED_VCF}.tbi"
+mv "$COMPHET_VCF_PART" "$COMPHET_VCF"
+mv "${COMPHET_PAIRS_TSV}.part" "$COMPHET_PAIRS_TSV"
+mv "${COMPHET_TSV}.part" "$COMPHET_TSV"
+rm -f "${COMPHET_TSV}.unphased"
+mv "${SUMMARY_TSV}.part" "$SUMMARY_TSV"
+mv "${CODON_TSV}.part" "$CODON_TSV"
+rm -f "$CODON_PREV" "$CODON_REPLACED"
+
+PHASE_TRANS=$(awk -F'\t' 'NR > 1 && $10 == "trans"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
+PHASE_CIS=$(awk -F'\t' 'NR > 1 && $10 == "cis"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
+PHASE_UNKNOWN=$(awk -F'\t' 'NR > 1 && $10 == "unknown"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
 
 # Clean up intermediate files
 rm -f "${OUTDIR}/${SAMPLE}_variants_raw.tsv" "${OUTDIR}/${SAMPLE}_ranked.vcf.gz" "${OUTDIR}/${SAMPLE}_ranked.vcf.gz.tbi"
@@ -683,9 +734,7 @@ echo "    ${OUTDIR}/${SAMPLE}_prioritized.vcf.gz         (all prioritized varian
 echo "    ${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz       (compound het VCF)"
 echo "    ${OUTDIR}/${SAMPLE}_compound_hets.tsv           (compound het candidates, PHASE column)"
 echo "    ${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv      (each pair: cis, trans or unknown, with the reads)"
-if [ -f "$CODON_TSV" ]; then
 echo "    ${OUTDIR}/${SAMPLE}_same_codon.tsv              (SNVs that share a codon, read together)"
-fi
 echo "    ${OUTDIR}/${SAMPLE}_slivar_summary.tsv          (summary + gene constraint)"
 echo "    ${OUTDIR}/${SAMPLE}_rare_high.vcf.gz            (HIGH impact tier)"
 echo "    ${OUTDIR}/${SAMPLE}_rare_moderate_del.vcf.gz    (MODERATE + deleterious)"

@@ -67,97 +67,86 @@ pub fn phase_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
-/// What an effect of `og comphet codons` means, against VEP's reading of each
-/// change alone.
-fn effect_words(effect: &str) -> &str {
-    match effect {
-        "stop_gained" => "new stop, which no change gives alone",
-        "stop_lost" => "stop lost, which no change does alone",
-        "stop_removed" => "no stop, though one change alone gives one",
-        "stop_loss_removed" => "stop kept, though one change alone loses it",
-        "other_amino_acid" => "another amino acid than either alone",
-        "amino_acid_restored" => "amino acid unchanged, though one alone changes it",
-        other => other,
-    }
+/// Introductory framing printed above same-codon rows in reports and live page.
+pub const SAME_CODON_INTRO: &str = "What the listed changes would spell together. These are calculations using the reference \
+    transcript. They do not establish which protein the person makes. Other changes in the \
+    codon or earlier in the transcript can alter the result.";
+
+/// Shown when a step 31 result exists without a same-codon table.
+pub const SAME_CODON_MISSING: &str = "Same-codon table not available for this result.";
+
+/// Whether the summary has a readable same-codon table (not absent and not unavailable).
+pub fn codons_read(d: &D<'_>) -> Result<bool, Malformed> {
+    Ok(d.has("same_codon") && !d.at("same_codon")?.flag("unavailable")?)
 }
 
-/// Whether the changes share a copy, and how sure that is.
-fn copies_words(x: &D<'_>) -> Result<&'static str, Malformed> {
-    let phase = x.s("phase")?;
-    Ok(match (phase.as_str(), x.s("copies")?.as_str()) {
-        ("cis", "every") => "every copy",
-        ("cis", _) => "one copy",
-        _ => "phase unknown",
-    })
-}
-
-fn frequency_words(x: &D<'_>) -> Result<&'static str, Malformed> {
-    Ok(match x.s("frequency")?.as_str() {
-        "rare" => "rare",
-        _ => "frequency unknown",
-    })
-}
-
-/// The gene, marked when the ACMG list holds it: that card reads each change
-/// alone, so it does not show the codon.
-fn codon_gene(x: &D<'_>) -> Result<String, Malformed> {
-    let listed = x.get("acmg_sf")?.is_some_and(|v| v.truthy());
-    let gene = x.s("gene")?;
-    Ok(if listed {
-        format!("{gene} (ACMG list)")
-    } else {
-        gene
-    })
-}
-
-/// The counts of the codons with several SNVs, as (label, value).
-fn codon_counts(d: &D<'_>) -> Result<[(&'static str, String); 3], Malformed> {
+/// The counts of the same-codon table, as (label, value), or why unavailable.
+fn codon_counts(d: &D<'_>) -> Result<Vec<(&'static str, String)>, Malformed> {
     let c = d.at("same_codon")?;
-    Ok([
+    if c.flag("unavailable")? {
+        return Ok(vec![(
+            "Codons with two or more changes",
+            format!("not available ({})", c.s("unavailable")?),
+        )]);
+    }
+    Ok(vec![
         ("Codons with two or more changes", count(&c, "codons")?),
+        ("Conditional readings shown", count(&c, "shown")?),
         (
-            "Read differently together / if on one copy (phase unknown)",
-            format!(
-                "{} / {}",
-                count(&c, "changed")?,
-                count(&c, "changed_if_cis")?
-            ),
+            "Not read (unsupported codon or shared base)",
+            count(&c, "not_read")?,
         ),
         (
-            "Of these common, not listed",
+            "Omitted because each change is common alone",
             d.s_or("same_codon_common", "0")?,
         ),
     ])
 }
 
-/// How many rows the summary left out, `None` for none.
+/// How many eligible rows the display cap left out, `None` for none.
 fn more_codons(d: &D<'_>) -> Result<Option<String>, Malformed> {
     let more = d.s_or("same_codon_more", "0")?;
     Ok((more != "0").then_some(more))
 }
 
-/// The codon lines of the text block.
+/// The codon lines of the text block and live card, without the caveat.
 pub fn codon_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     let mut out: Vec<String> = codon_counts(d)?
         .into_iter()
         .map(|(label, n)| format!("  {label}: {n}"))
         .collect();
-    for x in &list_or_empty(d, "same_codon_shown")? {
-        out.push(format!(
-            "    {} {}: {} (alone: {}); {}, {}; {}",
-            ljust(&codon_gene(x)?, 8),
-            x.s("protein")?,
-            effect_words(&x.s("effect")?),
-            x.s("alone")?,
-            copies_words(x)?,
-            frequency_words(x)?,
-            x.s("variants")?
-        ));
+    let shown = list_or_empty(d, "same_codon_shown")?;
+    if !shown.is_empty() {
+        out.push(format!("  {SAME_CODON_INTRO}"));
+        for x in &shown {
+            let excl = x.s_or("excluded", "")?;
+            let excl_part = if excl.is_empty() {
+                String::new()
+            } else {
+                format!(" Another change in this codon is not included here: {excl}.")
+            };
+            let note = x.s_or("in_file_note", "")?;
+            let note_part = if note.is_empty() {
+                String::new()
+            } else {
+                format!(" Note: {note}.")
+            };
+            out.push(format!(
+                "    {} · {} · codon {}: {} {}{excl_part} Genotypes: {}. Fragments (both/first/second/neither): {}.{note_part} Changes: {}.",
+                x.s("gene")?,
+                x.s("transcript")?,
+                x.s("codon_pos")?,
+                x.s("reading")?,
+                x.s("phase_words")?,
+                x.s("genotypes")?,
+                x.s("reads")?,
+                x.s("variants")?,
+            ));
+        }
     }
     if let Some(more) = more_codons(d)? {
         out.push(format!("    ... {more} more in the codon table"));
     }
-    out.push(format!("  ({SAME_CODON_NOTE})"));
     Ok(out)
 }
 
@@ -192,6 +181,11 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     if d.has("same_codon") {
         w.extend(codon_text(&d)?);
+        if codons_read(&d)? {
+            w.push(format!("  ({SAME_CODON_NOTE})"));
+        }
+    } else {
+        w.push(format!("  {SAME_CODON_MISSING}"));
     }
     w.push(String::new());
     Ok(w)
@@ -234,33 +228,53 @@ fn phase_html(d: &D<'_>) -> Result<Vec<Line>, Malformed> {
     Ok(out)
 }
 
-/// The codon lines of the card: the counts, then the codons.
+/// The codon lines of the card: the counts, intro, then the table.
 fn codon_html(d: &D<'_>) -> Result<Vec<Line>, Malformed> {
     let mut out: Vec<Line> = codon_counts(d)?
         .into_iter()
         .map(|(label, n)| Line::Stat(label.to_owned(), Inline::Text(n)))
         .collect();
+    let shown = list_or_empty(d, "same_codon_shown")?;
     let mut rows = Vec::new();
-    for x in &list_or_empty(d, "same_codon_shown")? {
+    for x in &shown {
         let variants = x.at("variants")?;
+        let excl = x.s_or("excluded", "")?;
+        let note = x.s_or("in_file_note", "")?;
+        let mut calc = x.s("reading")?;
+        if !excl.is_empty() {
+            calc.push_str(&format!(
+                " Another change in this codon is not included here: {excl}."
+            ));
+        }
+        if !note.is_empty() {
+            calc.push_str(&format!(" Note: {note}."));
+        }
         rows.push(vec![
-            Cell::Text(codon_gene(x)?),
             Cell::Text(format!(
-                "{}: {}",
-                x.s("protein")?,
-                effect_words(&x.s("effect")?)
+                "{} · {} · codon {}",
+                x.s("gene")?,
+                x.s("transcript")?,
+                x.s("codon_pos")?,
             )),
-            Cell::Text(x.s("alone")?),
-            Cell::Text(format!("{}, {}", copies_words(x)?, frequency_words(x)?)),
+            Cell::Text(calc),
+            Cell::Text(format!("{} ({})", x.s("phase_words")?, x.s("genotypes")?)),
+            Cell::Text(x.s("reads")?),
             Cell::Text(variants.text()?),
             viewer_of(&locus_text(&variants)?)?,
         ]);
     }
     if !rows.is_empty() {
+        out.push(Line::Note(SAME_CODON_INTRO.to_owned()));
         out.push(Line::Table(Table {
-            head: ["Gene", "Read together", "Each alone", "Where", "Changes"]
-                .map(str::to_owned)
-                .to_vec(),
+            head: [
+                "Gene and codon",
+                "Reference calculation",
+                "Genotypes and caller phase",
+                "Fragments (both/1st/2nd/neither)",
+                "Changes",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             rows,
             viewer: true,
             layout: Layout::Indented,
@@ -306,7 +320,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     if d.has("same_codon") {
         body.extend(codon_html(&d)?);
-        caveats.push(SAME_CODON_NOTE);
+        if codons_read(&d)? {
+            caveats.push(SAME_CODON_NOTE);
+        }
+    } else {
+        body.push(Line::Note(SAME_CODON_MISSING.to_owned()));
     }
     let card = html::card(
         &sec,

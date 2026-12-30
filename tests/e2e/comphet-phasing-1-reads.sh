@@ -122,13 +122,15 @@ check_eq "COMPHET_PHASE without a BAM: every pair unknown, with the reason" \
   "unknown|no BAM for this sample in the samplesheet"
 
 # --- the SNVs that share a codon: step 31 and Nextflow CODON_PHASE ------------
-# The fixture's CSQ has no Codons field, as a VEP output made without it.
-check "step 31 on CHPH: no Codons in the CSQ, so a notice" has 'NOTE: SNVs that share a codon were not read together: no Codons' "$LOG"
-check_eq "step 31 on CHPH: and no table" "$(ls "${GENOME_DIR}/CHPH/slivar/" 2>/dev/null | grep -c same_codon)" 0
+# The fixture's CSQ has neither a Codons nor a Protein_position field, as a VEP
+# output made without them.
+check "step 31 on CHPH: no Codons in the CSQ, so a notice" has 'NOTE: SNVs that share a codon were not read together: no Codons, Protein_position in the CSQ' "$LOG"
+check_eq "step 31 on CHPH: and a table that says so, with no row" \
+  "$(cut -f 1 "${GENOME_DIR}/CHPH/slivar/CHPH_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons, Protein_position in the CSQ\nSAMPLE'
 
 # CODN: CGT (Arg) at 1001 to 1003 with C>T (Cys alone) and T>A (Arg alone), and the
-# same at 3001 to 3003: TGA, a stop, where one copy has both. The reads show both
-# on one copy at 1001 and one on each copy at 3001. Only the first is a stop.
+# same at 3001 to 3003. Both emit the reference calculation TGA (stop); GENEX has
+# 10/0/0/10 fragment counts and GENEY has 0/10/10/0.
 C="${GENOME_DIR}/CODN"
 rm -rf "$C"
 mkdir -p "${C}/vep" "${C}/aligned"
@@ -160,34 +162,69 @@ OG_CLINICAL_INPUT=vep run_step 31-slivar.sh CODN
 check_step_exit 31-slivar.sh
 T="${C}/slivar/CODN_same_codon.tsv"
 cat "$T" 2>/dev/null
-# codon FILE GENE: "CODON_TOGETHER PROTEIN_TOGETHER EFFECT PHASE CIS_READS TRANS_READS" of the gene's codon.
-codon() { awk -F'\t' -v g="$2" '$1 == g {print $9, $10, $11, $13, $14, $15}' "$1" 2>/dev/null; }
-check_eq "step 31: GENEX (both SNVs on one copy) is a stop neither gives alone" "$(codon "$T" GENEX)" "TGA p.Arg141Ter stop_gained cis 20 0"
-check_eq "step 31: GENEY (one SNV on each copy) is not" "$(codon "$T" GENEY)" ". . as_alone trans 0 20"
+# codon FILE GENE: "COMBINED_CODON COMBINED_AA EFFECT CALLER_PHASE READ_COUNTS STATUS" of the gene's codon.
+codon() { awk -F'\t' -v g="$2" '$2 == g {print $13, $14, $15, $10, $11, $20}' "$1" 2>/dev/null; }
+EXPECTED_CODON_CASES=8
+RAN_CODON_CASES=0
+check_eq "step 31: GENEX has reference calculation TGA (stop) with 10/0/0/10 fragment counts" "$(codon "$T" GENEX)" "TGA stop stop_gained unphased 10/0/0/10 conditional"
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
+check_eq "step 31: GENEY has reference calculation TGA (stop) with 0/10/10/0 fragment counts" "$(codon "$T" GENEY)" "TGA stop stop_gained unphased 0/10/10/0 conditional"
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
 
 bgzip -c "${C}/vep/CODN_vep.vcf" > "${CASE_TMP}/CODN.vcf.gz" 2>/dev/null || gzip -c "${C}/vep/CODN_vep.vcf" > "${CASE_TMP}/CODN.vcf.gz"
 B="${C}/aligned/CODN_sorted.bam"
 cat > "${NP}/main.nf" <<NF
 include { CODON_PHASE } from '${REPO}/modules/local/slivar/main'
+include { codon_phase_inputs } from '${REPO}/workflows/annotation'
 
 workflow {
-    CODON_PHASE(channel.of(
-        [[id: 'CODN'], file('${CASE_TMP}/CODN.vcf.gz'), file('${B}'), file('${B}.bai')],
-        [[id: 'NOBAM'], file('${CASE_TMP}/CODN.vcf.gz'), [], []],
-        [[id: 'NOCODONS'], file('${V}'), [], []]))
+    ch_vcf = channel.of(
+        [[id: 'CODN'], file('${CASE_TMP}/CODN.vcf.gz'), []],
+        [[id: 'NOBAM'], file('${CASE_TMP}/CODN.vcf.gz'), []],
+        [[id: 'NOCODONS'], file('${V}'), []]
+    )
+    ch_bam = channel.of(
+        [[id: 'CODN'], file('${B}'), file('${B}.bai')]
+    )
+    CODON_PHASE(codon_phase_inputs(ch_vcf, ch_bam))
 }
 NF
+# The table of an earlier run of that sample, which this run has to replace.
+mkdir -p "${O}/results/NOCODONS/slivar"
+cp "$T" "${O}/results/NOCODONS/slivar/NOCODONS_same_codon.tsv"
 echo "+ nextflow run (CODON_PHASE on CODN, without the BAM, and without Codons)"
 (
   cd "$CASE_TMP" && nextflow run "${NP}/main.nf" -ansi-log false \
     -c "${REPO}/conf/containers.config" -work-dir "${CASE_TMP}/work"
 ) 2>&1 | tee "$STEP_LOG"
 check_eq "nextflow run of CODON_PHASE exits 0" "${PIPESTATUS[0]}" 0
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
 check "CODON_PHASE writes the table step 31 writes, byte for byte" \
   cmp -s "$T" "${O}/results/CODN/slivar/CODN_same_codon.tsv"
-check_eq "CODON_PHASE without a BAM: a stop only if on one copy, with the reason" \
-  "$(awk -F'\t' 'NR > 1 {print $11 "|" $13 "|" $16}' "${O}/results/NOBAM/slivar/NOBAM_same_codon.tsv" 2>/dev/null | sort -u)" \
-  "stop_gained|unknown|no BAM for this sample in the samplesheet"
-check_eq "CODON_PHASE without Codons in the CSQ: no table" "$(ls "${O}/results/NOCODONS/slivar" 2>/dev/null | wc -l | tr -d ' ')" 0
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
+check_eq "CODON_PHASE without a BAM writes '.' read counts with skip reason" \
+  "$(awk -F'\t' 'NR > 2 {print $11 "|" $12 "|" $15 "|" $20}' "${O}/results/NOBAM/slivar/NOBAM_same_codon.tsv" 2>/dev/null | sort -u)" \
+  ".|no BAM for this sample in the samplesheet|stop_gained|conditional"
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
+check "Nextflow fresh run prints the no-BAM warning for NOBAM" \
+  grep -Fq "Sample 'NOBAM': no BAM was given, so NOBAM_same_codon.tsv will contain no read counts and will replace any earlier codon table when published." "$STEP_LOG"
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
+check_eq "CODON_PHASE without Codons in the CSQ replaces the earlier table with #unavailable" \
+  "$(cut -f 1 "${O}/results/NOCODONS/slivar/NOCODONS_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons, Protein_position in the CSQ\nSAMPLE'
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
+
+# Resumed Nextflow run must still show the workflow-level no-BAM warning.
+RESUME_LOG="${CASE_TMP}/nextflow-resume.log"
+(
+  cd "$CASE_TMP" && nextflow run "${NP}/main.nf" -resume -ansi-log false \
+    -c "${REPO}/conf/containers.config" -work-dir "${CASE_TMP}/work"
+) 2>&1 | tee "$RESUME_LOG"
+check_eq "nextflow -resume of CODON_PHASE exits 0" "${PIPESTATUS[0]}" 0
+check "Nextflow -resume run still prints the no-BAM warning for NOBAM" \
+  grep -Fq "Sample 'NOBAM': no BAM was given, so NOBAM_same_codon.tsv will contain no read counts and will replace any earlier codon table when published." "$RESUME_LOG"
+RAN_CODON_CASES=$((RAN_CODON_CASES + 1))
+
+echo "codon e2e cases: expected ${EXPECTED_CODON_CASES}, ran ${RAN_CODON_CASES}"
+check_eq "all expected codon e2e cases ran" "$RAN_CODON_CASES" "$EXPECTED_CODON_CASES"
 
 finish

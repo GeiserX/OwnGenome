@@ -100,22 +100,29 @@ VEP annotates each record alone, against the reference codon. When two SNVs of o
 | `amino_acid_restored` | The reference amino acid, though one SNV alone changes it |
 | `as_alone` | What one of the SNVs gives alone, or, in trans, no shared codon at all |
 
-For example, `CGT` (Arg) with `C>T` in its first base reads as Cys and with `T>A` in its third base as Arg still; with both it is `TGA`, a stop. In gnomAD 2.1 about 60% of the SNV pairs within one codon gave a protein change that neither SNV gives alone, and a person had on average 55 altered codons, 4.4 stops that were none and 0.06 new stops (Wang et al., Nat Commun 2020, PMID 32461613).
+For example, `CGT` (Arg) with `C>T` in its first base reads as Cys and with `T>A` in its third base as Arg still; with both it is `TGA`, a stop. A stop ends the protein there and cuts it short, so a new one often breaks that copy of the gene. In gnomAD 2.1 about 60% of the SNV pairs within one codon gave a protein change that neither SNV gives alone, and a person had on average 55 altered codons, 4.4 stops that were none and 0.06 new stops (Wang et al., Nat Commun 2020, PMID 32461613).
 
-`og comphet codons` lists each codon with two or more called SNVs. It reads the whole annotated VCF, not the tiers above, because the partner of a rare SNV can be common or synonymous. Only calls with FILTER `PASS` or `.` count. The codon comes from VEP's `Codons` field, on the MANE Select transcript, else the canonical one, else any, as in tier 1; a codon split over two exons is read like any other. A homozygous or hemizygous SNV is on every copy, so it needs no reads. Two heterozygous SNVs are phased from the reads with the rules above. Without a verdict the row says `unknown`, and its codon holds only if the SNVs share a copy.
+The codon table reads the VEP VCF on the first MANE Select transcript for each gene, falling back to VEP Canonical, then any coding transcript. Each row gives a reference-transcript calculation for applying only the listed substitutions to that codon, beside raw genotypes, per-pair caller GT/PS phase, and fragment counts, without claiming which protein the person makes. A rerun without a BAM prints a notice before publishing, writes no read counts, and replaces any earlier codon table once published.
 
-The step writes `${SAMPLE}_same_codon.tsv`: GENE, TRANSCRIPT, TRANSCRIPT_SET, PROTEIN_POSITION, VARIANTS, GENOTYPES, CODON_REF, PROTEIN_ALONE (each SNV alone, in the order of VARIANTS), CODON_TOGETHER, PROTEIN_TOGETHER, EFFECT, COPIES (`one` or `every`), PHASE, CIS_READS, TRANS_READS, PHASE_NOTE, LOWEST_AF, FREQ_TIER. Codons are in the direction of the transcript. LOWEST_AF is the highest population frequency of the rarest SNV: a copy with all of them is at most as common. FREQ_TIER is `rare` when that is below 1%, `unknown` when an SNV has no frequency, else `common`; `none` when VEP wrote no frequency field. The last column, `PGP_READ_PHASE_V2`, holds the sample name, as in the pairs table.
+`og comphet codons` reads the whole annotated VCF (calls with FILTER `PASS` or `.`), not only the prioritized tiers above, because the partner of a rare SNV can be common or synonymous. A codon split over two exons is read from VEP's `Codons` field on either strand. No verdict is derived from genotypes, caller phase, or fragment counts; if facts disagree, all are shown side by side:
 
-The reports count these codons and list the first 20 that read differently and are not common, stops first. A row in trans is in the table only. A gene of the ACMG list is marked.
+- Two SNVs at distinct bases in a codon produce one conditional row. Three SNVs at distinct bases produce the triple row plus each pair row whose excluded third SNV is not called `1/1` or `1|1` (a lone `1` has unresolved copy count and does not suppress a pair row). Every kept pair row records the excluded third SNV and its genotype in `EXCLUDED_IN_CODON`.
+- Genotypes and caller `PS` phase sets are reported per pair (labelled `1+2`, `1+3`, `2+3` on triple rows). Phased genotypes without a shared `PS` report `No shared phase set is available for this pair.`, and incomplete genotypes never assert opposite copies.
+- Fragment counts (`both/first_only/second_only/neither`, labelled per pair on triple rows) include only fragments with an identifiable reference or listed alternate allele at both positions (`neither` means reference at both; duplicate, QC-failed, MAPQ < 20, baseQ < 20, disagreeing mates, and third alternate alleles are excluded). Zero qualifying fragments with a BAM writes `0/0/0/0`, distinct from `.` when no BAM was given.
+- Mitochondrial contigs (`M`, `MT`, `chrM`, `chrMT`), unsupported reference `TGA` codons where VEP does not annotate a stop, and codons where two or more SNVs share one genomic base (including 4 or more SNVs) emit one `not_read` row for the whole codon with empty amino-acid fields (`REF_AA` included) and no pair rows.
+- Any indel, multi-base substitution, or missing/partial allele in the same codon already present in the VEP VCF is recorded as a plain fact in `IN_FILE_NOTE`. Missing calls absent from the VEP VCF, other changes in the codon, nearby insertions or deletions, and earlier frameshifts in the gene are not checked.
 
-What it does not do:
+The step writes `${SAMPLE}_same_codon.tsv`, starting with the fixed limit header comment and 21 columns: `SAMPLE`, `GENE`, `TRANSCRIPT`, `CODON_POS`, `REF_CODON`, `REF_AA`, `VARIANTS`, `GENOTYPES`, `PHASE_SETS`, `CALLER_PHASE`, `READ_COUNTS`, `READS_NOTE`, `COMBINED_CODON`, `COMBINED_AA`, `EFFECT`, `EXCLUDED_IN_CODON`, `LOWEST_AF`, `FREQ_TIER`, `IN_FILE_NOTE`, `STATUS`, `READING`. `LOWEST_AF` is the lowest population frequency among the listed SNVs (`FREQ_TIER` is `rare` below 1%, `unknown` when an SNV has no frequency, `common` when each SNV is common alone, or `none` when VEP wrote no frequency field).
 
-- It changes no VEP annotation. Steps 6, 17, 23 and 30, the tiers above and the secondary findings still read each record alone, so a stop that `stop_removed` names still shows as HIGH there, and a `stop_gained` codon does not. Read this list beside them.
-- Indels are left out. Two frameshifts that restore the reading frame, or an indel next to an SNV, need the transcript's sequence, which the VCF does not hold.
-- Codons of the mitochondrial genome are left out (another genetic code). A changed start codon, or a natural stop that an SNV alone removes too, is `as_alone`: it is lost either way. A `TGA` that VEP reads as selenocysteine, not as the stop, is left out.
-- It does not grade the result. Look at the reads (the Viewer links) and confirm a finding with a clinical test. ClinVar, REVEL, AlphaMissense and CADD values of the single SNVs do not describe the codon with both.
+The HTML report, text report, and live page count distinct codons (`Codons with two or more changes`), displayed conditional rows (`Conditional readings shown`), `not_read` codons, and common non-stop rows omitted. Stop changes are listed first and never filtered by frequency; after 20 rows, only stop-gained or stop-lost rows stay listed and the rest are counted. When secondary findings are hidden, any codon matching an opted-out gene, span, or non-nuclear contig (across `GENE`, `VARIANTS`, and `EXCLUDED_IN_CODON`) is withheld whole from rows, counts, and notes. When a step 31 result exists without a codon table, reports and the live page show `Same-codon table not available for this result.`
 
-A VCF whose CSQ has no `Codons` field, as from a VEP run without it, gives a notice and no table. In a Nextflow run the `CODON_PHASE` process does the same on the VEP or vcfanno VCF and the sample's BAM, and `HTML_REPORT` gets the table.
+Limits:
+
+- It changes no VEP annotation, tier, clinical count, or secondary finding. Read this table beside those lists and confirm any row before use.
+- Missing calls, other changes in the codon, nearby insertions or deletions, and earlier frameshifts in the gene are not checked.
+- Genes that short reads map badly (HLA genes, mucins, near-identical gene families) can carry mapping artifacts; inspect the reads before trusting a row.
+
+A VCF whose CSQ has no `Codons` field writes `#unavailable: ` with the reason and the header, replacing any earlier table so reports show `not available (<reason>)`. In a Nextflow run, `CODON_PHASE` runs on the VEP or vcfanno VCF and the sample's BAM, emits a workflow-level warning whenever no BAM is given (on fresh and resumed runs), and passes the table to `HTML_REPORT`.
 
 ## Gene Constraint Enrichment
 
@@ -141,7 +148,7 @@ Variants in constrained genes are more likely to be pathogenic -- these genes ar
 | `slivar/${SAMPLE}_compound_hets.vcf.gz` | Compound het candidate variants (VCF) |
 | `slivar/${SAMPLE}_compound_hets.tsv` | Compound het candidates (human-readable TSV, with PHASE) |
 | `slivar/${SAMPLE}_compound_het_pairs.tsv` | Each compound-het pair: cis, trans or unknown, with the read counts |
-| `slivar/${SAMPLE}_same_codon.tsv` | Each codon with two or more SNVs: what they give together, and their phase |
+| `slivar/${SAMPLE}_same_codon.tsv` | Each codon with two or more single-base changes: reference-codon calculation beside raw genotypes, caller phase, and fragment counts |
 | `slivar/${SAMPLE}_rare_high.vcf.gz` | Tier 1: HIGH impact |
 | `slivar/${SAMPLE}_rare_moderate_del.vcf.gz` | Tier 2: MODERATE + deleterious |
 | `slivar/${SAMPLE}_freq_unknown.vcf.gz` | Tier 2b: HIGH or MODERATE, frequency unknown (when the VEP output has a frequency field) |
