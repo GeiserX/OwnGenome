@@ -13,6 +13,27 @@
 # R1 and R2 must hold the same number of records, or the step stops and keeps
 # no trimmed pair (READ_COUNT_CHECK=warn goes on with a warning). A pair kept
 # that way is judged again, by the setting of the run that reads it.
+trim_pair() {
+  run_in --cpus "${THREADS}" --memory 4g \
+  "${FASTP_IMAGE}" \
+  fastp \
+    -i "$1" \
+    -I "$2" \
+    -o "$3" \
+    -O "$4" \
+    --detect_adapter_for_pe \
+    --qualified_quality_phred 20 \
+    --cut_tail \
+    --cut_mean_quality 20 \
+    --length_required 36 \
+    -g \
+    -R "${SAMPLE}" \
+    -j "$5" \
+    -h "$6" \
+    -w "${THREADS}"
+}
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -114,23 +135,13 @@ COUNT_PIDS+=("$!")
 gzip -cdf "$R2" | awk "$FASTQ_RECORDS_AWK" > "${PART_DIR}/.R2.count" &
 COUNT_PIDS+=("$!")
 echo "Running fastp (adapter trimming + quality filtering)..."
-run_in --cpus "${THREADS}" --memory 4g \
-  "${FASTP_IMAGE}" \
-  fastp \
-    -i "/genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz" \
-    -I "/genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz" \
-    -o "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R1.fastq.gz" \
-    -O "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R2.fastq.gz" \
-    --detect_adapter_for_pe \
-    --qualified_quality_phred 20 \
-    --cut_tail \
-    --cut_mean_quality 20 \
-    --length_required 36 \
-    -g \
-    -R "${SAMPLE}" \
-    -j "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.json" \
-    -h "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.html" \
-    -w "${THREADS}"
+trim_pair \
+  "/genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz" \
+  "/genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz" \
+  "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R1.fastq.gz" \
+  "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_R2.fastq.gz" \
+  "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.json" \
+  "/genome/${SAMPLE}/fastq_trimmed.part/${SAMPLE}_fastp.html"
 
 for p in "${COUNT_PIDS[@]}"; do
   wait "$p" || { echo "ERROR: could not count the records of ${R1} and ${R2} (see the message above)" >&2; exit 1; }

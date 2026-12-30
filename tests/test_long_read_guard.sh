@@ -34,6 +34,7 @@ file=${*: -1}
 case "$1" in
   view) cat "${file}.header" ;;
   head) : ;;
+  faidx) cp "$4.fai" "$3" ;;
   quickcheck) [ ! -e "${file}.cut" ] || { echo "${file} was missing EOF block when one should be present." >&2; exit 16; } ;;
   *) echo "fake samtools: unexpected $*" >&2; exit 2 ;;
 esac
@@ -45,14 +46,14 @@ printf 'chr1\t248956422\t6\t60\t61\n' > "${WORK}/ref.fa.fai"
 # check NAME MODEL: `alignment` on NAME's header; sets RC and OUT
 check() {
   RC=0
-  OUT=$(PATH="${WORK}/bin:${PATH}" bash "$CHECKER" alignment "${WORK}/$1.bam" "${WORK}/ref.fa" "${WORK}/ref.fa.fai" "" "$2" 2>&1) || RC=$?
+  OUT=$(PATH="${WORK}/bin:${PATH}" bash "$CHECKER" "${3:-alignment}" "${WORK}/$1.bam" "${WORK}/ref.fa" "${WORK}/ref.fa.fai" "" "$2" 2>&1) || RC=$?
 }
 
 n=0
 while IFS=$'\t' read -r name want header; do
   case "$name" in \#*|case|"") continue ;; esac
   n=$((n + 1))
-  { printf '@SQ\tSN:chr1\tLN:248956422\n'; printf '%b' "$header"; } > "${WORK}/${name}.bam.header"
+  { printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n'; printf '%b' "$header" | sed '/^@HD/d'; } > "${WORK}/${name}.bam.header"
   check "$name" WGS
   if [ "$want" = - ]; then
     if [ "$RC" -eq 0 ]; then pass "${name}: short reads, called with the WGS model"
@@ -64,11 +65,21 @@ while IFS=$'\t' read -r name want header; do
   else
     fail "${name}: ${want} reads went to the WGS model (exit ${RC}): ${OUT}"
   fi
+  check "$name" "" classify
+  [ "$RC" -eq 0 ] && [ "$OUT" = match ] || fail "$name: classify with no model: $OUT"
   check "$name" ""
   if [ "$RC" -eq 0 ] && ! grep -q 'no duplicate marking' <<<"$OUT"; then pass "${name}: passes with no short-read model"
   else fail "${name}: with no short-read model: exit ${RC}, ${OUT}"; fi
 done < "$CASES"
 [ "$n" -ge 20 ] || fail "only ${n} cases read from ${CASES}"
+
+for sort in "" $'\tSO:queryname'; do
+  printf '@HD\tVN:1.6%s\n@SQ\tSN:chr1\tLN:248956422\n' "$sort" > "$WORK/unsorted.bam.header"
+  for mode in classify alignment; do
+    check unsorted WGS "$mode"
+    if [ "$RC" -eq 0 ] || [[ $OUT != *SO:coordinate* ]]; then fail "$mode accepted sort order: $sort"; fi
+  done
+done
 
 # --- a file samtools quickcheck refuses -------------------------------------------
 : > "${WORK}/illumina.bam.cut"
@@ -77,15 +88,39 @@ if [ "$RC" -ne 0 ] && grep -q 'samtools quickcheck' <<<"$OUT"; then pass "a BAM 
 else fail "a BAM cut short: exit ${RC}, ${OUT}"; fi
 rm -f "${WORK}/illumina.bam.cut"
 
+check_verdict() {
+  local expected=$1
+  printf '%b' "$2" > "$WORK/route.bam.header"
+  check route "" classify
+  if [ "$expected" = error ]; then
+    if [ "$RC" -eq 0 ]; then fail "classify accepted a broken header: $OUT"; fi
+  elif [ "$RC" -ne 0 ] || [[ $OUT != "$expected"* ]]; then fail "expected $expected, got $OUT"; fi
+}
+sq=$'@SQ\tSN:chr1\tLN:248956422\n'
+hd=$'@HD\tVN:1.6\tSO:coordinate\n'
+check_verdict match "$hd$sq"$'@PG\tID:markdup\n'
+check_verdict $'recover\tFirst difference: sequence 2' "$sq"$'@SQ\tSN:alt\tLN:7\n'
+check_verdict $'recover\tFirst difference: sequence 1' $'@SQ\tSN:1\tLN:248956422\n'
+check_verdict $'recover\tFirst difference: sequence 1' $'@SQ\tSN:chr1\tLN:7\n'
+check_verdict error "$hd$sq$sq"
+check_verdict error "$hd"$'@SQ\tSN:chr1\tLN:0\n'
+check_verdict error "$hd"$'@SQ\tSN:chr1\tLN:2\tM5:invalid\n'
+check_verdict error "$hd$sq"$'@RG\tID:a\tSM:one\n@RG\tID:b\tSM:two\n'
+check_verdict error "$hd$sq"$'@RG\tID:a\tLB:x\n@RG\tID:a\tLB:y\n'
+check_verdict error $'@SQ\tSN:chr1\tLN:7\n@RG\tID:a\tPL:ONT\n'
+check_verdict error "$hd"
+[ "$FAILS" -ne 0 ] || pass "checked reference differences, malformed headers and long-read recovery"
+
 # --- step 03: which model it names --------------------------------------------------
 # A fake docker logs the validator's arguments and then stops the step.
 cat > "${WORK}/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
-  if [ "${args[i]}" = alignment ]; then
-    printf '%s\n' "${args[@]:i + 5:1}" > "$FAKE_LOG"
-    [ $((${#args[@]} - i)) -ge 6 ] || echo "(no fifth argument)" > "$FAKE_LOG"
+  if (( i > 0 )) && [[ ${args[i-1]} == /pgp-input-validation.sh && ${args[i]} =~ ^(alignment|classify)$ ]]; then
+    (( i + 5 < ${#args[@]} )) || exit 7
+    [[ ${args[i]} != classify ]] || (( i + 6 < ${#args[@]} )) || exit 8
+    printf '%s|%s|%s\n' "${args[i]}" "${args[i+5]}" "${args[i+6]-}" > "$FAKE_LOG"
     exit 9
   fi
 done
@@ -107,7 +142,7 @@ for m in WGS WES ONT_R104 PACBIO; do
     bash "$STEP" s1 female 2>&1) || rc=$?
   case "$m" in WGS|WES) want=$m ;; *) want="" ;; esac
   if [ ! -s "${WORK}/args" ]; then fail "step 03 MODEL_TYPE=${m}: the header check did not run (exit ${rc}): ${out}"
-  elif [ "$(cat "${WORK}/args")" = "$want" ]; then pass "step 03 MODEL_TYPE=${m}: names '${want}' to the header check"
+  elif [ "$rc" = 9 ] && [ "$(cat "${WORK}/args")" = "classify|$want|$m" ]; then pass "step 03 MODEL_TYPE=${m}: names '${want}' to the header check"
   else fail "step 03 MODEL_TYPE=${m}: names '$(cat "${WORK}/args")' to the header check, want '${want}'"; fi
 done
 
