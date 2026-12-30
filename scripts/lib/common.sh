@@ -241,6 +241,16 @@ if [ -n "${GENOME_DIR:-}" ]; then
   REF_FASTA_C=${REF_FASTA_C%x}
 fi
 
+# A refget request gets only an empty private directory and a sequence digest.
+# Keep it separate from run_in so it cannot inherit sample or download mounts.
+fetch_cram_sequence() {
+  local dest=$1 digest=$2
+  [[ $digest =~ ^[a-f0-9]{32}$ && $CONTAINER_ENGINE = docker ]] || return 2
+  "$CONTAINER_ENGINE" run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$dest:/fetch" "$SAMTOOLS_HTTPS_IMAGE" htsfile --copy \
+    "https://www.ebi.ac.uk/ena/cram/md5/$digest" "/fetch/$digest"
+}
+
 # run_in [--net] [--root] [--rw DIR]... [docker run options] IMAGE [COMMAND...]
 #
 # `docker run --rm` with these defaults:

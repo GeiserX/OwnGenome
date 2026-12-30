@@ -49,6 +49,7 @@ pub mod lock;
 pub mod megane_kmers;
 pub mod plan;
 pub mod prune;
+pub mod realign;
 pub mod revel;
 pub mod strchive;
 pub mod unzip;

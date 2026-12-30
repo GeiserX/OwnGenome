@@ -435,11 +435,20 @@ check_alignment() {
   local input=$1 reference=$2 fai=$3 dict=$4 call_model=${5:-}
   # The header of a file cut short is whole, so every check below would pass
   # and the callers would read what is left of the reads.
-  samtools quickcheck "$input" >&2 ||
-    fail "$input: fails samtools quickcheck. It is cut short (a copy or a write that did not end), names no reference sequence, or is not a BAM or CRAM. Copy it again and compare the checksums, or make it again."
-  samtools view -H --no-PG "$input" > "$work/alignment"
+  local requested=${6:-} failed=0 verdict
+  export REF_PATH="$work/%s" REF_CACHE="$work/%s"
+  samtools quickcheck "$input" >&2 || { echo "ERROR: fails samtools quickcheck. Check for a cut copy." >&2; failed=1; }
+  if ! samtools view -H --no-PG "$input" > "$work/alignment" || [ ! -s "$work/alignment" ]; then
+    fail "samtools could not read the alignment header"
+  fi
+  [ "$failed" = 0 ] || exit 1
+  if [ "$command" = classify ]; then
+    # Rebuild privately. A valid-looking but stale FAI must never trigger recovery.
+    samtools faidx --fai-idx "$work/installed.fai" "$reference"
+    cmp -s "$work/installed.fai" "$fai" || fail "The installed reference and its FAI disagree. Rebuild the FAI."
+  fi
   long_read_signs < "$work/alignment" > "$work/long-reads"
-  if [ -n "$call_model" ] && [ -s "$work/long-reads" ]; then
+  if [[ $call_model =~ ^(WGS|WES)$ && -s $work/long-reads ]]; then
     local platform who what
     IFS=$'\t' read -r platform who what < "$work/long-reads"
     fail "$input: ${who} says ${what}, ${platform} long reads, and DeepVariant's ${call_model} model would call them. That model is trained on short reads. In a samplesheet, give the row a VCF from a long-read caller (Clair3, or DeepVariant with its PACBIO or ONT model) beside the BAM, for example from scripts/03e-clair3.sh. For scripts/03-deepvariant.sh, set MODEL_TYPE=PACBIO or MODEL_TYPE=ONT_R104 (docs/long-read-guide.md)."
@@ -447,18 +456,19 @@ check_alignment() {
   if grep -Eq $'^@SQ(\t[^\t]*)*\tM5:' "$work/alignment"; then
     # A dictionary older than the FASTA may hold the M5s of bases the FASTA
     # no longer has, so it is made again from the FASTA.
-    if [ -n "$dict" ] && ! [ "$dict" -ot "$reference" ]; then
+    if [ "$command" = alignment ] && [ -s "$dict" ] && ! [ "$dict" -ot "$reference" ]; then
       cat "$dict" > "$work/dict"
     else
       samtools dict "$reference" > "$work/dict"
     fi
+    [ -s "$work/dict" ] || fail "empty target dictionary"
   else
     : > "$work/dict"
   fi
   # The masked and the default GRCh38 share every contig name and length, and
   # minimap2 and BWA write no M5, so only the aligner's @PG command line shows
   # which one a BAM was aligned to (as og-setup's check_bam_masked_reference).
-  awk -F '\t' -v file="$input" -v reference="${reference##*/}" -v q="'" \
+  awk -F '\t' -v need_dict="$(wc -c < "$work/dict")" -v file="$input" -v reference="${reference##*/}" -v q="'" \
     -v long_takes='seed max-chain-skip max-chain-iter min-dp-len end-bonus end-seed-pen max-clip-ratio min-occ-floor lj-min-ratio score-N split-prefix cap-sw-mem cap-kalloc max-qlen junc-bed junc-bonus chain-gap-scale chain-skip-scale alt alt-drop mask-len q-occ-frac bucket-bits mb-size' '
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
@@ -469,7 +479,25 @@ check_alignment() {
       for (i = 2; i <= NF; i++) if (index($i, t ":") == 1) v = substr($i, length(t) + 2)
       return v
     }
-    FILENAME == ARGV[1] { length_bp[$1] = $2; order[$1] = FNR; next }
+    function different(message) { if (!difference) difference = "First difference: " message }
+    function valid(name, len) {
+      return name ~ /^[!-~]+$/ && name !~ /^[*=]/ && len ~ /^[1-9][0-9]*$/ && len+0 <= 2147483647
+    }
+    FILENAME == ARGV[1] {
+      if (!valid($1, $2) || ($1 in length_bp)) error("malformed or duplicate FAI entry")
+      length_bp[$1] = $2; target[++count] = $1; next
+    }
+    FILENAME == ARGV[3] && $1 == "@HD" {
+      if (++hd > 1) error("duplicate @HD")
+      for (i = 2; i <= NF; i++) if ($i ~ /^SO:/ && ++so > 1) error("duplicate @HD SO")
+      sorted = tag("SO") == "coordinate"
+    }
+    FILENAME == ARGV[3] && $1 == "@RG" {
+      id = tag("ID")
+      if (!length(id) || id in rg) error("missing or duplicate read group ID")
+      rg[id] = 1
+      for (i = 2; i <= NF; i++) if (++fields[id,substr($i,1,2)] > 1) error("conflicting read group fields")
+    }
     FILENAME == ARGV[3] && $1 == "@PG" {
       id = tag("ID"); pn = tag("PN"); cl = tag("CL")
       # samtools merge writes ID:minimap2.1, a second merge minimap2.1.1.
@@ -509,42 +537,50 @@ check_alignment() {
     $1 != "@SQ" { next }
     {
       name = len = md5 = ""
+      sn = ln = m = 0
       for (i = 2; i <= NF; i++) {
-        if ($i ~ /^SN:/) name = substr($i, 4)
-        if ($i ~ /^LN:/) len = substr($i, 4)
-        if ($i ~ /^M5:/) md5 = tolower(substr($i, 4))
+        if ($i ~ /^SN:/) { name = substr($i, 4); sn++ }
+        if ($i ~ /^LN:/) { len = substr($i, 4); ln++ }
+        if ($i ~ /^M5:/) { md5 = tolower(substr($i, 4)); m++ }
       }
+      if (sn != 1 || ln != 1 || m > 1 || !valid(name, len) ||
+          (m && (length(md5) != 32 || md5 ~ /[^a-f0-9]/))) error("malformed @SQ")
       if (FILENAME == ARGV[2]) {
+        if (!m || name != target[++d] || len != length_bp[name]) error("invalid target dictionary")
         reference_md5[name] = md5
         next
       }
+      if (seen[name]++) error("duplicate @SQ SN")
       n++
-      if (!(name in length_bp) || len !~ /^[0-9]+$/ || len + 0 != length_bp[name] + 0)
-        error("sequence " name " length " len " is incompatible with the reference (expected " length_bp[name] ")")
-      else if (order[name] <= last)
-        error("sequence " name " is duplicated or out of reference order")
-      else
-        last = order[name]
+      expected = n > count ? "absent" : target[n] " (" length_bp[target[n]] " bp)"
+      if (n > count || ("x" name) != ("x" target[n]) || len != length_bp[name])
+        different("sequence " n " is " name " (" len " bp) in the alignment and " expected " in the reference.")
       if (md5 != "" && md5 != reference_md5[name])
-        error("sequence " name " has M5 " md5 " but the reference has " reference_md5[name])
+        different("sequence " name " has M5 " md5 " but the reference has " reference_md5[name])
       if (md5 == "" || md5 != reference_md5[name]) unproven = 1
     }
     END {
-      if (!n) error("no @SQ sequences in the alignment header")
+      if (!count || !n) error("no @SQ sequences in the alignment header or target")
+      if (need_dict && d != count) error("incomplete target dictionary")
+      if (n < count) different("sequence " (n+1) " is absent in the alignment and " target[n+1] " (" length_bp[target[n+1]] " bp) in the reference.")
       want = index(reference, "_maskedGRC.") > 0
       if (pg_default && pg_masked)
         error("its aligner @PG lines name both the masked and the default reference (reads merged from the two): realign it to one (docs/realignment.md#the-masked-reference)")
       else if (!unproven) {
         # Every @SQ M5 matches the reference: the bases are proven.
       } else if (want && pg_default)
-        error("the reference " reference " is the masked one, but this BAM was aligned to the default one (its aligner @PG line names no _maskedGRC file): realign it (docs/realignment.md#the-masked-reference)")
+        different("the reference " reference " is the masked one, but this BAM was aligned to the default one (its aligner @PG line names no _maskedGRC file): realign it (docs/realignment.md#the-masked-reference)")
       else if (!want && pg_masked)
-        error("this BAM was aligned to the masked reference (its aligner @PG line names a _maskedGRC file), but the reference is " reference ": use the masked reference (docs/realignment.md#the-masked-reference)")
+        different("this BAM was aligned to the masked reference (its aligner @PG line names a _maskedGRC file), but the reference is " reference ": use the masked reference (docs/realignment.md#the-masked-reference)")
       else if (want && !pg_masked)
         print "WARNING: " file ": no minimap2 or BWA @PG line with a command line, so the header cannot show it was aligned to the masked reference " reference ". If it was aligned to the default reference, realign it (docs/realignment.md#the-masked-reference)." > "/dev/stderr"
-      exit bad
+      if (!difference && !sorted) error("missing @HD SO:coordinate")
+      if (bad) exit 1
+      if (difference) print "recover\t" difference
+      else print "match"
     }' \
-    "$fai" "$work/dict" "$work/alignment"
+    "$fai" "$work/dict" "$work/alignment" > "$work/verdict"
+  verdict=$(cat "$work/verdict")
   # The caller reads every read of the file and writes them under one output
   # name, so the read groups (SAM @RG SM) must name one sample at most.
   # Several read groups of one sample, or none with SM, are fine.
@@ -562,8 +598,17 @@ check_alignment() {
         exit 1
       }
       if (n) print "Alignment " file ": its read groups name sample " list
-    }' "$work/alignment"
-  duplicate_advisory "$input" "$reference"
+    }' "$work/alignment" > "$work/sample"
+  if [ "$verdict" != match ]; then
+    [ "$command" = classify ] || fail "alignment is incompatible with the reference. ${verdict#*$'\t'}"
+    if [ -s "$work/long-reads" ] || [[ $requested =~ ^(PACBIO|ONT_R104)$ || $call_model =~ ^(PACBIO|ONT_R104)$ ]]; then
+      fail "Cannot recover long reads. Supply a matching alignment."
+    fi
+  else
+    # Never follow a CRAM UR. The private decoded BAM receives the advisory.
+    case "$input" in *.cram) ;; *) duplicate_advisory "$input" "$reference" ;; esac
+  fi
+  if [ "$command" = classify ]; then printf '%s\n' "$verdict"; else cat "$work/sample"; fi
 }
 
 # DeepVariant, like the other callers and the depth steps, skips only the
@@ -589,7 +634,7 @@ duplicate_advisory() {
 
 # record-pair is for a producer that received both outputs from one execution.
 # bind-pair is for a verified external run whose evidence the operator records.
-command=${1:?Expected normalize, ref-anchors, alignment, check-pair, bind-pair or record-pair}
+command=${1:?Expected normalize, ref-anchors, classify, alignment, check-pair, bind-pair or record-pair}
 shift
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -598,7 +643,7 @@ case "$command" in
   ref-anchors) ref_anchors "$@" ;;
   own-names) own_names "$@" ;;
   own-filter) own_filter ;;
-  alignment) check_alignment "$@" ;;
+  classify|alignment) check_alignment "$@" ;;
   check-pair)
     # FASTA index, proof, variant VCF, variant index, gVCF, gVCF index
     compatible_pair "$3" "$5" "$1"
