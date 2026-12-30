@@ -402,6 +402,7 @@ Scripts with no module, and why:
 | `02b-alignment-longread.sh`, `04c-sniffles2.sh` | the long-read path: the samplesheet holds one short-read BAM per sample |
 | `04a-tiddit.sh` | an alternative to Manta; its local assembly needs the classic BWA index |
 | `04b-gridss.sh` | needs a 32 GB container (a 23.75 GiB Java heap) and the BWA index, more than the SV modules are sized for |
+| `04d-pangenie.sh` | genotypes a pangenome panel of 2.9 GB that setup does not download, about 3 hours; no other step reads its result |
 | `14-imputation-prep.sh` | writes per-chromosome files for an upload to an imputation server, a manual step |
 | `29-mutect2-somatic.sh` | experimental tumor-only somatic calling |
 | `chip-to-vcf.sh` | turns consumer array data into a VCF: an input for the pipeline, not a step on one |
