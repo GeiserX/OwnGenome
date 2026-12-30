@@ -96,10 +96,12 @@ manifest_version() {
 # and it names WANT. A Nextflow task is keyed on bin/og, not on the binary it
 # starts, so with an old line -resume would keep the results of the old og.
 og_release() {
-  local v
-  v=$(sed -n 's/^# og release: //p')
-  [ -n "$v" ] || die "bin/og $2 has no '# og release:' line: write '# og release: $1'"
-  [ "$(printf '%s\n' "$v" | wc -l)" -eq 1 ] || die "bin/og $2 has more than one '# og release:' line"
+  local text v n
+  text=$(cat)
+  n=$(grep -c '^# og release:' <<< "$text" || true)
+  [ "$n" -ne 0 ] || die "bin/og $2 has no '# og release:' line: write '# og release: $1'"
+  [ "$n" -eq 1 ] || die "bin/og $2 has more than one '# og release:' line"
+  v=$(sed -n 's/^# og release: //p' <<< "$text")
   [ "$v" = "$1" ] || die "bin/og $2 says '# og release: ${v}', and manifest.version is $1: change both in the release pull request, or -resume keeps the results of the old og"
 }
 
