@@ -35,6 +35,7 @@ workflow UPSTREAM {
     ch_fastq          // channel: [meta, fastq_1, fastq_2]  rows to align and call
     ch_bam_call       // channel: [meta, bam, bai]          BAM rows without a VCF: call them
     ch_bam_given      // channel: [meta, bam, bai]          the BAM of a VCF+BAM row
+    ch_recovery_counts // one aggregate per verified recovery
     ch_reference      // channel: val(path) — reference FASTA
     ch_reference_fai  // channel: val(path) — reference .fai
     ch_par_bed        // channel: val(path) — assets/par_grch38.bed
@@ -135,7 +136,7 @@ workflow UPSTREAM {
     bam        = ch_bam                  // [meta, bam, bai]: every BAM, after the sex check (an exome's: none here)
     indexcov   = ch_indexcov             // [meta, indexcov/]: goleft's folder, for the report's sex check (none for an exome)
     indexcov_ped = ch_indexcov_ped       // [meta, <id>_indexcov.ped]: goleft's .ped, for the couple screen's sex check (none for an exome)
-    read_count = ALIGN_MINIMAP2.out.read_count // [meta, <id>_read_count.tsv]: the FASTQ rows only, for the report
+    read_count = ALIGN_MINIMAP2.out.read_count.mix(ch_recovery_counts) // [meta, sample count table]
     vcf        = DEEPVARIANT.out.vcf     // [meta, vcf, tbi]
     gvcf       = DEEPVARIANT.out.gvcf    // [meta, g.vcf.gz, tbi]
     versions   = ch_versions

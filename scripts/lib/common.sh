@@ -1416,6 +1416,12 @@ pipeline_finished_without_failures() {
 # og-runlog/src/state.rs): change both.
 IDLE_PROCESSES=" MULTIQC_COHORT SOMALIER_RELATE_COHORT PGX_CONSENSUS BLOODTYPE_DEPTH TRAITS_PHASE ALIGNMENT_PRECHECK CRAM_TO_BAM GVCF_PRECHECK "
 
+# Only a reference mismatch needs recovery. Even then a verified result
+# skips the aligner, and the input determines which index and decoder run.
+pipeline_idle_processes() {
+  printf '%s%s' "$IDLE_PROCESSES" 'PRIVATE_BAI PROBE_CRAM_REF FETCH_CRAM_REF RECOVER_READS REALIGN_INDEX BWA_REALIGN_INDEX REALIGN_FASTP BWA_REALIGN_SAM REALIGN_RG FINALIZE_REALIGN VERIFY_REALIGN PUBLISH_REALIGN '
+}
+
 # pipeline_results_whole LAUNCH_DIR: the same, and no step has only a part of its
 # result (assets/steps.tsv). When one of the processes that write it (producers)
 # finished or came from the cache, each of them did, and none of the step's other
@@ -1429,7 +1435,7 @@ IDLE_PROCESSES=" MULTIQC_COHORT SOMALIER_RELATE_COHORT PGX_CONSENSUS BLOODTYPE_D
 # process that is new.
 pipeline_results_whole() {
   pipeline_finished_without_failures "$1" &&
-    awk -F'\t' -v idle="$IDLE_PROCESSES" '
+    awk -F'\t' -v idle="$(pipeline_idle_processes)" '
       FNR == NR {
         if (/^#/) next
         if (!made_by) { for (i = 1; i <= NF; i++) { if ($i == "producers") made_by = i; if ($i == "processes") all = i }; next }

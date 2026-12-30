@@ -273,6 +273,21 @@ fn state_from_tasks(
 }
 
 /// The processes that a whole run can leave without a task.
+const RECOVERY: [&str; 12] = [
+    "PRIVATE_BAI",
+    "PROBE_CRAM_REF",
+    "FETCH_CRAM_REF",
+    "RECOVER_READS",
+    "REALIGN_INDEX",
+    "BWA_REALIGN_INDEX",
+    "REALIGN_FASTP",
+    "BWA_REALIGN_SAM",
+    "REALIGN_RG",
+    "FINALIZE_REALIGN",
+    "VERIFY_REALIGN",
+    "PUBLISH_REALIGN",
+];
+
 const IDLE: [&str; 8] = [
     "MULTIQC_COHORT",
     "SOMALIER_RELATE_COHORT",
@@ -297,7 +312,15 @@ fn no_haplocheck_task_expected(ps: &IndexMap<String, ProcessCounts>) -> bool {
 fn starts_past(p: &str, ps: &IndexMap<String, ProcessCounts>) -> bool {
     let ran = |p: &str| ps.get(p).is_some_and(ProcessCounts::ran);
     match p {
-        "MINIMAP2_INDEX" | "ALIGN_MINIMAP2" => ran("ALIGNMENT_PRECHECK") && !ran("MINIMAP2_INDEX"),
+        "MINIMAP2_INDEX" => ran("ALIGN_MINIMAP2") || ran("ALIGNMENT_PRECHECK"),
+        // RunFiles checks every current alignment route before this exemption.
+        "ALIGN_MINIMAP2" => {
+            ran("ALIGNMENT_PRECHECK")
+                && (ran("VERIFY_REALIGN")
+                    || ran("INDEXCOV")
+                    || ran("VCF_PRECHECK")
+                    || ran("CRAM_TO_BAM"))
+        }
         "DEEPVARIANT" => ran("VCF_PRECHECK"),
         _ => false,
     }
@@ -402,6 +425,7 @@ fn state_from_process_status(
     }
     for (p, r) in rows {
         let excused = IDLE.contains(p)
+            || RECOVERY.contains(p)
             || *p == "HAPLOCHECK" && no_haplocheck_task_expected(all)
             || starts_past(p, all);
         if !(r.any() || excused) {
@@ -815,6 +839,24 @@ impl RunFiles {
             && pycompat::mtime::mtime(&pt_path)? < st
         {
             process_status = None;
+        }
+        if let Some(all) = process_status.as_mut()
+            && all.contains_key("VERIFY_REALIGN")
+            && ["ALIGNMENT_PRECHECK", "ALIGN_MINIMAP2", "VERIFY_REALIGN"]
+                .iter()
+                .any(|&p| all.get(p).is_some_and(ProcessCounts::ran))
+        {
+            let route = pt_path.with_file_name("alignment-route.tsv");
+            let input = pt_path.with_file_name("process_input.tsv");
+            let valid = std::fs::read_to_string(route)
+                .ok()
+                .zip(std::fs::read_to_string(input).ok())
+                .is_some_and(|(rows, source)| files::alignment_complete(&rows, &source, all));
+            if !valid {
+                all.entry("ALIGNMENT_PRECHECK".to_owned())
+                    .or_default()
+                    .unfinished += 1;
+            }
         }
         Ok(RunFiles {
             status,
@@ -1385,7 +1427,9 @@ mod tests {
             let mut status = RunStatus::default();
             for s in steps.iter().filter(|s| !["38", "39"].contains(&&*s.step)) {
                 for p in s.processes.iter().filter(|p| *p != gone) {
-                    let none = p.ends_with("_COHORT") || idle.contains(&p.as_str());
+                    let none = p.ends_with("_COHORT")
+                        || RECOVERY.contains(&p.as_str())
+                        || idle.contains(&p.as_str());
                     let succeeded = i128::from(!none);
                     all.insert(
                         p.clone(),
