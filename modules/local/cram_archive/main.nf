@@ -134,7 +134,7 @@ process CRAM_TO_BAM {
     path(reference_fai)
 
     output:
-    tuple val(meta), path("${meta.id}_from_cram.bam"), path("${meta.id}_from_cram.bam.bai"), emit: bam
+    tuple val(meta), path("${meta.id}_from_cram.bam"), path("${meta.id}_from_cram.bam.bai"), path('handoff.sha256'), emit: bam
     path "versions.yml",                                                                    emit: versions
 
     when:
@@ -186,6 +186,7 @@ process CRAM_TO_BAM {
         exit 1
     fi
 
+    sha256sum ${meta.id}_from_cram.bam ${meta.id}_from_cram.bam.bai | cut -d' ' -f1 > handoff.sha256
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
@@ -196,6 +197,7 @@ process CRAM_TO_BAM {
     """
     touch ${meta.id}_from_cram.bam ${meta.id}_from_cram.bam.bai
 
+    sha256sum ${meta.id}_from_cram.bam ${meta.id}_from_cram.bam.bai | cut -d' ' -f1 > handoff.sha256
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}

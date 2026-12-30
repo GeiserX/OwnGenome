@@ -7,7 +7,7 @@ process PRIVATE_BAI {
     tuple val(meta), path(bam, stageAs: 'source/input.bam')
 
     output:
-    tuple val(meta), path("private/${meta.id}_sorted.bam"), path("private/${meta.id}_sorted.bam.bai"), emit: bam
+    tuple val(meta), path("private/${meta.id}_sorted.bam"), path("private/${meta.id}_sorted.bam.bai"), path('handoff.sha256'), emit: bam
     path 'versions.yml', emit: versions
 
     script:
@@ -16,6 +16,7 @@ process PRIVATE_BAI {
     cp source/input.bam private/${meta.id}_sorted.bam
     chmod a-w private/${meta.id}_sorted.bam
     samtools index -@ ${task.cpus} private/${meta.id}_sorted.bam
+    sha256sum private/${meta.id}_sorted.bam private/${meta.id}_sorted.bam.bai | cut -d' ' -f1 > handoff.sha256
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
@@ -26,6 +27,7 @@ process PRIVATE_BAI {
     """
     mkdir private
     touch private/${meta.id}_sorted.bam{,.bai}
+    sha256sum private/${meta.id}_sorted.bam private/${meta.id}_sorted.bam.bai | cut -d' ' -f1 > handoff.sha256
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}

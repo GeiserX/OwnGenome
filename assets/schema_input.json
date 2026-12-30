@@ -53,18 +53,23 @@
             },
             "bam_index": {
                 "type": "string",
-                "description": "Path to BAM index (.bai)",
-                "pattern": "^\\S+\\.bam\\.bai$"
+                "description": "Optional path to the BAM index (.bai)",
+                "pattern": "^(?:\\S+\\.bam\\.bai)?$"
             },
             "cram": {
                 "type": "string",
-                "description": "Path to a CRAM instead of the BAM (no bam on the same row). It is read with --reference, which must be the FASTA the CRAM was written with.",
+                "description": "Path to a CRAM in place of a BAM. A matching CRAM uses the target FASTA.",
                 "pattern": "^\\S+\\.cram$"
             },
             "crai": {
                 "type": "string",
-                "description": "Path to the CRAM index (.crai)",
-                "pattern": "^\\S+\\.crai$"
+                "description": "Optional path to the CRAM index (.crai)",
+                "pattern": "^(?:\\S+\\.crai)?$"
+            },
+            "cram_ref": {
+                "type": "string",
+                "description": "Optional original FASTA for decoding a CRAM. This row overrides --cram_ref.",
+                "pattern": "\\S"
             },
             "sex": {
                 "type": "string",
@@ -73,10 +78,29 @@
             }
         },
         "required": ["sample"],
+        "dependencies": {
+            "fastq_1": ["fastq_2"],
+            "fastq_2": ["fastq_1"],
+            "bam_index": ["bam"],
+            "crai": ["cram"],
+            "cram_ref": ["cram"],
+            "vcf": ["vcf_index"],
+            "vcf_index": ["vcf"],
+            "gvcf": ["vcf", "gvcf_index"],
+            "gvcf_index": ["gvcf"],
+            "gvcf_provenance": ["gvcf"]
+        },
+        "not": {
+            "anyOf": [
+                { "required": ["bam", "cram"] },
+                { "required": ["fastq_1", "bam"] },
+                { "required": ["fastq_1", "cram"] }
+            ]
+        },
         "anyOf": [
             { "required": ["fastq_1", "fastq_2"] },
-            { "required": ["bam", "bam_index"] },
-            { "required": ["cram", "crai"] },
+            { "required": ["bam"] },
+            { "required": ["cram"] },
             { "required": ["vcf", "vcf_index"] }
         ]
     }

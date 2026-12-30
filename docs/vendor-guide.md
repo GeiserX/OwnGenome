@@ -13,12 +13,12 @@ The values come from each lab's own pages, read on 27 December 2026. "Not stated
 | Lab | Region | Platform | Raw Data | Genome Build | OwnGenome Entry | Price (27 Dec 2026) | Turnaround |
 |---|---|---|---|---|---|---|---|
 | **[Dante Labs](https://dantelabs.com?via=owngenome)** <sub>(affiliate link)</sub> (**10% off** w/ `OWNGENOME` or `SERGIO`) | Worldwide | Not stated (older deliveries: Illumina, some BGI) | FASTQ + BAM + VCF | Not stated: [check the header](#how-to-check-your-build) (older deliveries GRCh37) | Path A (Path B for GRCh38 no-ALT BAM; Path C for GRCh38 VCF) | From €399 | 6-8 weeks |
-| Nebula Genomics / DNA Complete | **No kit orders now:** sales are paused, waitlist only | Not stated (older Nebula data: MGI DNBSEQ) | CRAM + VCF (older orders also FASTQ) | Not stated: [check the header](#how-to-check-your-build) | FASTQ: Path A, with step 1b (fastp). CRAM: [decode it](#cram-files), back to FASTQ, then Path A. GRCh38 VCF: Path C | Not on sale | Not stated |
+| Nebula Genomics / DNA Complete | **No kit orders now:** sales are paused, waitlist only | Not stated (older Nebula data: MGI DNBSEQ) | CRAM + VCF (older orders also FASTQ) | Not stated: [check the header](#how-to-check-your-build) | FASTQ: Path A, with step 1b (fastp). CRAM with paired short reads: [use INPUT=cram](#cram-files). GRCh38 VCF: Path C | Not on sale | Not stated |
 | Sequencing.com | Worldwide | Illumina or MGI DNBSEQ-T7 | FASTQ + gVCF (BAM on request) | GRCh38 | Path A (Path C after the [gVCF steps](vcf-first.md)) | From $399 | 7-8 weeks (faster kits cost more: 4-6 or 2-3 weeks) |
 | tellmeGen (Ultra WGS 30x) | EU / Spain, US and other countries | MGI DNBSEQ-T7 | FASTQ + CRAM + VCF | **GRCh37** | Path A, from the FASTQ only (the CRAM and VCF are on GRCh37) | €329.99 | 4-6 weeks |
 | 24Genetics (30x WGS) | EU / Spain (from abroad, check your country's rules first) | Illumina | FASTQ | None: FASTQ only | Path A | €1,999 | Up to 16 weeks |
 | YSEQ (WGS+, 30x) | Worldwide | Not stated | FASTQ + BAM + VCF (Y-chromosome variants) | Not stated: [check the header](#how-to-check-your-build) | Path A | €399 | 5-7 months |
-| MyHeritage (DNA 360° 30x WGS) | US, UK and many EU countries | Not stated | CRAM + CSV/TXT | Not stated: [check the header](#how-to-check-your-build) | Not tried yet: [decode the CRAM](#cram-files), [move the sample folder aside and set `OLD`](realignment.md#step-by-step-one-sample) (step 2 there), back to FASTQ, then Path A if the reads are paired | Not stated (shown when you order) | 6-8 weeks |
+| MyHeritage (DNA 360° 30x WGS) | US, UK and many EU countries | Not stated | CRAM + CSV/TXT | Not stated: [check the header](#how-to-check-your-build) | Untested. For paired short reads, see [CRAM files](#cram-files) and [realignment](realignment.md#step-by-step-one-sample) | Not stated (shown when you order) | 6-8 weeks |
 | BGI | Worldwide (for researchers and companies, by quote) | MGI DNBSEQ | FASTQ | None: FASTQ only | Path A, with step 1b (fastp) | From $400 | 18 working days |
 | Novogene | Worldwide (for researchers, by quote) | Illumina (also Ultima and PacBio) | FASTQ + BAM + VCF | Not stated: [check the header](#how-to-check-your-build) | Path A. Ask for Illumina: Ultima reads are single-end, and Path A needs pairs | Not stated (by quote) | Not stated |
 | Full Genomes Corporation | Not stated (contact the lab to order) | Not stated | Not stated | Not stated | Depends on the files you get | Not stated | Not stated |
@@ -50,13 +50,13 @@ Most consumer WGS vendors use Illumina sequencing platforms (NovaSeq 6000, NovaS
 ### What You'll Receive
 
 - **FASTQ files** (`.fastq.gz`): Raw sequencing reads, paired-end (R1 + R2). Typically 60-90 GB compressed per sample.
-- **BAM file** (`.bam`): Aligned reads. 80-120 GB per sample. Already aligned to GRCh38.
+- **BAM file** (`.bam`): Aligned reads. 80-120 GB per sample. Check which reference the provider used.
 - **VCF file** (`.vcf.gz`): Variant calls. 80-200 MB per sample. ~4.5-5.5 million variants.
 
 ### Getting Started
 
 1. **If you have FASTQ:** Copy R1 and R2 files to `${GENOME_DIR}/${SAMPLE}/fastq/`. Start with step 2 (alignment).
-2. **If you have BAM:** Copy to `${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam`. Make sure the BAM index (`.bai`) is present. A vendor BAM is usually aligned to another GRCh38 file (with ALT contigs, decoys or a different contig list), and `validate-setup.sh` then stops with "this BAM was aligned to a different reference". Turn it back into FASTQ and start with step 2, as [Realigning after a reference change](realignment.md#from-an-existing-bam) shows. Only a BAM aligned to the GRCh38 no-ALT analysis set starts at step 3 (variant calling).
+2. Put the BAM in `${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam`. Put its index beside it as `${SAMPLE}_sorted.bam.bai` if available. Use `INPUT=bam` to select it. A matching, coordinate-sorted BAM starts at step 3. If the references differ, setup reports the first difference. The run can [realign paired short reads](realignment.md#from-an-existing-bam).
 3. **If you have VCF:** Copy to `${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz`. Make sure the index (`.tbi`) is present. Start with step 6 (ClinVar screen). Check its build first: `zcat your.vcf.gz | grep -m1 -E '^##contig=<ID=(chr)?1,'` should show `length=248956422` (GRCh38). `249250621` is GRCh37 (hg19), and every position in that file would be read on the wrong build: start from the FASTQ instead. If the VCF has no `##contig` lengths, confirm the build with your provider or ask for a confirmed GRCh38 VCF. A BAM of the same sample shows the VCF's build only if the VCF was called from that BAM (see [Genome Build](#genome-build-grch37-hg19-vs-grch38-hg38)).
 
 A provider's VCF often needs fixing before the pipeline can read it: contigs named the Ensembl way (`1`, `MT` instead of `chr1`, `chrM`), gVCF reference blocks (PharmCAT refuses a gVCF, and any file named `.g.vcf`), and header lines that name you. The Nextflow pipeline renames primary Ensembl contigs (`1`, `X`, `MT`) to the `chr` names in a working copy, and stops with the fix on a file with two names for one chromosome or with contig lengths that are not GRCh38's. Bash steps 06, 07, 14, 25, 26b, 38, 40, 42, 43 and 44 rename the primary aliases in a working copy and stop when two names for one chromosome collide. Step 11 does so only when it can write in the sample's `vcf/` folder. When it cannot, it stops and prints how to take the folder back. Step 41 does so only when it reads the sample's indexed VCF with its companion gVCF. Given a VCF as its second argument, or a VCF with no companion gVCF or no index, it reads the file as it is, as the other bash steps always do. On those paths, give the step a copy with one chr-named contig per chromosome ([step 2 of Starting from a Vendor VCF](vcf-first.md#2-rename-contigs-manually-optional)). A gVCF is the better PharmCAT input: when the provider sends a VCF and a gVCF from the same call run, give the gVCF in the samplesheet's `gvcf` column with a call-pair record, and the pipeline expands its blocks. A variants-only VCF leaves about half of PharmCAT's genes Unknown. [Starting from a Vendor VCF](vcf-first.md) has the commands for all three.
@@ -81,7 +81,7 @@ Download your data from the DNA Complete portal. The site now lists CRAM and VCF
 
 ### Entry Point
 
-Use Path A (FASTQ) for the most complete analysis, or Path C (a GRCh38 VCF) if you only want annotation. If you have only the CRAM, [decode it](#cram-files), turn it [back into FASTQ](realignment.md#from-an-existing-bam) and start at Path A with [step 1b (fastp)](01b-fastp-qc.md).
+Use Path A (FASTQ) for the most complete analysis, or Path C (a GRCh38 VCF) if you only want annotation. For a CRAM with paired short reads, [select the CRAM](#cram-files). See [read recovery](realignment.md#from-an-existing-bam) and [fastp](01b-fastp-qc.md) for trimming options.
 
 ---
 
@@ -113,14 +113,14 @@ US-based service offering 30X WGS with a web-based analysis marketplace.
 
 - Data may need to be **unarchived** before download. This can take **24-72 hours** from the time you request it. Plan ahead.
 - The standard files are paired FASTQ and a small-variant gVCF (`snp-indel.genome.vcf.gz`). There is no variant-only VCF. The BAM and its index come only on request.
-- The BAM is aligned to the provider's own reference (`1065.fa`): GRCh38 plus extra contigs. Its contig list differs from the no-ALT analysis set, so `validate-setup.sh` stops on it.
+- The BAM is aligned to the provider's own reference (`1065.fa`): GRCh38 plus extra contigs. Its contig list differs from the no-ALT analysis set, so setup reports a reference mismatch.
 - Analysis marketplace reports are proprietary and not directly usable by this pipeline — you need the raw FASTQ or BAM.
 
 > **Download Window Warning:** If you do not download your data for an extended period, Sequencing.com may archive it to cold storage. Retrieval from cold storage can take **1-3 business days**. If you are planning to run this pipeline, request data unarchiving immediately after receiving results.
 
 ### Entry Point
 
-Path A: start from the FASTQ and align with step 2. A requested BAM has to go back to FASTQ first ([realignment](realignment.md#from-an-existing-bam)). The gVCF works for Path C after the steps in [Starting from a Vendor VCF](vcf-first.md), which take out its reference blocks. That loses the reference evidence the blocks hold, so PharmCAT then leaves more genes Unknown.
+Path A: start from the FASTQ and align with step 2. For a requested BAM, the pipeline can recover paired short reads ([realignment](realignment.md#from-an-existing-bam)). The gVCF works for Path C after the steps in [Starting from a Vendor VCF](vcf-first.md), which take out its reference blocks. That loses the reference evidence the blocks hold, so PharmCAT then leaves more genes Unknown.
 
 ---
 
@@ -186,35 +186,27 @@ If your lab provided a DRAGEN-called VCF, you can skip steps 2-3 and go directly
 ### Entry Point
 
 - **ORA files:** Path D (decompress first)
-- **BAM:** Path B (variant calling + analysis) when it was aligned to the no-ALT analysis set; otherwise back to FASTQ and Path A ([realignment](realignment.md#from-an-existing-bam))
+- **BAM:** Path B (variant calling + analysis) when it was aligned to the no-ALT analysis set. Otherwise use automatic recovery for paired short reads ([realignment](realignment.md#from-an-existing-bam))
 - **VCF:** Path C (analysis only)
 
 ---
 
 ## CRAM Files
 
-Some providers deliver CRAM instead of BAM (40-60% smaller). Convert to BAM first. If `aligned/` already holds a BAM named `${SAMPLE}_sorted.bam`, move it and its `.bai` to another folder first, because this command writes over it. If the two names are links, delete the links, or the command writes over the files they point to:
+Put the file in `${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.cram`. If the provider supplies an index, use `${SAMPLE}_sorted.cram.crai` beside it. Set `ALIGN_DIR` to choose another folder under the sample.
 
 ```bash
-source versions.env   # from the repository root
-REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
-docker run --rm \
-  -v ${GENOME_DIR}:/genome \
-  "${SAMTOOLS_IMAGE}" \
-  bash -c "samtools view -b \
-    -T '/genome/${REF_FASTA}' \
-    -o /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.new.bam \
-    /genome/${SAMPLE}/aligned/${SAMPLE}.cram &&
-    mv -f /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.new.bam /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
-
-# Index the BAM
-docker run --rm \
-  -v ${GENOME_DIR}:/genome \
-  "${SAMTOOLS_IMAGE}" \
-  samtools index /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam
+INPUT=cram ./scripts/validate-setup.sh "$SAMPLE"
+INPUT=cram CRAM_REF=/data/vendor.fa ./scripts/run-all.sh "$SAMPLE" female
 ```
 
-**Important:** CRAM decoding needs the reference the CRAM was encoded against, sequence for sequence. The pipeline's own reference (the GRCh38 no-ALT analysis set) decodes only a CRAM written against an analysis-set FASTA. It is not the same sequence as every GRCh38 file: NCBI hard-masks the chrY pseudoautosomal regions and duplicate centromere copies on chr5, 14, 19, 21 and 22 to N, and `setup.sh --masked-reference` masks more. A CRAM written against another GRCh38 file (GenBank, Ensembl or UCSC `hg38.fa`) fails its checksum on those chromosomes, because their sequence differs there. Extra ALT, HLA or decoy contigs alone do not: each sequence is checked by its own `M5` digest. The `M5` tags in the CRAM header (`samtools view -H`) show which sequences it was written against. For such a CRAM, decode it with the provider's reference (point `-T` at it) and then realign: the BAM keeps the provider's contig list, which `validate-setup.sh` refuses. After you decode it, do step 2 of [Step by step, one sample](realignment.md#step-by-step-one-sample): it moves the sample folder aside and sets `OLD`. Then [turn the BAM back into FASTQ](realignment.md#from-an-existing-bam); the commands there read the BAM from the folder that `OLD` names.
+Use the sample's declared sex. Omit `CRAM_REF` if the CRAM contains its own reference or matches the installed target. Otherwise, supply the original FASTA and its adjacent `.fai`. Two GRCh38 files can differ at masked bases. The decoder checks the sequence digests.
+
+Decoding stays offline by default. `CRAM_REFGET=true` permits downloads from EBI using missing sequence digests. The downloader receives only the digests. `REALIGN_TRIM=true` runs fastp on recovered pairs. Leave it off for reads that already went through trimming.
+
+Automatic selection prefers indexed BAM, indexed CRAM, then paired FASTQ. It checks unindexed alignments before selecting a VCF alone. With `SKIP_VALIDATION=true` or `1`, select an unindexed file explicitly. Nextflow still checks the alignment.
+
+If the references differ and the folder also contains calls, automatic selection stops without proof that the calls belong to the recovered BAM. Use `INPUT=vcf` for a GRCh38 VCF alone. To make new calls, select the alignment and pass `--outdir` with an empty results folder. The run keeps the original alignment and index. See [realignment](realignment.md#step-by-step-one-sample) for the [paired read requirements](realignment.md#from-an-existing-bam).
 
 ---
 
@@ -263,30 +255,7 @@ For a VCF with no `##contig` lengths, confirm the build with your provider or ob
 
 ### Converting from GRCh37 to GRCh38
 
-**Best approach (recommended):** Extract FASTQ from BAM and re-align to GRCh38. `samtools collate` groups the two reads of each pair, and `samtools fastq` writes them, skipping secondary and supplementary records; reads whose mate is missing go to `/dev/null`, so R1 and R2 stay in step ([Realigning from an existing BAM](realignment.md#from-an-existing-bam) has the details). If `fastq/` already holds `${SAMPLE}_R1.fastq.gz` or `${SAMPLE}_R2.fastq.gz`, move the file to another folder first, or delete it if it is a link, because this command writes over it or over the file it points to:
-```bash
-source versions.env   # from the repository root
-# Extract paired-end FASTQ from BAM
-docker run --rm --user "$(id -u):$(id -g)" --cpus 4 --memory 8g \
-  -v "${GENOME_DIR}:/genome" \
-  "${SAMTOOLS_IMAGE}" \
-  bash -c "set -euo pipefail
-    samtools collate -u -O -@ 4 /genome/${SAMPLE}/old_hg19.bam /genome/${SAMPLE}/fastq/collate \
-    | samtools fastq -n -@ 4 \
-        -1 /genome/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
-        -2 /genome/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz \
-        -0 /dev/null -s /dev/null -"
-
-# Check that no pair was lost: the two numbers must be equal (read pairs in
-# the BAM, then reads in R1). A filtered BAM can give a slightly smaller second
-# number: a read whose mate is not in the BAM is left out.
-docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" "${SAMTOOLS_IMAGE}" \
-  samtools view -c -f 0x40 -F 0x900 /genome/${SAMPLE}/old_hg19.bam
-echo $(( $(gzip -dc "${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz" | wc -l) / 4 ))
-
-# Then run the pipeline from step 2 (alignment to GRCh38)
-./scripts/02-alignment.sh $SAMPLE
-```
+Choose `INPUT=bam` or [`INPUT=cram`](#cram-files) and keep the GRCh37 calls separate. The pipeline checks the [recovered pairs](realignment.md#from-an-existing-bam) before it aligns them to the selected target. If mates or qualities are missing, request complete paired FASTQs.
 
 **Otherwise:** ask your provider for a GRCh38 VCF. Lifting a GRCh37 VCF over to GRCh38 is not a substitute, and a lifted VCF is incomplete: do not use it for the clinical steps (ClinVar, PharmCAT, CPSR). A vendor VCF lists only the sites where you differ from the GRCh37 reference. Where GRCh38 changed the reference base, you match the old base, so the GRCh37 file has no record there, and nothing can recover your genotype on GRCh38: the lifted file has no record, and the site reads as missing or as the GRCh38 reference. Sites in gaps, segmental duplications and regions that moved between builds are lost or misplaced too. The pipeline's build check cannot catch this, because a lifted file carries GRCh38 `##contig` lengths. If you lift a VCF over anyway, for a look at common variants only, run Picard `LiftoverVcf` with `RECOVER_SWAPPED_REF_ALT=true` (by default a record whose REF changed goes to the reject file), and count and read the records in the `REJECT` file.
 
