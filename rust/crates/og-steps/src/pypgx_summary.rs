@@ -489,22 +489,25 @@ const THIOPURINE_UNLISTED: &str = "Indeterminate (diplotype not in the CPIC thio
 const THIOPURINE_REFERENCE: &str =
     "Indeterminate (*1 not verified: a defining site has no passing reference call)";
 
-/// What the VCF says at the gene's defining sites that the diplotype's own
-/// alleles do not use.
+/// What the VCF says at the gene's defining sites.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OtherSites {
-    /// Every one has a passing, complete reference call at the GQ floor.
+    /// Every one that the diplotype's own alleles do not use has a passing,
+    /// complete reference call at the GQ floor.
     Reference,
-    /// One has no such call: missing from the VCF, no-called, failed, low
-    /// GQ, or no VCF or allele table at all.
+    /// One of those has no such call: missing from the VCF, no-called,
+    /// failed, low GQ, or no VCF or allele table at all.
     Unassessed,
-    /// One is called with its defining ALT.
+    /// Any one, the diplotype's own sites too, is called with an ALT that
+    /// neither of its alleles explains.
     Alt,
 }
 
-/// The gene's defining sites outside the alleles of `diplotype`, looked up
-/// in the VCF. pypgx imputes a site the VCF lacks, so `*1` there is a
-/// default, not a call (CPIC thiopurine guideline, testing caveats).
+/// The gene's defining sites, looked up in the VCF. At the sites the
+/// alleles of `diplotype` use, only an ALT they do not explain counts here:
+/// the copy that carries it is not a reference copy. pypgx imputes a site
+/// the VCF lacks, so `*1` there is a default, not a call (CPIC thiopurine
+/// guideline, testing caveats).
 fn thiopurine_other_sites(
     gene: &str,
     diplotype: &str,
@@ -532,13 +535,12 @@ fn thiopurine_other_sites(
     }
     let mut out = OtherSites::Reference;
     for site in sites {
-        if explained.contains(&site) {
-            continue;
-        }
         match v.reference_call(&site, &explained, floor)? {
             OtherSites::Alt => return Ok(OtherSites::Alt),
-            OtherSites::Unassessed => out = OtherSites::Unassessed,
-            OtherSites::Reference => {}
+            OtherSites::Unassessed if !explained.contains(&site) => {
+                out = OtherSites::Unassessed;
+            }
+            _ => {}
         }
     }
     Ok(out)
@@ -556,9 +558,9 @@ fn thiopurine_other_sites(
 /// carry must be homozygous. Each other one must be on one copy, and when
 /// there are two or more, the passing phase must put each allele's own
 /// variants together on one copy and the other allele's on the other copy.
-/// `others` is what the VCF says at the gene's other defining sites: a
-/// called ALT there holds any diplotype, and a diplotype with `*1` needs a
-/// passing reference call at every one of them.
+/// `others` is what the VCF says at the gene's defining sites: a called ALT
+/// neither allele explains holds any diplotype, and a diplotype with `*1`
+/// needs a passing reference call at every site its alleles do not use.
 fn thiopurine_phenotype(
     gene: &str,
     diplotype: &str,
@@ -1148,21 +1150,23 @@ impl Vcf {
 
     /// What the records over defining variant `v` say.
     ///
-    /// `Alt`: a sample GT names its ALT at its position and REF.
+    /// `Alt`: a sample GT on any overlapping record names an ALT that is not
+    /// in `explained` (the diplotype's own exact defining variants), whatever
+    /// the record's quality.
     ///
     /// `Reference`: every base of its REF is read as reference. Each base
     /// lies in a passing record: FILTER and FT pass, GQ at the floor, a
-    /// complete GT whose alleles are REF or ALTs in `explained` (the
-    /// diplotype's own variants). A record covers the bases of its own REF,
-    /// and a reference block (no ALT but `<*>` or `<NON_REF>`) those up to
-    /// its END. So one record with the whole REF, one block or one record
+    /// complete GT whose alleles are REF or ALTs in `explained`. A record
+    /// covers the bases of its own REF, and a reference block (no ALT but
+    /// `.`, `<*>` or `<NON_REF>`) those up to its sample `FORMAT/LEN` (for
+    /// `<*>` or `<NON_REF>`) or `INFO/END`. So one record with the whole REF,
+    /// one block or one record
     /// per base can settle a deletion, and a one-base record alone cannot.
     ///
     /// `Unassessed`: anything else. A record over any of these bases that is
-    /// not such a call (a no-call, a low GQ, a failed filter, an ALT the
-    /// diplotype does not explain, another reference base) undoes the
-    /// reference calls beside it, in any order, as does a file that does not
-    /// have exactly one sample.
+    /// not such a call (a no-call, a low GQ, a failed filter, another
+    /// reference base) undoes the reference calls beside it, in any order,
+    /// as does a file that does not have exactly one sample.
     fn reference_call(
         &mut self,
         v: &str,
@@ -1170,7 +1174,7 @@ impl Vcf {
         floor: i64,
     ) -> io::Result<OtherSites> {
         let p: Vec<&str> = v.splitn(4, '-').collect();
-        let [chrom, pos, r, a] = p.as_slice() else {
+        let [chrom, pos, r, _] = p.as_slice() else {
             return Ok(OtherSites::Unassessed);
         };
         let bare = chrom.replacen("chr", "", 1);
@@ -1206,10 +1210,13 @@ impl Vcf {
                 .split(['/', '|'])
                 .map(|x| x.parse::<usize>().ok())
                 .collect();
-            let names_alt = |i: usize| {
-                i > 0 && start == at && f[3] == *r && alts.get(i - 1).is_some_and(|x| x == a)
+            let unexplained = |i: usize| {
+                i > 0
+                    && alts.get(i - 1).is_some_and(|x| {
+                        !explained.contains(&format!("{chrom}-{start}-{}-{x}", f[3]))
+                    })
             };
-            if alleles.iter().flatten().any(|&i| names_alt(i)) {
+            if alleles.iter().flatten().any(|&i| unexplained(i)) {
                 return Ok(OtherSites::Alt);
             }
             let passing = f[6] == "PASS"
@@ -1217,25 +1224,30 @@ impl Vcf {
                 && sample("GQ")
                     .and_then(|g| pycompat::num::parse_float(g).ok())
                     .is_some_and(|g| g.is_finite() && g.trunc() as i64 >= floor);
-            let reference = alleles.len() == 2
-                && alleles.iter().all(|x| match x {
-                    Some(0) => true,
-                    Some(i) => alts.get(i - 1).is_some_and(|x| {
-                        explained.contains(&format!("{chrom}-{start}-{}-{x}", f[3]))
-                    }),
-                    None => false,
-                });
+            let reference =
+                alleles.len() == 2 && alleles.iter().all(|x| x.is_some_and(|i| i <= alts.len()));
             if !(passing && reference) {
                 undone = true;
                 continue;
             }
             let block = alts.iter().all(|x| matches!(*x, "." | "<*>" | "<NON_REF>"));
-            let end = f[7]
-                .split(';')
-                .find_map(|kv| kv.strip_prefix("END="))
-                .filter(|_| block)
-                .and_then(|e| e.parse::<u64>().ok())
-                .unwrap_or(0);
+            let gvcf_block = block && alts.iter().any(|x| matches!(*x, "<*>" | "<NON_REF>"));
+            let end = if block {
+                gvcf_block
+                    .then(|| sample("LEN"))
+                    .flatten()
+                    .and_then(|l| l.parse::<u64>().ok())
+                    .filter(|&l| l > 0)
+                    .map(|l| start.saturating_add(l - 1))
+                    .or_else(|| {
+                        f[7].split(';')
+                            .find_map(|kv| kv.strip_prefix("END="))
+                            .and_then(|e| e.parse::<u64>().ok())
+                    })
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             for (i, base) in r.bytes().enumerate() {
                 let here = at + i as u64;
                 if here < start {
@@ -2442,7 +2454,7 @@ mod tests {
         assert_eq!(multi("1/2", same), Some(AltSupport::Heterozygous));
         assert_eq!(multi("2|2", same), None);
         assert_eq!(multi("2|0", same), None);
-        let nudt15 = |star3: &str| {
+        let nudt15 = |star3: &str, others: OtherSites| {
             thiopurine_phenotype(
                 "NUDT15",
                 "*3/*5",
@@ -2454,13 +2466,20 @@ mod tests {
                         alt_observation("1|0", same, Some(40)).support(20)
                     })
                 },
-                OtherSites::Reference,
+                others,
             )
             .unwrap()
         };
-        assert_eq!(nudt15("2|1"), Some("Poor Metabolizer"));
         assert_eq!(
-            nudt15("1|2"),
+            nudt15("2|1", OtherSites::Reference),
+            Some("Poor Metabolizer")
+        );
+        assert_eq!(
+            nudt15("2|1", OtherSites::Alt),
+            Some("Indeterminate (thiopurine diplotype evidence)")
+        );
+        assert_eq!(
+            nudt15("1|2", OtherSites::Reference),
             Some("Indeterminate (thiopurine diplotype evidence)")
         );
     }
