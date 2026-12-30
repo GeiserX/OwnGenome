@@ -2605,7 +2605,7 @@ fn the_site_page_adds_runs_candidates_and_summaries() {
     for n in ["DEMO-001", "DEMO-002", "DEMO-003"] {
         set(&mut input, &["summaries", n], dir(n));
     }
-    let page = site_page("trio", &t.dir, &root, &input).unwrap();
+    let page = site_page(family_page("trio", &t.dir).unwrap(), &t.dir, &root, &input);
     assert_eq!(
         *at(&page, &["runs"]),
         *at(&input, &["runs"]),

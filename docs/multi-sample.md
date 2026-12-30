@@ -36,7 +36,7 @@ family_b	partner_x	male	.	.	partner_y
 family_b	partner_y	female	.	.	partner_x
 ```
 
-A child is a row whose `father` or `mother` is filled; partners name each other. Each family gets its own folder, `$GENOME_DIR/<family>/` (or `<outdir>/<family>/` with `--family_name`), so a family name follows the sample-name rule and is nobody's name. A file without the column is one family and reads exactly as before. On top of the pedigree checks, a families file stops before any work, naming the file and line, when the column is filled on some rows only, a person is in two families, a family name breaks the sample-name rule or is a person's name, or a row names a parent or partner who has a row in another family. A person therefore belongs to one family: a child who has a family of their own appears in only one of the two.
+A child is a row whose `father` or `mother` is filled; partners name each other. Each family gets its own folder, `$GENOME_DIR/<family>/` (or `<outdir>/<family>/` with `--family_name`), so a family name follows the sample-name rule, does not start with a dot (that would hide the folder) and is nobody's name. A file without the column is one family and reads exactly as before. On top of the pedigree checks, a families file stops before any work, naming the file and line, when the column is filled on some rows only, a person is in two families, a family name breaks one of these rules (also that of a family you do not run), a column is in the header twice, or a row names a parent or partner who has a row in another family. A person therefore belongs to one family: a child who has a family of their own appears in only one of the two.
 
 ### Running it
 

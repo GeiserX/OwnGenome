@@ -617,10 +617,12 @@
   }
 
   // The page asks again every 30 s and redraws only when family.json changed (a member's run moved on,
-  // step 39 finished). A failed first request says so, with a retry; a later one keeps what is shown.
+  // step 39 finished). An answer without the family takes what is shown off the page and says so, with a retry:
+  // the server gives none while the results of a member may have to stay closed. A request that gets no answer
+  // at all keeps what is shown.
   var drawnKey = null;
   function failed() {
-    if (drawnKey !== null) { return; }
+    drawnKey = null;
     var main = document.getElementById('family');
     main.textContent = '';
     var b = el('button', { type: 'button', 'class': 'more' }, 'Try again');
@@ -636,7 +638,7 @@
       // Each child's results are asked again with the family: a result to act on can appear while a run goes.
       // drawnKey is set once draw() returns, so a first draw that throws reaches failed().
       if (k !== drawnKey) { draw(f); drawnKey = k; }
-    }).catch(failed);
+    }).catch(function () { if (drawnKey === null) { failed(); } });
   }
   function start() {
     fetchFamily();

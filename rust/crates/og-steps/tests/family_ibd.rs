@@ -504,6 +504,20 @@ fn no_chromosome_phased() {
 }
 
 #[test]
+fn a_pedigree_with_a_column_twice_stops() {
+    let d = scratch("twice");
+    write_chrom(&d, "chr1", &SAMPLES, (1, 99), &CHR1, 100, &one);
+    let twice = "sample\tfather\tFather\nA\tB\t.\nB\t.\t.\n";
+    let (code, err) = family_child(&args(&d, &["chr1"], twice, None));
+    assert_eq!(code, 2, "exit 2 ({err})");
+    assert!(
+        err.contains("the column 'father' is in the header twice: keep one"),
+        "{err}"
+    );
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn a_missing_input_file_stops_with_one_error_line_naming_it() {
     for (i, gone) in [
         "maps/chr1.map",

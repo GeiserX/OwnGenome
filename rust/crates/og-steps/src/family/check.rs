@@ -15,7 +15,8 @@
 //!
 //! Both tables name the run they belong to ([`og_pedigree::run_mark`]).
 //! `--refused-report` is the family's report: when the check exits 1 over
-//! the data, it writes the refusal there, in place of an earlier report.
+//! the data, it writes the refusal there, in place of an earlier report. When
+//! the check passes, a refusal of an earlier check there is removed.
 //!
 //! `--pedigree` is for a joint call made earlier (`FAMILY_IBD_ONLY`): the
 //! check exits 1 when that pedigree no longer says what `--members`, written
@@ -571,6 +572,52 @@ fn unchecked_report(who: &str, mark: &str) -> String {
     )
 }
 
+/// Whether `text` is, from its first to its last byte, what [`refused_report`]
+/// or [`unchecked_report`] writes. Only the names and the reasons can differ: a
+/// line more or less, or a mark that is no SHA-256, makes it another report.
+fn is_own_refusal(text: &str) -> bool {
+    const HOLE: &str = "\0";
+    let Some(mark) = run_mark::of_report(text) else {
+        return false;
+    };
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    if mark.len() != 64 || !mark.bytes().all(hex) {
+        return false;
+    }
+    let filled = |form: String| {
+        let (head, tail) = form.split_once(HOLE)?;
+        text.strip_prefix(head)?.strip_suffix(tail)
+    };
+    // The two ways a reason of `verdict` and of `sex_verdict` says it disagrees
+    let reason = |l: &str| {
+        !l.contains('\n')
+            && (l.contains(": declared ") || l.contains(", but opposite homozygotes at "))
+    };
+    filled(unchecked_report(HOLE, mark)).is_some_and(|who| !who.is_empty() && !who.contains('\n'))
+        || filled(refused_report(&[HOLE.to_owned()], mark))
+            .is_some_and(|bad| bad.split("\n- ").all(reason))
+}
+
+/// Removes the refusal of an earlier check at `path`: beside the tables of a
+/// check that passed, a reader takes the check as not finished. Any other
+/// report stays as it is, also a refusal that somebody added a line to.
+fn remove_refusal(path: &str) -> std::result::Result<(), Die> {
+    let text = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Die::io(path, &e)),
+    };
+    if std::str::from_utf8(&text).is_ok_and(is_own_refusal) {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Die::one(format!("cannot remove {path}: {e}")));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub fn run(a: &Args) -> Result<()> {
     let members_path = a.one("--members").unwrap_or_default();
     let pairs_path = a.one("--pairs").unwrap_or_default();
@@ -743,6 +790,9 @@ pub fn run(a: &Args) -> Result<()> {
                 .to_owned(),
         );
         return Err(Die { lines, code: 1 }.into());
+    }
+    if let Some(p) = a.one("--refused-report") {
+        remove_refusal(p)?;
     }
     Ok(())
 }

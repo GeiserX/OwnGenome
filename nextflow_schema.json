@@ -400,7 +400,7 @@
                 },
                 "family_name": {
                     "type": "string",
-                    "pattern": "^[a-zA-Z0-9._][a-zA-Z0-9._-]*$",
+                    "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9._-]*$",
                     "description": "With --pedigree: the family to run when the file is a families file (a pedigree with a leading family column, assets/families.example.tsv) that holds more than one family, and the family's folder under --outdir. Without it the folder is family/.",
                     "fa_icon": "fas fa-users"
                 },

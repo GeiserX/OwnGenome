@@ -82,20 +82,53 @@ def publish_run(publisher, String action, sample, String id, stage = null) {
     }
 }
 
+// A cell of a pedigree or of members.tsv without the white space around it, the
+// characters that og takes off (pycompat's py_isspace): trim() keeps a no-break space.
+def pedigree_cell(text) {
+    def space = /[\x09-\x0d\x1c-\x20\x85\xa0\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]/
+    text.replaceAll("^${space}+|${space}+\\z", '')
+}
+
+// The names of the columns in the header of such a file, as og reads them.
+def pedigree_columns(line) {
+    line.replaceFirst(/^#+/, '').split('\t', -1).collect { c -> pedigree_cell(c).toLowerCase(java.util.Locale.ROOT) }
+}
+
 // One family folder holds one family. members.tsv there names the people of the
 // last run that wrote it. When this run's pedigree leaves one of them out and
 // also names somebody new, it is another family, or the same one with a person
 // exchanged, and this run would replace those results. A family that only lost
-// people, or only gained some, goes into its folder again.
+// people, or only gained some, goes into its folder again. A members.tsv with a
+// column twice, or without a 'sample' column, does not say who is in it.
 // Returns the message to stop with, or null when the run can use the folder.
 def family_folder_error(folder, people) {
     def members = folder.resolve('members.tsv')
-    def before  = members.exists() ? members.readLines().drop(1).collect { l -> l.split('\t')[0].trim() }.findAll { s -> s } : []
+    def lines   = members.exists() ? members.readLines('UTF-8') : []
+    def cols    = lines ? pedigree_columns(lines[0]) : []
+    def twice   = cols.find { c -> c && cols.count(c) > 1 }
+    if (twice) {
+        return "${members}: the column '${twice}' is in the header twice: keep one."
+    }
+    def at      = cols.indexOf('sample')
+    if (at < 0 && lines.any { l -> pedigree_cell(l) }) {
+        return "${members}: the first line must be a header with a 'sample' column."
+    }
+    def before  = at < 0 ? [] : lines.drop(1).collect { l -> l.split('\t', -1) }.findAll { v -> v.size() > at }
+        .collect { v -> pedigree_cell(v[at]) }.findAll { s -> s }
     def gone    = before.findAll { s -> !people.contains(s) }
     def added   = people.findAll { s -> !before.contains(s) }.sort()
     gone && added ? "${folder} holds the results of a family with ${gone.join(', ')}, not in --pedigree, which names " +
         "${added.join(', ')} instead. Give this family a folder of its own with --family_name, or, if it is the same " +
         "family with a person exchanged or renamed, move that folder away first." : null
+}
+
+// Why a new family cannot have this name, or null: its folder gets it too.
+def family_name_error(name) {
+    if (!(name ==~ /^[a-zA-Z0-9._-]+$/) || name.startsWith('-')) {
+        return "names the family's folder: use only a-z, A-Z, 0-9, '.', '_', '-', and do not start it with '-'."
+    }
+    name.startsWith('.') ? "names the family's folder, and a name that starts with '.' hides it: remove the dot, " +
+        "for example '${name.replaceFirst(/^[.-]+/, '') ?: 'family'}'." : null
 }
 
 workflow {
@@ -563,29 +596,41 @@ workflow {
     // checks the rest before the joint call starts.
     def pedigree   = params.pedigree
     // The family's folder under --outdir: --family_name, else 'family'
-    def family_dir = params.family_name ?: 'family'
+    def family_dir = (params.family_name ?: 'family').toString()
+    // Checked without --pedigree too: then the name would be ignored.
+    def bad_folder = family_name_error(family_dir)
+    if (bad_folder) {
+        error "--family_name '${family_dir}' ${bad_folder}"
+    }
     def family_ids = []
     def couple_ids = []
     def family_people = []
     def glnexus_preset = params.glnexus_preset
     if (pedigree) {
-        def ped_lines = file(pedigree, checkIfExists: true).readLines().findAll { l -> l.trim() }
-        def ped_cols  = ped_lines ? ped_lines[0].replaceFirst(/^#/, '').split('\t').collect { c -> c.trim().toLowerCase() } : []
+        def ped_lines = file(pedigree, checkIfExists: true).readLines('UTF-8').findAll { l -> pedigree_cell(l) }
+        def ped_cols  = ped_lines ? pedigree_columns(ped_lines[0]) : []
         def si        = ped_cols.indexOf('sample')
         if (si < 0) {
             error "--pedigree ${pedigree}: the first line must be a header with a 'sample' column " +
                   "(sample, sex, father, mother, partner, tab separated, after an optional family column; see " +
                   "assets/pedigree.example.tsv and assets/families.example.tsv)."
         }
-        if (!(family_dir ==~ /^[a-zA-Z0-9._-]+$/) || family_dir.startsWith('-')) {
-            error "--family_name '${family_dir}' names the family's folder: use only a-z, A-Z, 0-9, '.', '_', '-', " +
-                  "and do not start it with '-'."
+        def twice = ped_cols.find { c -> c && ped_cols.count(c) > 1 }
+        if (twice) {
+            error "--pedigree ${pedigree}: the column '${twice}' is in the header twice: keep one."
         }
         def ped_rows = ped_lines.drop(1).findAll { l -> !l.startsWith('#') }
-            .collect { l -> l.split('\t', -1).collect { c -> c.trim() } }
+            .collect { l -> l.split('\t', -1).collect { c -> pedigree_cell(c) } }
         def fi = ped_cols.indexOf('family')
         if (fi >= 0) {
-            def families = ped_rows.collect { v -> fi < v.size() ? v[fi] : '' }.findAll { f -> f && f != '.' }.unique().sort()
+            // Every name in the file is checked, also of a family that does not run. An empty cell, '.', '0' and
+            // '-9' name none (og-pedigree's missing).
+            def families = ped_rows.collect { v -> fi < v.size() ? v[fi] : '' }
+                .findAll { f -> !(f in ['', '.', '0', '-9']) }.unique().sort()
+            def bad_name = families.find { f -> family_name_error(f) }
+            if (bad_name) {
+                error "--pedigree ${pedigree}: the family name '${bad_name}' ${family_name_error(bad_name)}"
+            }
             if (params.family_name && !families.contains(params.family_name)) {
                 error "--family_name ${params.family_name}: ${pedigree} has no such family; its families are: " +
                       "${families ? families.join(', ') : 'none'}."
@@ -1958,13 +2003,13 @@ workflow {
     // this run, beside a data file this run replaced, it may index other
     // data; a hard link shares its time with the task's file in work/, and
     // touching that would make the next -resume run its downstream tasks
-    // again. The search covers each sample's folder and the family's under
+    // again. The search covers each sample's folder and, with --pedigree, the family's under
     // --outdir, six levels down, and skips the folder that holds the work
     // directory (run-all.sh puts it in <sample>/nextflow/). An index named
     // sample.bai or sample.crai belongs to sample.bam or sample.cram when
     // there is no sample.bai's data file.
     def index_ext   = ['.bai', '.crai', '.csi', '.tbi']
-    def index_roots = (samplesheet_rows.collect { row -> row.sample } + [params.family_name ?: 'family']).unique()
+    def index_roots = (samplesheet_rows.collect { row -> row.sample } + (pedigree ? [family_dir] : [])).unique()
         .collect { d -> file("${params.outdir}/${d}") }
     def index_skip  = workflow.workDir.toAbsolutePath().normalize().toString() + '/'
     run_info.onComplete {

@@ -18,6 +18,10 @@
 //! 4. family.js: nothing from outside, no innerHTML, no eval or new
 //!    Function, and `node --check` reads it (node is needed on CI). A
 //!    control plants each fault in a copy.
+//! 5. a family folder that cannot be listed or entered: its name is in no
+//!    answer, also when the site has messages for it, and its children stay
+//!    children on every page;
+//! 6. a family whose name starts with `.` or `_` opens like any other one.
 
 mod util;
 
@@ -430,6 +434,249 @@ fn index_entry(port: u16, name: &str) -> Value {
         .unwrap_or_else(|| panic!("no {name} in /runs.json"))
 }
 
+/// Whether each of the four people is a child, by `/runs.json`.
+fn children(port: u16) -> [bool; 4] {
+    ["child_a", "father_a", "gf_a", "loner"].map(|name| {
+        let child = field(&index_entry(port, name), "child").cloned();
+        assert!(matches!(child, Some(Value::Bool(_))), "{name}: {child:?}");
+        child == Some(Value::Bool(true))
+    })
+}
+
+#[test]
+fn a_closed_family_is_in_no_answer_and_its_children_stay_children() {
+    let f = Fam::new("closed-family");
+    let dir = f.w.root().join("family_a");
+    let set = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+    let srv = start(f.config());
+    let port = srv.port();
+    let text = |path: &str| get(port, path).text();
+    assert!(text("/").contains("family_a") && text("/runs.json").contains("family_a"));
+    assert_eq!(children(port), [true, true, false, false]);
+    assert_eq!(
+        get(port, &format!("/runs/gf_a/finding/{NONSENSE}/")).status,
+        404
+    );
+    set(0o000);
+    let blocked = fs::read_dir(&dir).is_err();
+    set(0o755);
+    if !blocked {
+        eprintln!("[SKIP] chmod does not stop this user reading");
+        return;
+    }
+    // With 0o111 its files can be read by name, so it still says whom it lists.
+    for (mode, who) in [
+        (0o111, [true, true, true, false]),
+        (0o000, [true, true, true, true]),
+    ] {
+        for stored in [false, true] {
+            if stored {
+                store(&f.w, "family_a", &[STEP06_OK]);
+            }
+            set(mode);
+            let said = children(port);
+            let mut named = Vec::new();
+            let mut paths = vec![
+                "/".to_owned(),
+                "/runs.json".to_owned(),
+                "/metrics".to_owned(),
+            ];
+            for name in ["child_a", "father_a", "gf_a", "loner", "family_b"] {
+                for file in [
+                    "",
+                    "state.json",
+                    "snapshot.json",
+                    "results.json",
+                    "family.json",
+                ] {
+                    paths.push(format!("/runs/{name}/{file}"));
+                }
+            }
+            for path in &paths {
+                if text(path).contains("family_a") {
+                    named.push(path.as_str());
+                }
+            }
+            let own = [
+                "/runs/family_a/",
+                "/runs/family_a/state.json",
+                "/runs/family_a/family.json",
+                "/family/family_a/pedigree.svg",
+                "/family/family_a/relationships.tsv",
+            ]
+            .map(|path| get(port, path).status);
+            let state = get(port, "/runs/child_a/state.json").json();
+            let guess = get(port, &format!("/runs/gf_a/finding/{NONSENSE}/")).status;
+            set(0o755);
+            // Open again it is the family it was, also with its messages there.
+            let index = get(port, "/runs.json").text();
+            let page = get(port, "/runs/family_a/family.json");
+            let tree = get(port, "/family/family_a/pedigree.svg").status;
+            let kind = field(&get(port, "/runs/family_a/state.json").json(), "plugins")
+                .and_then(|p| field(p, "family"))
+                .and_then(|m| field(m, "kind"))
+                .cloned();
+            let _ = fs::remove_file(events_path(&f.w, "family_a"));
+            let at = format!("mode {mode:o}, stored {stored}");
+            assert!(named.is_empty(), "{at}: named by {named:?}");
+            assert_eq!(own, [404; 5], "{at}");
+            assert_eq!(said, who, "{at}");
+            assert_eq!(guess, 200, "{at}: an adult it may list is closed too");
+            let family = field(&state, "plugins").and_then(|p| field(p, "family"));
+            let unknown = family.and_then(|m| field(m, "unknown"));
+            assert_eq!(unknown, Some(&Value::Bool(true)), "{at}: {family:?}");
+            assert!(index.contains("/runs/family_a/"), "{at}: {index}");
+            assert_eq!((page.status, tree), (200, 200), "{at}: {}", page.text());
+            assert_eq!(kind, Some(Value::Str("family".into())), "{at}");
+        }
+    }
+    // One with a dot name that cannot be read counts for nothing.
+    let trash = f.w.root().join(".Trashes");
+    fs::create_dir_all(&trash).unwrap();
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o000)).unwrap();
+    let said = children(port);
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(said, [true, true, false, false]);
+    assert!(text("/").contains("family_a"), "open again");
+}
+
+/// The server cannot say whether results of a person whose own folder is
+/// closed have to stay closed, so the family's page waits for that folder.
+#[test]
+fn a_family_page_waits_while_a_members_own_folder_is_closed() {
+    let f = Fam::new("closed-member");
+    let srv = start(f.config());
+    let port = srv.port();
+    let page = || get(port, "/runs/family_a/family.json");
+    assert_eq!(page().status, 200);
+    for (name, stored) in [("child_a", true), ("child_a", false), ("father_a", true)] {
+        let dir = f.w.root().join(name);
+        let set = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        if !stored {
+            fs::remove_file(events_path(&f.w, name)).unwrap();
+        }
+        for mode in [0o111, 0o000] {
+            set(mode);
+            if fs::read_dir(&dir).is_ok() {
+                set(0o755);
+                eprintln!("[SKIP] chmod does not stop this user reading");
+                return;
+            }
+            let shut = page();
+            let own = get(port, &format!("/runs/{name}/")).status;
+            set(0o755);
+            let at = format!("{name}, stored {stored}, mode {mode:o}");
+            assert_eq!(
+                (shut.status, shut.text().as_str()),
+                (500, "family not readable\n"),
+                "{at}"
+            );
+            assert_eq!(own, 404, "{at}");
+            // Open again, the page has what it needs to keep the results closed.
+            let entry = family_entry(port, name);
+            let url = Value::Str(format!("/runs/{name}/"));
+            assert_eq!(field(&entry, "url"), Some(&url), "{at}");
+            assert_eq!(field(&entry, "child"), Some(&Value::Bool(true)), "{at}");
+        }
+    }
+    assert_eq!(
+        field(&family_entry(port, "child_a"), "attention"),
+        Some(&Value::Null)
+    );
+}
+
+/// While the results folder itself cannot be listed, a name that the site
+/// has only messages for can be that of a closed folder.
+#[test]
+fn a_results_folder_that_cannot_be_listed_names_nothing() {
+    let f = Fam::new("closed-root");
+    let root = f.w.root();
+    let dir = root.join("family_a");
+    let set = |d: &std::path::Path, mode| {
+        fs::set_permissions(d, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    store(&f.w, "family_a", &[STEP06_OK]);
+    let srv = start(f.config());
+    let port = srv.port();
+    let look = || {
+        let named: Vec<&str> = ["/", "/runs.json", "/metrics"]
+            .into_iter()
+            .filter(|path| get(port, path).text().contains("family_a"))
+            .collect();
+        let own = [
+            "/runs/family_a/",
+            "/runs/family_a/state.json",
+            "/runs/family_a/family.json",
+        ]
+        .map(|path| get(port, path).status);
+        (named, own)
+    };
+    set(&dir, 0o000);
+    set(&root, 0o111);
+    let blocked = fs::read_dir(&root).is_err();
+    let both = look();
+    set(&root, 0o755);
+    let folder = look();
+    set(&dir, 0o755);
+    let index = get(port, "/runs.json").text();
+    if !blocked {
+        eprintln!("[SKIP] chmod does not stop this user reading");
+        return;
+    }
+    assert_eq!(both, (vec![], [404; 3]), "neither can be listed");
+    assert_eq!(folder, (vec![], [404; 3]), "the root can");
+    assert!(index.contains("/runs/family_a/") && index.contains("/runs/child_a/"));
+}
+
+#[test]
+fn a_family_with_a_dot_or_underscore_name_opens() {
+    for name in [".fam_a", "_fam_a"] {
+        let f = Fam::new(&format!("name{name}"));
+        let dir = f.w.root().join(name);
+        fs::rename(f.w.root().join("family_a"), &dir).unwrap();
+        let srv = start(f.config());
+        let port = srv.port();
+        let url = format!("/runs/{name}/");
+        let index = get(port, "/runs.json").json();
+        let Some(Value::Array(families)) = field(&index, "families") else {
+            panic!("{index:?}")
+        };
+        let listed = |f: &Value| field(f, "url") == Some(&Value::Str(url.clone()));
+        assert!(families.iter().any(listed), "{name}: {families:?}");
+        assert!(get(port, "/").text().contains(&format!("href=\"{url}\"")));
+        assert_eq!(children(port), [true, true, false, false], "{name}");
+        for path in [
+            url.clone(),
+            format!("{url}state.json"),
+            format!("/family/{name}/pedigree.svg"),
+            format!("/family/{name}/relationships.tsv"),
+        ] {
+            assert_eq!(get(port, &path).status, 200, "{path}");
+        }
+        let member = get(port, "/runs/child_a/state.json").text();
+        assert!(member.contains(&url), "{member}");
+        // The check of step 38 counts as in any other family.
+        let refused = || {
+            let page = get(port, &format!("{url}family.json"));
+            assert_eq!(page.status, 200, "{}", page.text());
+            let page = page.json();
+            let check = field(&page, "state").and_then(|s| field(s, "check"));
+            check.and_then(|c| field(c, "refused")).cloned()
+        };
+        assert_eq!(refused(), Some(Value::Bool(false)), "{name}");
+        let table = dir.join("relationships.tsv");
+        let passed = fs::read_to_string(&table).unwrap();
+        write(&table, &passed.replacen("\tok\t", "\tmismatch\t", 1));
+        assert_eq!(refused(), Some(Value::Bool(true)), "{name}");
+        write(&table, &passed);
+        assert_eq!(refused(), Some(Value::Bool(false)), "{name}");
+        // Any other hidden folder is no run.
+        for path in ["/runs/.owngenome-live/", "/runs/.none/", "/runs/.../"] {
+            assert_eq!(get(port, path).status, 404, "{path}");
+        }
+    }
+}
+
 fn acts(entry: &Value) -> Option<Value> {
     field(entry, "levels")
         .and_then(|l| field(l, "act"))
@@ -445,6 +692,43 @@ fn family_entry(port: u16, name: &str) -> Value {
         .and_then(|runs| field(runs, name))
         .cloned()
         .unwrap_or_else(|| panic!("no {name} in family.json: {}", r.text()))
+}
+
+/// A pedigree that says twice who the father is says nothing: the last
+/// column would make the child a person with no parents.
+#[test]
+fn a_pedigree_with_a_column_twice_keeps_its_child_closed() {
+    let f = Fam::new("column-twice");
+    let dir = f.w.root().join("family_c");
+    fs::create_dir_all(&dir).unwrap();
+    let srv = start(f.config());
+    let port = srv.port();
+    let loner = || field(&index_entry(port, "loner"), "child").cloned();
+    assert_eq!(loner(), Some(Value::Bool(false)));
+    for (name, text) in [
+        (
+            "pedigree.tsv",
+            "sample\tfather\tFather\nloner\tgf_a\t.\ngf_a\t.\t.\n",
+        ),
+        (
+            "members.tsv",
+            "sample\tsequenced\tfather\tfather\nloner\tyes\tgf_a\t\ngf_a\tyes\t\t\n",
+        ),
+        (
+            "members.tsv",
+            "sample\tsex\tFather\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+             loner\tmale\tgf_a\t\t\t\tyes\tyes\ngf_a\tmale\t\t\t\t\tyes\tyes\n",
+        ),
+        // One column in other letters is still the column.
+        (
+            "members.tsv",
+            "sample\tFather\tsequenced\nloner\tgf_a\tyes\ngf_a\t\tyes\n",
+        ),
+    ] {
+        write(&dir.join(name), text);
+        assert_eq!(loner(), Some(Value::Bool(true)), "{name}");
+        fs::remove_file(dir.join(name)).unwrap();
+    }
 }
 
 #[test]

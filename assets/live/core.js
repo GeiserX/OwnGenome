@@ -563,7 +563,7 @@
       current = { child: true, unread: true, acts: null, opened: {}, order: [], perm: [] }; ownsPage = true; renderGate();
     });
   }
-  // A family's children with a run here, by the one rule (childIn, child_of in rust/crates/og-live/src/runs.rs): family.json
+  // A family's children with a run here, by the one rule (child_of in rust/crates/og-live/src/runs.rs): family.json
   // marks each member run `child` as the server decides it over every family, so a person who is a child in another
   // family is one here too. A member who was never sequenced, or has no run, has no report to close.
   function childRun(f, s) { var r = f.runs && f.runs[s]; return !!(r && r.url && r.child !== false); }
@@ -668,22 +668,16 @@
     }
     return f;
   }
-  // Who is a child, the server's one rule (child_of in rust/crates/og-live/src/runs.rs) over the families of runs.json: a run any
-  // readable family lists with a father or a mother; while a family cannot be read, every run while its members
-  // cannot be read (an empty member list) and the runs it lists while another of its files cannot be read.
-  function childIn(fams, name) {
-    function listed(f) { return (f.members || []).filter(function (m) { return m.sample === name; }); }
-    if (fams.some(function (f) { return listed(f).some(function (m) { return m.father || m.mother; }); })) { return true; }
-    return fams.some(function (f) { return !(f.members || []).length || (f.unreadable && listed(f).length > 0); });
-  }
-  // The home page decides from runs.json alone: a child's summary is closed when runs.json counts or names a result
-  // to act on (the server counts a child's from the summary its results.json reads).
+  // The home page decides from runs.json alone. Each run says there whether it is a child's (child_of in
+  // rust/crates/og-live/src/runs.rs, over every family, also one that runs.json does not list). A child's summary is
+  // closed when runs.json counts or names a result to act on (the server counts a child's from the summary its
+  // results.json reads).
   function projectRuns(data) {
-    var idx = copy(data), fams = idx.families || [];
+    var idx = copy(data);
     idx.runs = (idx.runs || []).map(function (r) {
       var n = r.act_gate_count || (r.levels && r.levels.act) ||
         (r.top || []).filter(function (x) { return x && x.level === 'act'; }).length;
-      if (!childIn(fams, r.name) || !n) { return r; }
+      if (r.child === false || !n) { return r; }
       return Object.assign(progressOf(r), { gated: true, results: true, screened: true, attention: null, levels: { act: n },
         top: [{ id: '', level: 'act', title: CLOSED_TEXT }], lead: CLOSED_TEXT, lead_closed: CLOSED_TEXT });
     });

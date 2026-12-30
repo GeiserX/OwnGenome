@@ -8,6 +8,8 @@
 //   2. A run with a data-quality and a doctor finding shows both counts, the quality one first.
 //   3. The quality count carries the red problem mark (live.css .lv.trust.problem), not the green
 //      check a passing quality section gets; the doctor count carries no problem mark.
+//   4. A result to act on is not named when runs.json says that the run is a child's, also when it lists
+//      no family of the child, and when it does not say. An adult's is named.
 // Controls: the same checks on a home.js with the quality count cut out, and on one that draws the
 // counts with U.level (no problem mark), must fail.
 //
@@ -94,9 +96,18 @@ function markClass(tile, lv) {
 }
 
 const run = (name, levels) => ({ name, url: '/runs/' + name + '/', state: 'finished', planned: 10, done: 10, failed: 0, running: 0,
-  levels, screened: true, lead: 'Invented lead.', top: [] });
+  child: false, levels, screened: true, lead: 'Invented lead.', top: [] });
 const ONLY = [run('DEMO-001', { act: 0, medicine: 0, review: 0, carrier: 0, trust: 1, info: 0 })];
 const BOTH = [run('DEMO-002', { act: 1, medicine: 0, review: 0, carrier: 0, trust: 2, info: 3 })];
+
+// The page's text for one run with a result to act on, and `child` as runs.json gives it.
+async function actText(child) {
+  const r = Object.assign(run('DEMO-003', { act: 1 }), { child, lead: 'GENEX in the lead.', lead_closed: '',
+    top: [{ id: 'x-1', level: 'act', title: 'GENEX in the title' }] });
+  const win = load(HOME, [r]);
+  for (let i = 0; i < 400 && win.document.documentElement.attrs['data-pgp-status'] !== 'ready'; i++) { await tick(); }
+  return win.document.documentElement.textContent;
+}
 
 async function checks(home, label) {
   const before = fails;
@@ -116,6 +127,12 @@ async function checks(home, label) {
 (async () => {
   if (!HOME.includes(QUALITY)) { check('home.js counts the quality level', false, 'countsRow has no ' + QUALITY); }
   await checks(HOME, 'home.js');
+  const adult = await actText(false);
+  check("an adult's result to act on is named", adult.includes('GENEX in the title') && adult.includes('GENEX in the lead'), adult);
+  for (const child of [true, undefined]) {
+    const text = await actText(child);
+    check('child ' + child + ': the result to act on is not named', text.includes('DEMO-003') && !text.includes('GENEX'), text);
+  }
   const failsBefore = fails;
   const cut = await checks(HOME.replace(QUALITY, ''), 'control, quality cut out, must fail');
   fails = failsBefore;

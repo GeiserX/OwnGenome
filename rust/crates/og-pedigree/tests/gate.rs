@@ -537,6 +537,14 @@ fn an_older_folder_shows_its_results_only_when_it_is_whole() {
                     .collect()
             })
         }),
+        ("a column twice in other letters", "not finished", |d| {
+            edit(d, "members.tsv", |t| {
+                let lines = t.lines().enumerate();
+                lines
+                    .map(|(i, l)| format!("{l}\t{}\n", if i == 0 { "Father" } else { "" }))
+                    .collect()
+            })
+        }),
         ("a member more", "not finished", |d| {
             edit(d, "members.tsv", |t| {
                 format!("{t}NEW4\tunknown\t\t\t\tyes\tyes\n")

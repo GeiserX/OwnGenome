@@ -683,6 +683,43 @@ fn a_child_or_an_unreadable_family_keeps_everything_closed() {
     assert_eq!(closed(&server(&g, &both)), json!([]));
     std::fs::remove_dir_all(&fam).unwrap();
     assert_eq!(closed(&server(&g, &both)), json!([]));
+    // A family of earlier versions can have a dot name. It decides for the
+    // people it lists, and for nobody else.
+    let hidden = g.dir.join("genomes/.fam");
+    std::fs::create_dir_all(&hidden).unwrap();
+    let finds = |s: &Server| structured(s, "og_findings", json!({})).to_string();
+    for (kid, want) in [("S1", json!(["act", "sensitive"])), ("S7", json!([]))] {
+        std::fs::write(
+            hidden.join("members.tsv"),
+            format!("sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n{kid}\tfemale\tdad\tmum\t\tyes\tyes\ndad\tmale\t\t\tmum\tyes\tno\nmum\tfemale\t\t\tdad\tyes\tno\n"),
+        )
+        .unwrap();
+        assert_eq!(closed(&server(&g, &both)), want, "{kid}");
+        let shown = finds(&server(&g, &both)).contains("APC");
+        assert_eq!(shown, kid != "S1", "{kid}");
+    }
+    std::fs::remove_dir_all(&hidden).unwrap();
+    // A pedigree with a column twice does not say who is a child.
+    let twice = g.dir.join("genomes/twice");
+    std::fs::create_dir_all(&twice).unwrap();
+    for (name, text) in [
+        (
+            "pedigree.tsv",
+            "sample\tfather\tFather\nS1\tdad\t.\ndad\t.\t.\n",
+        ),
+        (
+            "members.tsv",
+            "sample\tsex\tFather\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+             S1\tmale\tdad\t\t\t\tyes\tyes\ndad\tmale\t\t\t\t\tyes\tyes\n",
+        ),
+    ] {
+        std::fs::write(twice.join(name), text).unwrap();
+        assert_eq!(closed(&server(&g, &both)), json!(["act", "sensitive"]));
+        assert!(!finds(&server(&g, &both)).contains("APC"), "{name}");
+        std::fs::remove_file(twice.join(name)).unwrap();
+    }
+    std::fs::remove_dir_all(&twice).unwrap();
+    assert_eq!(closed(&server(&g, &both)), json!([]));
     // A link at the top: the scan cannot see what it points at.
     std::os::unix::fs::symlink("/", g.dir.join("genomes/link")).unwrap();
     assert_eq!(closed(&server(&g, &both)), json!(["act", "sensitive"]));
