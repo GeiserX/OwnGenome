@@ -15,7 +15,7 @@
                     "type": "string",
                     "format": "file-path",
                     "mimetype": "text/csv",
-                    "description": "Path to comma-separated samplesheet: sample, then fastq_1,fastq_2 (aligned and called), or bam,bam_index (called), or vcf,vcf_index (a VCF with one sample) with an optional bam,bam_index; sex (male or female) is required on every row that is called and when expansion_hunter is enabled. A row can also give cram,crai instead of the BAM, and gvcf,gvcf_index beside the VCF.",
+                    "description": "Path to comma-separated samplesheet: sample, then fastq_1,fastq_2 (aligned and called), or bam,bam_index (called), or vcf,vcf_index (a VCF with one sample) with an optional bam,bam_index; sex (male or female) is required on every row that is called and when expansion_hunter is enabled. A row can give a CRAM instead of a BAM. BAM and CRAM indexes are optional. Supply gvcf,gvcf_index only beside a VCF.",
                     "fa_icon": "fas fa-file-csv"
                 },
                 "outdir": {
@@ -54,6 +54,24 @@
                 "skip_trim": {
                     "type": "boolean",
                     "description": "Align the raw reads, without fastp trimming (SKIP_TRIM=true in scripts/01b-fastp-qc.sh).",
+                    "default": false,
+                    "fa_icon": "fas fa-cut"
+                },
+                "cram_ref": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Original FASTA for decoding a CRAM. Keep its .fai beside it. The cram_ref column overrides this path.",
+                    "fa_icon": "fas fa-database"
+                },
+                "cram_refget": {
+                    "type": "boolean",
+                    "description": "Allow Docker to fetch missing reference bases from EBI by sequence digest after local CRAM decoding fails for missing bases.",
+                    "default": false,
+                    "fa_icon": "fas fa-download"
+                },
+                "realign_trim": {
+                    "type": "boolean",
+                    "description": "Run fastp on recovered read pairs before alignment. Conflicts with --skip_trim.",
                     "default": false,
                     "fa_icon": "fas fa-cut"
                 },

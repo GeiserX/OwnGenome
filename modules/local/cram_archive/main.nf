@@ -23,12 +23,13 @@ process CRAM_ARCHIVE {
     label 'process_medium'
 
     // The CRAM is tens of GB: as for the BAM in modules/local/align_minimap2/main.nf
-    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, overwrite: 'standard', pattern: '*.cram'
-    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, overwrite: true,
-        saveAs: { f -> f.endsWith('.cram') ? null : f }
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, pattern: '*.cram', overwrite: 'standard', enabled: { !meta.realigned }
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, pattern: '*.cram.{crai,flagstat,checksum}', overwrite: true, enabled: { !meta.realigned }
+    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, pattern: '*.cram', overwrite: 'standard', enabled: { meta.realigned && !meta.archive_check }, saveAs: { n -> "${meta.realign_key}/${meta.realign_gen}/archive/${n}" }
+    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: params.publish_dir_mode, pattern: '*.cram.{crai,flagstat,checksum}', overwrite: true, enabled: { meta.realigned && !meta.archive_check }, saveAs: { n -> "${meta.realign_key}/${meta.realign_gen}/archive/${n}" }
 
     input:
-    tuple val(meta), path(bam), path(bai)
+    tuple val(meta), path(bam), path(bai), path(prior, stageAs: 'prior/*')
     path(reference)
     path(reference_fai)
 
@@ -36,6 +37,7 @@ process CRAM_ARCHIVE {
     tuple val(meta), path("${meta.id}_sorted.cram"), path("${meta.id}_sorted.cram.crai"), emit: cram
     tuple val(meta), path("${meta.id}_sorted.cram.flagstat"),                            emit: flagstat
     tuple val(meta), path("${meta.id}_sorted.cram.checksum"),                            emit: checksum
+    tuple val(meta), path('archive.sha256'), emit: receipt, optional: true
     path "versions.yml",                                                                  emit: versions
 
     when:
@@ -43,6 +45,28 @@ process CRAM_ARCHIVE {
 
     script:
     """
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+
+    # Bind the verified BAM and the four archive files in a fixed order.
+    archive_receipt() {
+        sha256sum "${bam}" ${meta.id}_sorted.cram{,.crai,.flagstat,.checksum} | cut -d' ' -f1 > archive.sha256
+        test "\$(head -1 archive.sha256)" = "${meta.bam_sha ?: ''}"
+    }
+    if ${meta.archive_check ? 'true' : 'false'}; then
+        # These links stay in the task. Both archive publishers are disabled.
+        ln -s prior/${meta.id}_sorted.cram{,.crai,.flagstat,.checksum} .
+        archive_receipt
+        if ! cmp archive.sha256 prior/archive.sha256; then
+            echo "Archive digest mismatch for ${meta.id}. Use a fresh results directory." >&2
+            exit 1
+        fi
+        samtools quickcheck -v ${meta.id}_sorted.cram
+        exit 0
+    fi
+
     # The lock scripts/34-cram-archive.sh takes: <BAM without .bam>.lock beside
     # the BAM this row names (the staged input links to it). While a bash
     # archive, --delete-bam or --restore of that BAM runs, this task stops
@@ -51,6 +75,7 @@ process CRAM_ARCHIVE {
     # (or an image without flock) is read without the lock, with a warning.
     bam_src=\$(readlink ${bam} || echo ${bam})
     lock="\${bam_src%.bam}.lock"
+    if ${meta.realigned}; then lock="\$PWD/archive.lock"; fi
     if command -v flock >/dev/null && { [ -e "\$lock" ] || touch "\$lock" 2>/dev/null; } && [ -r "\$lock" ]; then
         exec 9<"\$lock"
         if ! flock -n 9; then
@@ -85,10 +110,7 @@ process CRAM_ARCHIVE {
     fi
     echo "${meta.id}: BAM \$(du -k ${bam} | cut -f1) kB, CRAM \$(du -k ${meta.id}_sorted.cram | cut -f1) kB, flagstat and content checksums equal"
 
-    cat <<-END_VERSIONS > versions.yml
-    "${task.process}":
-        samtools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
-    END_VERSIONS
+    if ${meta.realigned}; then archive_receipt; fi
     """
 
     stub:
@@ -107,7 +129,7 @@ process CRAM_TO_BAM {
     label 'process_medium'
 
     input:
-    tuple val(meta), path(cram), path(crai)
+    tuple val(meta), path(cram, stageAs: "source/input.cram"), path(crai, stageAs: "source/input.cram.crai")
     path(reference)
     path(reference_fai)
 
@@ -125,7 +147,11 @@ process CRAM_TO_BAM {
     # CRAM (an older step 34, sarek) holds only the MD/NM that differ from the
     # reference and decodes with the samtools default, which regenerates them.
     # A header that cannot be read says neither, so the task stops there.
-    if ! samtools view -H --no-PG ${cram} > cram.header || [ ! -s cram.header ]; then
+    mkdir md5
+    export REF_PATH="\$PWD/md5/%s" REF_CACHE="\$PWD/md5/%s"
+    if ! samtools view -H --no-PG ${cram} | awk -F '\\t' -v OFS='\\t' '
+        \$1=="@SQ" { line=\$1; for(i=2;i<=NF;i++) if(\$i !~ /^UR:/) line=line OFS \$i; print line; next }
+        {print}' > cram.header || [ ! -s cram.header ]; then
         echo "ERROR: samtools could not read the header of ${cram}, which says how to decode it" >&2
         exit 1
     fi
@@ -133,10 +159,13 @@ process CRAM_TO_BAM {
     if awk '/^@PG/ { last = \$0 } END { exit !(last ~ /store_md=1/ && last ~ /store_nm=1/) }' cram.header; then
         decode="--input-fmt-option decode_md=0"
     fi
-    samtools view -@ ${task.cpus} -b --reference ${reference} \$decode -o ${meta.id}_from_cram.bam ${cram}
+    decode_cram() {
+        samtools reheader -P cram.header ${cram} | samtools view -@ ${task.cpus} -u --reference ${reference} \$decode -
+    }
+    decode_cram | samtools view -b -o ${meta.id}_from_cram.bam -
     samtools index -@ ${task.cpus} ${meta.id}_from_cram.bam
     samtools quickcheck -v ${meta.id}_from_cram.bam
-    samtools flagstat -@ ${task.cpus} --input-fmt-option reference=${reference} ${cram} > cram.flagstat
+    decode_cram | samtools flagstat -@ ${task.cpus} - > cram.flagstat
     samtools flagstat -@ ${task.cpus} ${meta.id}_from_cram.bam > bam.flagstat
     if ! diff cram.flagstat bam.flagstat >&2; then
         echo "ERROR: the BAM written from ${cram} does not hold the same reads (flagstat above: < CRAM, > BAM)" >&2
@@ -150,7 +179,7 @@ process CRAM_TO_BAM {
     checksum_rows() {
         samtools checksum -@ ${task.cpus} -PCMc -b 0xfff -f0 -F0 -z all,cigarx -t '*' "\$@" | tail -n +2 | LC_ALL=C sort
     }
-    checksum_rows --input-fmt-option reference=${reference} \$decode ${cram} > cram.checksum
+    decode_cram | checksum_rows - > cram.checksum
     checksum_rows ${meta.id}_from_cram.bam > bam.checksum
     if [ ! -s cram.checksum ] || [ ! -s bam.checksum ] || ! diff cram.checksum bam.checksum >&2; then
         echo "ERROR: the restored BAM content differs from ${cram}" >&2
