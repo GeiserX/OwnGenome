@@ -143,6 +143,15 @@ no_hits_read "step 27 after the refusal"
 run_expect 0 couple-after-refusal "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
 no_hits_read "step 39 after the refusal"
 
+# --- two people who left the pedigree -----------------------------------------------------
+# Their report in the family's folder goes, and so do their copies of it. A table of other content stays.
+plant "${G}/fam/couple_old1_old2.tsv" "${G}/old1/couple/old1_couple_carrier.tsv" "${G}/old2/couple/old2_couple_carrier.tsv" "${G}/old3/couple/old3_couple_carrier.tsv"
+echo 'of another family' > "${G}/old2/couple/old2_couple_carrier.tsv"
+run_expect 0 couple-of-others "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+gone "step 39 without them in the pedigree" "${G}/fam/couple_old1_old2.tsv" "${G}/old1/couple/old1_couple_carrier.tsv"
+[ "$(cat "${G}/old2/couple/old2_couple_carrier.tsv")" = 'of another family' ] || fail "step 39 moved a table that is not a copy of this family's"
+[ -e "${G}/old3/couple/old3_couple_carrier.tsv" ] || fail "step 39 moved the table of a person whom the report does not name"
+
 # --- step 07 stops before PharmCAT --------------------------------------------------------
 [ -e "${R07[0]}" ] || fail "no earlier report to test with"
 touch "${CASE_WORK}/cut"

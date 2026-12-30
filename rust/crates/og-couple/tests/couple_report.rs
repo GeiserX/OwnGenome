@@ -4781,32 +4781,31 @@ fn a_sex_check_file_with_several_samples_is_refused() {
 const MEMBERS: &str = "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
                        A\tfemale\t\t\tB\tyes\tyes\nB\tmale\t\t\tA\tyes\tyes\n";
 
-/// step 38's folder: members.tsv, and relationships.tsv with one row for A
-/// and B under the run mark `run` (`None`: the mark of that members.tsv).
-fn step_38(t: &Dir, name: &str, run: Option<&str>, row: [&str; 3]) -> [String; 2] {
+/// step 38's folder: members.tsv, relationships.tsv with one row for A and B
+/// and sex_check.tsv, under the run mark `run` (`None`: the mark of that
+/// members.tsv).
+fn step_38(t: &Dir, name: &str, run: Option<&str>, row: [&str; 3]) -> String {
     std::fs::create_dir_all(t.path(name)).unwrap();
     let members = t.put(&format!("{name}/members.tsv"), MEMBERS);
     let own = og_pedigree::run_mark::of_members(&members).unwrap();
     let [rel, verdict, reason] = row;
-    let table = t.put(
+    let mark = run.unwrap_or(&own);
+    t.put(
+        &format!("{name}/sex_check.tsv"),
+        &format!("sample\tverdict\treason\trun\nA\tok\t\t{mark}\nB\tok\t\t{mark}\n"),
+    );
+    t.put(
         &format!("{name}/relationships.tsv"),
         &format!(
             "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0\tibs0_rate\tibs2\tsites\tverdict\treason\trun\n\
-             A\tB\tpartners\t0.000\t{rel}\t10\t0.0010\t5000\t10000\t{verdict}\t{reason}\t{}\n",
-            run.unwrap_or(&own)
+             A\tB\tpartners\t0.000\t{rel}\t10\t0.0010\t5000\t10000\t{verdict}\t{reason}\t{mark}\n"
         ),
     );
-    [table, members]
+    t.path(name)
 }
 
-/// The report of the couple A and B of `ped`, with step 38's two files.
-fn related_screen(
-    f: &Fixture,
-    t: &Dir,
-    name: &str,
-    ped: &str,
-    files: Option<&[String; 2]>,
-) -> String {
+/// The report of the couple A and B of `ped`, with step 38's folder.
+fn related_screen(f: &Fixture, t: &Dir, name: &str, ped: &str, folder: Option<&String>) -> String {
     let ped = t.put(&format!("{name}.ped.tsv"), ped);
     let none = t.put("none.vcf", HEAD);
     let (ca, cb) = (format!("A={none}"), format!("B={none}"));
@@ -4823,8 +4822,8 @@ fn related_screen(
         "--clinvar",
         &cb,
     ];
-    if let Some([table, members]) = files {
-        args.extend(["--relationships", table, "--members", members]);
+    if let Some(dir) = folder {
+        args.extend(["--family-dir", dir]);
     }
     args.extend(["--out-dir", &out]);
     let (rc, log) = og("screen", &args);
@@ -4965,7 +4964,7 @@ fn a_table_of_another_run_or_a_refused_family_measures_nothing() {
     );
     // The pair agrees, but step 38 refused the family for a sex.
     let sex = step_38(&t, "sex", None, cousins);
-    let mark = og_pedigree::run_mark::of_members(&sex[1]).unwrap();
+    let mark = og_pedigree::run_mark::of_members(format!("{sex}/members.tsv")).unwrap();
     t.put(
         "sex/sex_check.tsv",
         &format!("sample\tverdict\trun\nA\tok\t{mark}\nB\tmismatch\t{mark}\n"),
@@ -4989,20 +4988,39 @@ fn a_table_of_another_run_or_a_refused_family_measures_nothing() {
     );
     let md = related_screen(&f, &t, "of-ok-sex", PED, Some(&agrees));
     assert!(md.contains("0.125"), "{md}");
-    for (name, files, why) in [
+    // Each file of the check alone, and with the check moved away for a new run.
+    let unfinished = "step 38's check of this family is not finished";
+    let mut lacks = Vec::new();
+    for file in ["members.tsv", "relationships.tsv", "sex_check.tsv"] {
+        let dir = step_38(&t, &format!("no-{file}"), None, cousins);
+        std::fs::remove_file(format!("{dir}/{file}")).unwrap();
+        lacks.push((format!("of-no-{file}"), dir));
+    }
+    let moved = step_38(&t, "moved", None, cousins);
+    std::fs::create_dir_all(format!("{moved}/previous/1")).unwrap();
+    for file in ["relationships.tsv", "sex_check.tsv"] {
+        std::fs::rename(
+            format!("{moved}/{file}"),
+            format!("{moved}/previous/1/{file}"),
+        )
+        .unwrap();
+    }
+    lacks.push(("of-moved".to_owned(), moved));
+    // Version 1.0.1 marked no run and wrote no sex table.
+    let old = step_38(&t, "old", None, cousins);
+    std::fs::remove_file(format!("{old}/sex_check.tsv")).unwrap();
+    t.put(
+        "old/relationships.tsv",
+        "sample_a\tsample_b\trelatedness\tverdict\treason\nA\tB\t0.125\tok\tx\n",
+    );
+    let lacks = lacks.iter().map(|(n, d)| (n.as_str(), d, unfinished));
+    for (name, files, why) in lacks.chain([
+        ("of-empty-sex", &empty, unfinished),
+        ("of-other-sex", &other, unfinished),
+        ("of-stale", &stale, unfinished),
         (
-            "of-empty-sex",
-            &empty,
-            "sex_check.tsv of step 38 cannot be read or is of another run",
-        ),
-        (
-            "of-other-sex",
-            &other,
-            "sex_check.tsv of step 38 cannot be read or is of another run",
-        ),
-        (
-            "of-stale",
-            &stale,
+            "of-old",
+            &old,
             "relationships.tsv is not of the last run of step 38",
         ),
         (
@@ -5011,7 +5029,7 @@ fn a_table_of_another_run_or_a_refused_family_measures_nothing() {
             "step 38's check refused this family",
         ),
         ("of-sex", &sex, "step 38's check refused this family"),
-    ] {
+    ]) {
         let md = related_screen(&f, &t, name, PED, Some(files));
         assert!(!md.contains(RELATED), "{name}: {md}");
         assert!(!md.contains("0.125"), "{name}: {md}");
@@ -5028,31 +5046,31 @@ fn a_table_of_another_run_or_a_refused_family_measures_nothing() {
             "{name}: {md}"
         );
     }
-    // One of the two files alone cannot say which run it is of.
+    // No check at all: as without the folder.
+    let md = related_screen(&f, &t, "of-none", PED, Some(&t.path(".")));
+    assert!(
+        md.contains("not measured (there is no relationships.tsv from step 38)"),
+        "{md}"
+    );
     let ped = t.put("alone.tsv", PED);
-    for (k, p) in [("--relationships", &stale[0]), ("--members", &stale[1])] {
-        let out = t.path("alone");
-        let (rc, log) = og(
-            "screen",
-            &[
-                "--pedigree",
-                &ped,
-                "--genes",
-                &f.genes,
-                "--par-bed",
-                &f.par,
-                k,
-                p,
-                "--out-dir",
-                &out,
-            ],
-        );
-        assert_ne!(rc, 0, "{log}");
-        assert!(
-            log.contains("--relationships and --members go together"),
-            "{log}"
-        );
-    }
+    let (gone, out) = (t.path("gone"), t.path("alone"));
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--family-dir",
+            &gone,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_ne!(rc, 0, "{log}");
+    assert!(log.contains("--family-dir: no folder"), "{log}");
 }
 
 #[test]

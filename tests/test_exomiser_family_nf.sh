@@ -418,7 +418,10 @@ cat > "${FB}/og" << EOF
 # family report and couple screen: stand-ins, because the joint call here holds no variant
 case "\$1 \$2" in
   "family report") touch de_novo.tsv compound_het.tsv trio_sites.tsv && echo report > family_report.md; exit ;;
-  "couple screen") touch couple_dad_kid.tsv couple_dad_kid.md dad_couple_carrier.tsv; exit ;;
+  "couple screen") # with the three files of the family's own check, under the names og reads
+    case " \$* " in *" --family-dir check "*) ;; *) exit 9 ;; esac
+    for f in members relationships sex_check; do [ -s "check/\$f.tsv" ] || exit 9; done
+    touch couple_dad_kid.tsv couple_dad_kid.md dad_couple_carrier.tsv; exit ;;
 esac
 exec "$OG" "\$@"
 EOF

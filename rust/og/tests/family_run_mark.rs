@@ -363,13 +363,13 @@ fn a_checked_run_that_stops_before_its_report_shows_no_old_results() {
     prepare(&d, &input("trio.tsv"), "run-2");
     assert_eq!(check(&d, &input("pairs-ok.tsv")), 0);
     let p = page(&d);
-    assert_eq!(state(&p), "passed");
+    assert_eq!(state(&p), "again", "the report is of run 1");
+    assert_nothing_shown(&p, "run 1's results beside run 2's check");
+    fs::remove_file(d.join("family_report.md")).unwrap();
+    let p = page(&d);
+    assert_eq!(state(&p), "passed", "the report comes last");
     assert_eq!(verdicts(&p).len(), 3);
-    assert_eq!(
-        results(&p),
-        (0, 0, false),
-        "run 1's results beside run 2's check"
-    );
+    assert_eq!(results(&p), (0, 0, false), "the other files of run 1");
 }
 
 #[test]
