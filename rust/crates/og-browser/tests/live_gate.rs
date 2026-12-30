@@ -2152,15 +2152,18 @@ fn finding_route_checks(base: &str) -> String {
 /// A family folder's table with every row that names DEMO-003 changed: each
 /// cell that names no person grows by 37 when it is a number and gets a
 /// suffix when it is text. The run a row belongs to stays: a row of another
-/// run is not shown at all. How many rows changed.
+/// run is not shown at all. A verdict of the relationship check becomes the
+/// other one that is no refusal: with a word the check does not write, the
+/// family counts as not checked. How many rows changed.
 fn change_tsv(path: &Path) -> usize {
     let mut rows = 0;
     let mut out = String::new();
-    let mut run = None;
+    let (mut run, mut verdict) = (None, None);
     for (i, line) in fs::read_to_string(path).unwrap().lines().enumerate() {
         let cells: Vec<&str> = line.split('\t').collect();
         if i == 0 {
             run = cells.iter().position(|c| *c == "run");
+            verdict = cells.iter().position(|c| *c == "verdict");
         }
         if i == 0 || !cells.iter().any(|c| c.split(',').any(|m| m == CHILD)) {
             out.push_str(line);
@@ -2172,6 +2175,8 @@ fn change_tsv(path: &Path) -> usize {
                 .map(|(n, c)| {
                     if Some(n) == run || c.split(',').all(|m| m.starts_with("DEMO-")) {
                         (*c).to_owned()
+                    } else if Some(n) == verdict {
+                        "warn".to_owned()
                     } else if let Ok(n) = c.parse::<i64>() {
                         (n + 37).to_string()
                     } else if let Ok(x) = c.parse::<f64>() {

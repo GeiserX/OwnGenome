@@ -50,7 +50,9 @@ impl Sample {
             "og-summary-port-{case}-{}-{now}-{seq}",
             std::process::id()
         ));
-        fs::create_dir(&dir).expect("create the synthetic sample folder");
+        // In a results folder of its own: the folders beside a sample decide on its family results.
+        let dir = dir.join(id);
+        fs::create_dir_all(&dir).expect("create the synthetic sample folder");
         Self { dir, id }
     }
 
@@ -100,7 +102,7 @@ impl Sample {
 
 impl Drop for Sample {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        let _ = fs::remove_dir_all(self.dir.parent().unwrap());
     }
 }
 

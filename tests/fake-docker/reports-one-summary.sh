@@ -12,7 +12,11 @@
 #      again, whichever it is;
 #   5. a render that fails leaves every file as it was;
 #   6. a run that starts while a report is made keeps its folder as it is, and
-#      the step says so and fails.
+#      the step says so and fails;
+#   7. a family check (step 38) that refuses while a report is made: the report
+#      is saved without the couple screen, and when that report cannot be made
+#      nothing is saved and the step fails. A results folder that is not there
+#      stops the publisher.
 # 1 to 5 run without and with a run's snapshot (logs/run_snapshot.json).
 # The hook runs og report render with the host's bin/og, so the reports are
 # the real ones (the Guard fake-docker job builds it into bin/.og).
@@ -37,6 +41,7 @@ case "${*:2}" in
     if [ "$2 $3" = 'report render' ]; then
       [ ! -e "${CASE_WORK}/fail-render" ] || exit 1
       if [ -e "${CASE_WORK}/start-run" ]; then "${REPO_ROOT}/bin/og" report publish start "${GENOME_DIR}/sample1" later-run; fi
+      if [ -e "${CASE_WORK}/refuse-now" ]; then cp "${CASE_WORK}/refuse-now" "${GENOME_DIR}/fam/relationships.tsv"; fi
     fi
     exec "${mapped[@]}" ;;
 esac
@@ -157,6 +162,58 @@ for mode in standalone snapshot; do
     [ -z "$(find "${S}/logs" -name '.report*')" ] || miss "6: the ${step} step left its private folder"
   done
 done
+
+# --- 7. the family check refuses meanwhile ---
+# with_family: the couple screen of sample1 and sample2, and their family with a check that passed.
+# A table of the same check with a refusal is left in ${CASE_WORK}/refused.
+with_family() {
+  local f="${GENOME_DIR}/fam" mark
+  mkdir -p "$f" "${S}/couple"
+  printf 'gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\nGENECPL\tCondition\tshared\t1 in 4\tsample1\tc.1A>G\tsample2\tc.2A>G\twhy\n' > "${S}/couple/sample1_couple_carrier.tsv"
+  printf 'sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\trun\nsample1\tfemale\t\t\tsample2\tyes\tyes\tr1\nsample2\tmale\t\t\tsample1\tyes\tyes\tr1\n' > "${f}/members.tsv"
+  mark=$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "${f}/members.tsv")
+  printf 'sample\tverdict\treason\trun\nsample1\tok\tr\t%s\nsample2\tok\tr\t%s\n' "$mark" "$mark" > "${f}/sex_check.tsv"
+  printf 'sample_a\tsample_b\tverdict\treason\trun\nsample1\tsample2\tok\tr\t%s\n' "$mark" > "${f}/relationships.tsv"
+  sed 's/\tok\t/\tmismatch\t/' "${f}/relationships.tsv" > "${CASE_WORK}/refused"
+  grep -q mismatch "${CASE_WORK}/refused" || fail "7: this case has no refusal to give"
+}
+for mode in standalone snapshot; do
+  for step in html text; do
+    if [ "$step" = html ]; then made=$HTML; else made=$TXT; fi
+    start_with html text
+    with_family
+    "$step" || miss "7: the ${step} step failed on a family that passed: $(tail -3 "${CASE_WORK}/step.out")"
+    grep -q GENECPL "$made" || miss "7: control: the ${step} report does not show the couple screen"
+    cp "${CASE_WORK}/refused" "${CASE_WORK}/refuse-now"
+    replace; touch "$HITS"
+    "$step" || miss "7: the check refused while the ${step} step made its report, and the step failed: $(tail -3 "${CASE_WORK}/step.out")"
+    shows "7: the report without the couple screen" GENEB "$SUM" "$made"
+    for f in "$SUM" "$made" "$INDEX"; do ! grep -q GENECPL "$f" || miss "7: ${f##*/} shows the couple screen of a refused family"; done
+    ! grep -q GENECPL "${S}/logs/run_snapshot.json" 2>/dev/null || miss "7: the snapshot holds the couple screen of a refused family"
+    if [ "$step" = html ]; then
+      grep -q '<meta name="owngenome-family-results" content="none">' "$HTML" || miss "7: the HTML report does not say that it has no family result"
+    fi
+    [ -z "$(find "${S}/logs" -name '.report*')" ] || miss "7: the ${step} step left its private folder"
+    rm "${CASE_WORK}/refuse-now"
+  done
+done
+start_with html text
+with_family
+cp "${CASE_WORK}/refused" "${GENOME_DIR}/fam/relationships.tsv"
+before=$(files)
+# This summary was made for a sample that hides its secondary findings, so no report can be made from it now.
+stage="${CASE_WORK}/stage"; mkdir -p "$stage"
+printf '{"sample":"sample1","secondary_findings":false,"sections":{"couple":{"title":"Couple","state":"ok","data":{"partner":"sample2","shared":["GENECPL"]}}}}\n' > "${stage}/summary.json"
+rc=0; bash "${SCRIPTS}/publish-run.sh" standalone "$S" "" "$stage" > "${CASE_WORK}/step.out" 2>&1 || rc=$?
+[ "$rc" -eq 3 ] || miss "7: a report with a held result that cannot be made without it gave exit ${rc}, not 3"
+grep -q 'sample1: no new report was saved, because it shows a result that the family check (step 38) holds back' "${CASE_WORK}/step.out" \
+  || miss "7: the publisher does not say why it saved nothing: $(tail -3 "${CASE_WORK}/step.out")"
+[ "$(files)" = "$before" ] || miss "7: a publisher that saved nothing changed files"
+rc=0; "${REPO_ROOT}/bin/og" report publish standalone "$S" "" "$stage" --results-root "${GENOME_DIR}/none" > "${CASE_WORK}/step.out" 2>&1 || rc=$?
+[ "$rc" -eq 1 ] || miss "7: a results folder that is not there gave exit ${rc}, not 1"
+rc=0; "${REPO_ROOT}/bin/og" report publish standalone "$S" "" "$stage" > "${CASE_WORK}/step.out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || miss "7: a publisher that was given no results folder gave exit ${rc}, not 2"
+[ "$(files)" = "$before" ] || miss "7: a publisher that refused changed files"
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} checks failed, see above"
 echo "PASS: the summary, the HTML report and the text report of a sample belong together, also after a step that failed or was cut short."

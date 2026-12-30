@@ -192,12 +192,19 @@ function files() {
   check('a check of another run is asked for again', /must be run again \(step 38\)/.test(again.text), again.text);
   check('it is neither a match nor a refusal nor "not run"', !MATCH.test(again.text) && !/refused|disagree|Not run yet/.test(again.text), again.text);
   check('it says so in the relationship chapter and at the children', again.notes.length === 2, again.notes);
-  // After a refusal the couple screen is not shown: the samples may be swapped.
+  // After a refusal the couple screen is not shown: the samples may be swapped. The server says why.
   const held = await withCheck({ state: 'refused', refused: true, sex: [swapped] }, false, (f) => {
-    none(f); f.state.couples = [{ a: 'DEMO-001', b: 'DEMO-002', report: null, table: null, screened: false, held: true, shared: 0, x_linked: 0 }];
+    none(f); f.state.couples = [{ a: 'DEMO-001', b: 'DEMO-002', report: null, table: null, screened: false, held: true, shared: 0, x_linked: 0,
+      held_text: 'DEMO-001 and DEMO-002: the carrier screen is not shown, because the relationship check refused this family (step 38).' }];
   });
   check('a refused family says why its couple screen is not shown', /the carrier screen is not shown, because the relationship check refused/.test(held.text)
     && !/not screened/.test(held.text), held.text);
+  const other = await withCheck({ state: 'passed', refused: false, sex: [] }, false, (f) => {
+    f.state.couples = [{ a: 'DEMO-001', b: 'DEMO-002', report: null, table: null, screened: false, held: true, shared: 0, x_linked: 0,
+      held_text: 'DEMO-001 and DEMO-002: the carrier screen is not shown, because of the relationship check of another family folder (step 38).' }];
+  });
+  check('a family that passed says when another folder holds its couple screen', /because of the relationship check of another family folder/.test(other.text)
+    && !/refused this family|not screened/.test(other.text), other.text);
   // A file of the check that cannot be read is named; the rest of the page stays.
   const lost = await withCheck({ state: 'unreadable', refused: false, sex: null, unreadable: 'sex_check.tsv' }, false, (f) => { f.ibd_pairs = []; });
   check('an unreadable sex check is no match and no refusal, and the file is named',

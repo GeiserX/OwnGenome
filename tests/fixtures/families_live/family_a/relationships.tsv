@@ -1,3 +1,16 @@
 sample_a	sample_b	declared	expected_relatedness	relatedness	ibs0	ibs0_rate	ibs2	sites	verdict	reason	run
 child_a	father_a	parent-child	0.5	0.49	3	0.0006	2400	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
 child_a	child_b	full siblings	0.5	0.51	200	0.04	2600	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_a	gf_a	grandparent-grandchild	0.25	0.25	420	0.084	2300	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_a	gm_a	grandparent-grandchild	0.25	0.25	420	0.084	2300	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_a	mother_a	parent-child	0.5	0.49	3	0.0006	2400	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_b	father_a	parent-child	0.5	0.49	3	0.0006	2400	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_b	gf_a	grandparent-grandchild	0.25	0.25	420	0.084	2300	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_b	gm_a	grandparent-grandchild	0.25	0.25	420	0.084	2300	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_b	mother_a	parent-child	0.5	0.49	3	0.0006	2400	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+father_a	gf_a	parent-child	0.5	0.5	2	0.0004	2410	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+father_a	gm_a	parent-child	0.5	0.5	2	0.0004	2410	5000	ok	same degree as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+father_a	mother_a	partners	0	0.01	900	0.18	1900	5000	ok	unrelated, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+gf_a	gm_a	partners	0	0.01	900	0.18	1900	5000	ok	unrelated, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+gf_a	mother_a	unrelated	0	0.0	910	0.182	1890	5000	ok	unrelated, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+gm_a	mother_a	unrelated	0	0.0	910	0.182	1890	5000	ok	unrelated, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
