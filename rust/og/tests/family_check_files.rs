@@ -1055,7 +1055,12 @@ fn a_report_made_while_one_family_is_held_shows_nothing_of_the_next() {
         let site = Site::start(&work, &root);
         let report = |site: &Site| site.get(&format!("/runs/{C}/report.html"));
         assert!(report(&site).contains(NEXT), "control");
+        // The ranking alone is held by it. The couple's own file is not.
+        let raw = |kind: &str, end: &str| site.get(&format!("/runs/{C}/{kind}/{C}_{end}.tsv"));
+        let couple = || raw("couple", "couple_carrier");
         hold("uno");
+        assert!(couple().contains(NEXT), "{published}: before a new report");
+        assert!(raw("exomiser", "exomiser_top").contains(FILE_HELD));
         assert!(report(&site).contains(CLOSED), "the older report closes");
         assert!(!report(&site).contains(TEXT_CLOSED), "a new one opens");
         save("run-2");
@@ -1065,7 +1070,13 @@ fn a_report_made_while_one_family_is_held_shows_nothing_of_the_next() {
         assert!(!report(&site).contains(CLOSED));
         let live = site.get(&format!("/runs/{C}/results.json"));
         assert!(live.contains(NEXT), "the couple itself is not held yet");
+        assert!(couple().contains(NEXT), "{published}: nor its file");
         hold("tres");
+        let file = couple();
+        assert!(
+            file.contains(FILE_HELD) && !file.contains(NEXT),
+            "{published}: {file}"
+        );
         for (path, text) in answers_of(&site, C) {
             for gene in [NEXT, OWN] {
                 assert!(!text.contains(gene), "{published} {path}: {gene}: {text}");
@@ -1264,6 +1275,93 @@ fn the_couple_file_of_a_person_whose_partner_is_held_is_held() {
     }
 }
 
+/// The summary made while A's partner is held does not say who that is. The
+/// report of before beside it still shows the couple, so it stays closed, in
+/// the folder and in a publication, until nobody is held. A report made
+/// without the couple opens.
+#[test]
+fn an_older_report_beside_a_summary_without_the_partner_stays_closed() {
+    for published in [false, true] {
+        let (work, root) = start(&format!("lost-{published}"));
+        fs::remove_dir_all(root.join(FAMILY)).unwrap();
+        let (dir, other) = (root.join(A), root.join("famverde"));
+        if published {
+            publish(&work, &root, A, |_| ());
+        }
+        let page = dir.join(format!("{A}_report.html"));
+        assert!(
+            fs::read_to_string(&page).unwrap().contains(COUPLE),
+            "control"
+        );
+        family_of_two(&other, [B, C], "mismatch");
+        let new = work.join("new");
+        let id = ["--run-id", "run-1"];
+        render(&root, A, &new, if published { &id } else { &[] });
+        let summary = fs::read_to_string(new.join("summary.json")).unwrap();
+        assert!(!summary.contains(COUPLE) && !summary.contains(B));
+        let save = |stage: &Path| {
+            Command::new(OG)
+                .args(["report", "publish", "report", path(&dir), "run-1"])
+                .args([path(stage), "--results-root", path(&root)])
+                .output()
+                .unwrap()
+                .status
+                .code()
+        };
+        if published {
+            let mixed = work.join("mixed");
+            fs::create_dir(&mixed).unwrap();
+            for f in ["report.html", "report.txt", "search_index.json"] {
+                let f = format!("{A}_{f}");
+                fs::copy(dir.join(&f), mixed.join(&f)).unwrap();
+            }
+            put(mixed.join("summary.json"), &summary);
+            assert_eq!(save(&mixed), Some(3), "the publisher saves no such mix");
+            family_of_two(&other, [B, C], "ok");
+            assert_eq!(save(&mixed), Some(0));
+            family_of_two(&other, [B, C], "mismatch");
+        } else {
+            put(dir.join("summary.json"), &summary);
+        }
+        assert!(fs::read_to_string(&page).unwrap().contains(COUPLE));
+        let site = Site::start(&work, &root);
+        let pages = ["report.html".to_owned(), format!("{A}_report.html")];
+        let pages = pages.map(|p| format!("/runs/{A}/{p}"));
+        let txt = format!("/runs/{A}/{A}_report.txt");
+        for p in &pages {
+            let text = site.get(p);
+            assert!(text.starts_with("HTTP/1.1 409 "), "{published} {p}: {text}");
+        }
+        assert!(site.get(&txt).contains(TEXT_CLOSED), "{published}");
+        assert!(site.get(FILES_OF[0].0).contains(FILE_HELD), "{published}");
+        for (p, text) in answers_of(&site, A) {
+            assert!(!text.contains(COUPLE), "{published} {p}: {text}");
+            assert!(!text.contains(B) || p == "/" || p == "/runs.json", "{p}");
+        }
+        // The way out: the partner's family has passed.
+        family_of_two(&other, [B, C], "ok");
+        for p in &pages {
+            assert!(site.get(p).contains(COUPLE), "{published} {p}: it passed");
+        }
+        family_of_two(&other, [B, C], "mismatch");
+        assert!(site.get(&pages[0]).contains(CLOSED), "{published}");
+        // A page that was made without the couple.
+        if published {
+            assert_eq!(save(&new), Some(0));
+        } else {
+            fs::copy(new.join(format!("{A}_report.html")), &page).unwrap();
+        }
+        for p in &pages {
+            let text = site.get(p);
+            assert!(text.starts_with("HTTP/1.1 200 "), "{published} {p}: {text}");
+            assert!(plain(&text).contains(REFUSED) && !text.contains(COUPLE));
+        }
+        assert!(site.get(&txt).contains(TEXT_CLOSED), "{published}");
+        drop(site);
+        let _ = fs::remove_dir_all(&work);
+    }
+}
+
 /// A couple of A's has left the family, so A's couple screen is held and A's
 /// ranking is not. An entry of A's saved index that names no section can be of
 /// the couple: no address of the site gives it, nor does the command. An index
@@ -1397,6 +1495,31 @@ fn a_saved_summary_is_rendered_without_what_is_held_now() {
     assert!(!text.contains(RANKED) && text.contains(REFUSED), "{text}");
     let text = run(&["--sample-dir", path(&copy)]);
     assert!(text.contains(RANKED), "control: no family beside the copy");
+    // Collecting asks the families beside the sample's own folder, so another
+    // folder for them is refused before anything is written.
+    let task = work.join("collect").join(K);
+    put(
+        task.join(format!("exomiser/{K}_exomiser_top.tsv")),
+        &ranking(RANKED),
+    );
+    let (json, html) = (out.join("two.json"), out.join("two.html"));
+    let more: [&[&str]; 2] = [&["--json", path(&json)], &[]];
+    for more in more {
+        let done = Command::new(OG)
+            .args(["report", "render", "--sample", K, "--sample-dir"])
+            .args([path(&task), "--results-root", path(&root)])
+            .args(["-o", path(&html)])
+            .args(more)
+            .output()
+            .unwrap();
+        assert_eq!(done.status.code(), Some(2), "{done:?}");
+        let says = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert!(
+            says.contains("--results-root goes with --summary"),
+            "{says}"
+        );
+        assert!(!json.exists() && !html.exists() && !task.join("summary.json").exists());
+    }
     // A folder of all results that is not there says nothing about a family.
     for root in [work.join("none"), saved.clone()] {
         let (txt, json) = (out.join("no.txt"), out.join("no.json"));

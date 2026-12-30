@@ -1100,10 +1100,7 @@ impl Live {
         d: &Path,
         publication: Option<&Publication>,
     ) -> Vec<String> {
-        let saved = match publication {
-            Some(p) => p.value("summary").cloned(),
-            None => SavedSummary::read(d, &self.root).and_then(|s| s.parse().ok().flatten()),
-        };
+        let saved = self.saved_summary(d, publication);
         let old = saved.as_ref().and_then(|s| get_str(s, "sample"));
         [Some(name), old.filter(|old| *old != name)]
             .into_iter()
@@ -1126,12 +1123,33 @@ impl Live {
         if !gate.holds_any() {
             return false;
         }
-        let saved = match publication {
+        gate.couple(name, None).is_some()
+            || self
+                .saved_summary(d, publication)
+                .is_some_and(|v| og_summary::collect::family_hold::held(gate, d, &v).is_some())
+    }
+
+    /// Whether it holds the couple's own file of `name`.
+    pub(crate) fn couple_held(
+        &self,
+        name: &str,
+        d: &Path,
+        publication: Option<&Publication>,
+        gate: &og_pedigree::gate::Gate,
+    ) -> bool {
+        match self.saved_summary(d, publication) {
+            Some(v) if get_str(&v, "sample").is_some() => {
+                og_summary::collect::family_hold::couple_held(gate, d, &v).is_some()
+            }
+            _ => gate.couple(name, None).is_some(),
+        }
+    }
+
+    fn saved_summary(&self, d: &Path, publication: Option<&Publication>) -> Option<Value> {
+        match publication {
             Some(p) => p.value("summary").cloned(),
             None => SavedSummary::read(d, &self.root).and_then(|s| s.parse().ok().flatten()),
-        };
-        gate.couple(name, None).is_some()
-            || saved.is_some_and(|v| og_summary::collect::family_hold::held(gate, d, &v).is_some())
+        }
     }
 
     /// Why the person's page does not offer the saved report.

@@ -13,7 +13,7 @@
 
 use crate::layout::{self, People, header, record};
 use crate::run_mark;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -118,38 +118,54 @@ fn readings(pair: &str) -> Vec<(String, String)> {
 }
 
 /// The two people of the file `name` (`couple_<a>_<b>.tsv` or `.md`) in
-/// `dir`. A name that reads in more than one way does not say it. Then the
-/// report's heading does, and so do the table's rows; a table without a row is
-/// of the report beside it. `None` when nothing says it.
+/// `dir`. The table's rows say it, or the report's heading; a table without a
+/// row is of the report beside it. The name alone counts only when nothing
+/// says it and it reads in one way. `None` when nothing says it, or not of
+/// one couple of that name.
 pub fn couple_of_file(dir: &Path, name: &str) -> Option<(String, String)> {
+    couple_of(name, |f| fs::read(dir.join(f)).ok())
+}
+
+/// [`couple_of_file`] with the files as `read` gives them.
+pub fn couple_of(name: &str, read: impl Fn(&str) -> Option<Vec<u8>>) -> Option<(String, String)> {
     let base = name.strip_prefix("couple_")?;
     let (pair, table) = match base.strip_suffix(".tsv") {
         Some(pair) => (pair, true),
         None => (base.strip_suffix(".md")?, false),
     };
-    let mut ways = readings(pair);
-    if ways.len() < 2 {
-        return ways.pop();
-    }
-    let text = |end: &str| fs::read_to_string(dir.join(format!("couple_{pair}{end}"))).ok();
-    let mut said = BTreeSet::new();
-    if table {
-        said = table_couples(&text(".tsv")?)?;
-    }
-    if said.is_empty() {
+    let text = |end: &str| {
+        let bytes = read(&format!("couple_{pair}{end}"))?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let heading = || {
         let text = text(".md")?;
-        let heading = text
-            .lines()
-            .next()?
-            .strip_prefix("# Couple carrier screen: ")?;
-        let (a, b) = heading.split_once(" and ")?;
-        said.insert((a.to_owned(), b.to_owned()));
+        let line = text.lines().next()?;
+        let (a, b) = line
+            .strip_prefix("# Couple carrier screen: ")?
+            .split_once(" and ")?;
+        Some(BTreeSet::from([(a.to_owned(), b.to_owned())]))
+    };
+    let rows = if table {
+        text(".tsv").and_then(|t| table_couples(&t))
+    } else {
+        Some(BTreeSet::new())
+    };
+    let said = match rows {
+        Some(rows) if rows.is_empty() => heading(),
+        rows => rows,
+    };
+    let mut ways = readings(pair);
+    match said {
+        // One table is of one couple.
+        Some(said) => {
+            ways.retain(|(a, b)| {
+                said.contains(&(a.clone(), b.clone())) || said.contains(&(b.clone(), a.clone()))
+            });
+            if said.len() == 1 { ways.pop() } else { None }
+        }
+        None if ways.len() == 1 => ways.pop(),
+        None => None,
     }
-    ways.retain(|(a, b)| {
-        said.contains(&(a.clone(), b.clone())) || said.contains(&(b.clone(), a.clone()))
-    });
-    // One table is of one couple.
-    if said.len() == 1 { ways.pop() } else { None }
 }
 
 /// The couples that the rows of a couple's table name; `None` when it is not
@@ -349,7 +365,12 @@ fn family(dir: &Path) -> io::Result<Option<Family>> {
             couple_files.push((name.to_owned(), pair.to_owned()));
         }
     }
-    let files = Files::of(dir)?;
+    let mut files = Files::of(dir)?;
+    for (name, _) in &couple_files {
+        files
+            .couples
+            .insert(name.clone(), Got::of(&dir.join(name))?);
+    }
     let answer = files.answer(dir);
     let members = files.members.bytes().and_then(members);
     let pedigree = files.pedigree.bytes().and_then(pedigree);
@@ -371,7 +392,8 @@ fn family(dir: &Path) -> io::Result<Option<Family>> {
     let mut old = BTreeSet::new();
     if passed {
         for (name, pair) in couple_files {
-            let couples = couple_of_file(dir, &name).map_or_else(|| readings(&pair), |c| vec![c]);
+            let couples =
+                couple_of(&name, |f| files.couple(f)).map_or_else(|| readings(&pair), |c| vec![c]);
             old.extend(couples.into_iter().filter(|(a, b)| {
                 ![&checked, &declared]
                     .iter()
@@ -457,6 +479,8 @@ struct Files {
     pairs: Got,
     sexes: Got,
     report: Got,
+    /// The couples' files by name; only [`family`] reads them.
+    couples: BTreeMap<String, Got>,
 }
 
 impl Files {
@@ -468,7 +492,12 @@ impl Files {
             pairs: get(PAIRS)?,
             sexes: get(SEXES)?,
             report: get(REPORT)?,
+            couples: BTreeMap::new(),
         })
+    }
+
+    fn couple(&self, name: &str) -> Option<Vec<u8>> {
+        self.couples.get(name)?.bytes().map(<[u8]>::to_vec)
     }
 
     fn answer(&self, dir: &Path) -> Answer {
@@ -498,9 +527,11 @@ impl Files {
         if of_run.is_some_and(|m| m != mark) || !pairs.covers(&list.names) {
             return None;
         }
+        // A check of now can start from the members of version 1.0.1, and end before its tables.
+        let no_result = of_run.is_some() && report.as_deref().is_some_and(run_mark::no_result);
         if !list.marked && matches!(self.sexes, Got::Absent) {
             // Version 1.0.1 kept no word of the sexes: a pair that disagrees decides nothing there.
-            let fits = pairs.marks.is_empty() && !pairs.mismatch;
+            let fits = pairs.marks.is_empty() && !pairs.mismatch && !no_result;
             return fits.then_some(Answer::PassedUnmarked);
         }
         let sexes = table(&self.sexes, &["sample"])?;
@@ -511,7 +542,6 @@ impl Files {
         if pairs.mismatch || sexes.mismatch {
             return Some(Answer::Refused);
         }
-        let no_result = of_run.is_some() && report.as_deref().is_some_and(run_mark::no_result);
         (!no_result).then_some(Answer::Passed)
     }
 }
