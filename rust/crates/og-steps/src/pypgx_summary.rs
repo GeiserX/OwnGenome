@@ -40,7 +40,10 @@ use std::path::{Path, PathBuf};
 use og_io::Utf8;
 use pycompat::csv::{Quoting, Reader};
 
-use crate::pgx_rules::{self, CYP2D6_GT_VERIFIED, Error, TextLines, is_call, strip};
+use crate::pgx_rules::{
+    self, CYP2D6_GT_VERIFIED, Error, PYPGX_EVIDENCE_HOLD, PYPGX_PHENOTYPE_GENES, TextLines,
+    is_call, strip,
+};
 
 /// The summary's columns. `Core_dosage` comes last, so readers that count
 /// columns keep the first eleven where they were: on the CYP2C19 row it is
@@ -694,6 +697,21 @@ impl Observation {
             gt_alleles,
         })
     }
+
+    /// Single-X support for male G6PD (`<allele>/MALE` or `MALE/<allele>`):
+    /// accepts haploid `1` (single allele matching `self.alt`) or single-X
+    /// homozygous diploid `1/1`, passing FILTER, FT, and GQ floor. Holds
+    /// heterozygous `0/1`, `0/0`, haploid `0`, and partial/invalid GTs.
+    fn male_single_x_supported(&self, floor: i64) -> bool {
+        if self.site.filter != "PASS" || !self.sample_pass || !self.meets_gq_floor(floor) {
+            return false;
+        }
+        if !self.gt.contains(['/', '|']) {
+            let max_allele = self.allele_count.saturating_sub(1);
+            return parse_allele_index(&self.gt, max_allele) == Some(self.alt);
+        }
+        self.diploid(floor) == Some((self.alt, self.alt))
+    }
 }
 
 /// Genes whose pypgx 0.26.0 phenotype rests on allele functions CPIC has
@@ -728,12 +746,364 @@ enum OtherSites {
     /// One of those has no such call: missing from the VCF, no-called,
     /// failed, low GQ, or no VCF or allele table at all.
     Unassessed,
+    /// Malformed or multi-sample VCF header/record, unparseable POS, or
+    /// malformed/out-of-range GT (e.g. `0/2` on a 1-ALT row) tracked
+    /// separately from an absent variant-only site.
+    Invalid,
     /// Any one, the diplotype's own sites too, is called with an ALT that
     /// neither of its alleles explains.
     Alt,
-    /// Invalid header (not single-sample), dual-contig ambiguity, or malformed
-    /// overlapping record/GT.
-    Invalid,
+}
+
+/// Pinned PyPGx 0.26.0 GRCh38 repeat synonyms for UGT1A1
+/// (`variant-table.csv:1220-1221`, `allele-table.csv:1319-1321`):
+/// `*28` (`2-233760233-C-CAT` <-> `2-233760233-CAT-CATAT`) and
+/// `*37` (`2-233760233-C-CATAT` <-> `2-233760233-CAT-CATATAT`).
+const UGT1A1_SYNONYMS: [(&str, &str); 2] = [
+    ("2-233760233-C-CAT", "2-233760233-CAT-CATAT"),
+    ("2-233760233-C-CATAT", "2-233760233-CAT-CATATAT"),
+];
+
+fn variant_aliases(variant: &str) -> Vec<String> {
+    let norm = variant.trim_start_matches("chr");
+    let mut out = vec![norm.to_owned()];
+    for (canonical, alias) in UGT1A1_SYNONYMS {
+        if norm == canonical {
+            out.push(alias.to_owned());
+        } else if norm == alias {
+            out.push(canonical.to_owned());
+        }
+    }
+    out
+}
+
+fn expand_explained_variants(variants: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for v in variants {
+        for alias in variant_aliases(v) {
+            if !out.contains(&alias) {
+                out.push(alias);
+            }
+        }
+    }
+    out
+}
+
+/// One side of a `/`-separated diplotype resolved against PyPGx's allele table
+/// with whole-haplotype lookup first (preserving names like `DPYD`
+/// `c.1905+1G>A (*2A)` and `UGT1A1` `*80+*28` verbatim before any `+`/copy
+/// structural splitting).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedSide {
+    raw: String,
+    components: Vec<String>,
+    variants: Option<Vec<String>>,
+    structural: bool,
+}
+
+fn resolve_haplotype_side(gene: &str, raw_side: &str, tables: &Tables) -> ResolvedSide {
+    let side = strip(raw_side);
+    if let Some(vs) = tables.core_variants(gene, side) {
+        let structural = tables.structural(gene, side) != Some(false);
+        return ResolvedSide {
+            raw: side.to_owned(),
+            components: vec![side.to_owned()],
+            variants: Some(vs),
+            structural,
+        };
+    }
+    // Fall back to recognized structural syntax: trailing copy suffix (`x2`, `xN`)
+    // and/or `+`-separated tandem components where every component exists in the table.
+    let mut components = Vec::new();
+    let mut variants = Vec::new();
+    let mut saw_structural = false;
+    let parts: Vec<&str> = side.split('+').map(strip).collect();
+    if parts.len() > 1 {
+        saw_structural = true;
+    }
+    let mut all_known = !parts.is_empty();
+    for part in parts {
+        let base = without_copy_count(part);
+        if base != part {
+            saw_structural = true;
+        }
+        if base.is_empty() {
+            all_known = false;
+            break;
+        }
+        match tables.core_variants(gene, base) {
+            Some(vs) => {
+                components.push(base.to_owned());
+                for v in vs {
+                    if !variants.contains(&v) {
+                        variants.push(v);
+                    }
+                }
+            }
+            None => {
+                all_known = false;
+                break;
+            }
+        }
+    }
+    if all_known && saw_structural {
+        return ResolvedSide {
+            raw: side.to_owned(),
+            components,
+            variants: Some(variants),
+            structural: true,
+        };
+    }
+    ResolvedSide {
+        raw: side.to_owned(),
+        components: vec![side.to_owned()],
+        variants: None,
+        structural: false,
+    }
+}
+
+/// Unique component allele names of `diplotype` resolved whole-haplotype-first
+/// against `tables` for `defining_evidence`.
+fn resolved_alleles_for_evidence(gene: &str, diplotype: &str, tables: &Tables) -> Vec<String> {
+    let d = strip(diplotype);
+    if pgx_rules::no_call_text(d) || !d.contains('/') {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for half in d.split('/') {
+        let resolved = resolve_haplotype_side(gene, half, tables);
+        for comp in resolved.components {
+            if !comp.is_empty() && !out.iter().any(|x| x == &comp) {
+                out.push(comp);
+            }
+        }
+    }
+    out
+}
+
+fn scan_gene_other_sites(
+    gene: &str,
+    explained: &[String],
+    tables: &Tables,
+    vcf: &mut Vcf,
+    floor: i64,
+    haploid_ok: bool,
+    path: &str,
+) -> Result<Option<String>, Error> {
+    if !vcf.single_sample {
+        return Ok(Some(format!(
+            "{gene} defining sites not verified: VCF does not have exactly one sample"
+        )));
+    }
+    let sites = tables.gene_core_variants(gene);
+    if sites.is_empty() {
+        return Ok(Some(format!(
+            "{gene} defining sites not verified: pypgx allele table has no defining sites"
+        )));
+    }
+    for site in sites {
+        match vcf
+            .reference_call_with_ploidy(&site, explained, floor, haploid_ok)
+            .map_err(|e| Error::io(&e, path))?
+        {
+            OtherSites::Alt => {
+                return Ok(Some(format!(
+                    "{gene} defining site {} has an unexplained ALT call",
+                    variant_name(&site)
+                )));
+            }
+            OtherSites::Invalid => {
+                return Ok(Some(format!(
+                    "{gene} defining site {} has an invalid VCF record or genotype",
+                    variant_name(&site)
+                )));
+            }
+            OtherSites::Reference | OtherSites::Unassessed => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Verifies defining-site VCF evidence for the nine PyPGx phenotype-rule genes
+/// beyond CYP2D6, TPMT, and NUDT15. Returns `Ok(None)` when verified, or
+/// `Ok(Some(reason))` to hold the phenotype as `PYPGX_EVIDENCE_HOLD` while
+/// keeping `Status = "called"` and raw `Diplotype`/`CNV_call`.
+#[allow(clippy::too_many_arguments)]
+fn verify_phenotype_gene(
+    gene: &str,
+    diplotype: &str,
+    cnv: &str,
+    source: &str,
+    tables: Option<&Tables>,
+    vcf: Option<&mut Vcf>,
+    floor: i64,
+    vcf_path: &str,
+) -> Result<Option<String>, Error> {
+    let (Some(t), Some(v)) = (tables, vcf) else {
+        return Ok(Some(format!(
+            "{gene} defining-site evidence unavailable: VCF or pypgx allele table missing"
+        )));
+    };
+    if !v.single_sample {
+        return Ok(Some(format!(
+            "{gene} defining-site evidence unavailable: VCF does not have exactly one sample"
+        )));
+    }
+    let Some((raw_a, raw_b)) = strip(diplotype).split_once('/') else {
+        return Ok(Some(format!(
+            "{gene} diplotype {diplotype} is not a two-part call"
+        )));
+    };
+    let side_a = resolve_haplotype_side(gene, raw_a, t);
+    let side_b = resolve_haplotype_side(gene, raw_b, t);
+    let (Some(va), Some(vb)) = (&side_a.variants, &side_b.variants) else {
+        return Ok(Some(format!(
+            "{gene} allele not in pypgx's table for {diplotype}"
+        )));
+    };
+    let raw_explained: Vec<String> = va.iter().chain(vb.iter()).cloned().collect();
+    let explained = expand_explained_variants(&raw_explained);
+    let cnv_s = strip(cnv);
+    let cnv_empty = cnv_s.is_empty() || cnv_s == "." || cnv_s.eq_ignore_ascii_case("n/a");
+
+    // Handle G6PD ploidy/sex markers BEFORE the generic structural branch.
+    if gene == "G6PD" {
+        let a_male = side_a.raw == "MALE";
+        let b_male = side_b.raw == "MALE";
+        if a_male && b_male {
+            return Ok(Some("G6PD diplotype names MALE on both sides".to_owned()));
+        }
+        if a_male || b_male {
+            // Male haploid G6PD (`<allele>/MALE` or `MALE/<allele>`).
+            if (source == "BAM" && !cnv_s.eq_ignore_ascii_case("male"))
+                || (!cnv_empty && !cnv_s.eq_ignore_ascii_case("male"))
+            {
+                return Ok(Some(format!(
+                    "G6PD MALE diplotype conflicts with CNV call {cnv_s}"
+                )));
+            }
+            if let Some(why) = scan_gene_other_sites(gene, &explained, t, v, floor, true, vcf_path)?
+            {
+                return Ok(Some(why));
+            }
+            let active = if a_male { &side_b } else { &side_a };
+            if active.structural {
+                return Ok(Some(format!(
+                    "G6PD structural call {diplotype} cannot be verified from VCF genotypes"
+                )));
+            }
+            let active_vars = active.variants.as_deref().unwrap_or(&[]);
+            for var in active_vars {
+                let rows = v
+                    .observations(var, false, ObservationSearch::AllMatching)
+                    .map_err(|e| Error::io(&e, vcf_path))?;
+                match rows.as_slice() {
+                    [row] if row.male_single_x_supported(floor) => {}
+                    [] => {
+                        return Ok(Some(format!(
+                            "G6PD defining variant {} is not in the VCF",
+                            variant_name(var)
+                        )));
+                    }
+                    [_] => {
+                        return Ok(Some(format!(
+                            "G6PD male single-X genotype at {} does not verify {diplotype}",
+                            variant_name(var)
+                        )));
+                    }
+                    many => {
+                        return Ok(Some(format!(
+                            "G6PD defining variant {} has {} records",
+                            variant_name(var),
+                            many.len()
+                        )));
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        // Female / AssumeNormal G6PD diploid call.
+        let female_cnv_ok = cnv_s.eq_ignore_ascii_case("female")
+            || cnv_s.eq_ignore_ascii_case("assumenormal")
+            || cnv_s.eq_ignore_ascii_case("normal");
+        if (source == "BAM" || !cnv_empty) && !female_cnv_ok {
+            return Ok(Some(format!(
+                "G6PD diploid diplotype {diplotype} conflicts with CNV call {cnv_s}"
+            )));
+        }
+    }
+
+    // Scan unexplained ALTs and invalid records on EVERY branch (including structural).
+    if let Some(why) = scan_gene_other_sites(gene, &explained, t, v, floor, false, vcf_path)? {
+        return Ok(Some(why));
+    }
+
+    // Non-G6PD BAM copy-number and structural allele checks.
+    if gene != "G6PD" && source == "BAM" && !cnv_s.eq_ignore_ascii_case("normal") {
+        return Ok(Some(format!(
+            "{gene} copy-number call {cnv_s} cannot be verified from diploid VCF genotypes"
+        )));
+    }
+    if side_a.structural || side_b.structural {
+        return Ok(Some(format!(
+            "{gene} structural call {diplotype} cannot be verified from diploid VCF genotypes"
+        )));
+    }
+
+    // Plain diploid dosage and strict phase verification across both sides.
+    let mut single_copy = Vec::new();
+    for var in va.iter().chain(vb.iter().filter(|x| !va.contains(x))) {
+        let in_a = va.contains(var);
+        let in_b = vb.contains(var);
+        let want = usize::from(in_a) + usize::from(in_b);
+        let rows = v
+            .observations(var, false, ObservationSearch::AllMatching)
+            .map_err(|e| Error::io(&e, vcf_path))?;
+        match rows.as_slice() {
+            [] => {
+                return Ok(Some(format!(
+                    "{gene} defining variant {} is not in the VCF, the call needs {want}",
+                    variant_name(var)
+                )));
+            }
+            [row] => {
+                if row.alt_copies(floor) != Some(want) {
+                    return Ok(Some(format!(
+                        "{gene} defining variant {} GT {} does not verify {want} ALT cop{}",
+                        variant_name(var),
+                        row.gt,
+                        if want == 1 { "y" } else { "ies" }
+                    )));
+                }
+                if want == 1 {
+                    let Some(support) = row.support(floor) else {
+                        return Ok(Some(format!(
+                            "{gene} defining variant {} gives no single-copy support",
+                            variant_name(var)
+                        )));
+                    };
+                    single_copy.push(SingleCopyEvidence {
+                        is_first: in_a,
+                        record: row.joint_record(floor),
+                        support,
+                    });
+                }
+            }
+            many => {
+                return Ok(Some(format!(
+                    "{gene} defining variant {} is in {} records, which give no one ALT copy number",
+                    variant_name(var),
+                    many.len()
+                )));
+            }
+        }
+    }
+    if !verify_strict_phase(&single_copy) {
+        return Ok(Some(format!(
+            "{gene} phase does not verify {diplotype}: defining variants are not phased onto the expected copies"
+        )));
+    }
+    Ok(None)
 }
 
 /// The gene's defining sites, looked up in the VCF. At the sites the
@@ -997,19 +1367,29 @@ fn variant_name(v: &str) -> String {
 /// variants pypgx defines it by, empty for one defined by none (`*1`, a
 /// deletion), `None` for one pypgx's table lacks. `lookup(variant)`: the
 /// VCF's record there, `None` when it has none.
+#[cfg(test)]
 pub(crate) fn defining_evidence(
     diplotype: &str,
+    variants_of: impl FnMut(&str) -> Option<Vec<String>>,
+    lookup: impl FnMut(&str) -> Result<Option<Site>, Error>,
+    floor: i64,
+) -> Result<[String; 5], Error> {
+    let alleles = star_alleles(diplotype);
+    defining_evidence_for_alleles(&alleles, variants_of, lookup, floor)
+}
+
+fn defining_evidence_for_alleles(
+    alleles: &[String],
     mut variants_of: impl FnMut(&str) -> Option<Vec<String>>,
     mut lookup: impl FnMut(&str) -> Result<Option<Site>, Error>,
     floor: i64,
 ) -> Result<[String; 5], Error> {
     let na = || "N/A".to_owned();
-    let alleles = star_alleles(diplotype);
     if alleles.is_empty() {
         return Ok([na(), na(), na(), na(), na()]);
     }
     let (mut variants, mut unknown): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-    for a in &alleles {
+    for a in alleles {
         match variants_of(a) {
             None => unknown.push(a.clone()),
             Some(vs) => {
@@ -1439,6 +1819,16 @@ impl Vcf {
         explained: &[String],
         floor: i64,
     ) -> io::Result<OtherSites> {
+        self.reference_call_with_ploidy(v, explained, floor, false)
+    }
+
+    fn reference_call_with_ploidy(
+        &mut self,
+        v: &str,
+        explained: &[String],
+        floor: i64,
+        haploid_ok: bool,
+    ) -> io::Result<OtherSites> {
         if !self.single_sample {
             return Ok(OtherSites::Invalid);
         }
@@ -1512,7 +1902,12 @@ impl Vcf {
                 if alleles.iter().flatten().any(|&i| unexplained(i)) {
                     return Ok(OtherSites::Alt);
                 }
-                if alleles.iter().all(Option::is_some) && alleles.len() != 2 {
+                let ploidy_ok = if haploid_ok {
+                    matches!(alleles.len(), 1 | 2)
+                } else {
+                    alleles.len() == 2
+                };
+                if alleles.iter().all(Option::is_some) && !ploidy_ok {
                     invalid = true;
                     continue;
                 }
@@ -1521,7 +1916,7 @@ impl Vcf {
                     && sample(fmt.gq)
                         .and_then(|g| pycompat::num::parse_float(g).ok())
                         .is_some_and(|g| g.is_finite() && g.trunc() as i64 >= floor);
-                let reference = alleles.len() == 2 && alleles.iter().all(Option::is_some);
+                let reference = ploidy_ok && alleles.iter().all(Option::is_some);
                 if !(passing && reference) {
                     undone = true;
                     continue;
@@ -1579,17 +1974,30 @@ impl Vcf {
         require_called_alt: bool,
         search: ObservationSearch,
     ) -> io::Result<Vec<Observation>> {
-        let p: Vec<&str> = v.splitn(4, '-').collect();
-        let [chrom, pos, r, a] = p.as_slice() else {
+        let aliases = variant_aliases(v);
+        let mut parsed: Vec<(String, u64, String, String)> = Vec::new();
+        for alias in &aliases {
+            let p: Vec<&str> = alias.splitn(4, '-').collect();
+            let [ch, ps, rf, al] = p.as_slice() else {
+                continue;
+            };
+            let Ok(pos_num) = ps.parse::<u64>() else {
+                continue;
+            };
+            parsed.push((
+                ch.replacen("chr", "", 1),
+                pos_num,
+                (*rf).to_owned(),
+                (*al).to_owned(),
+            ));
+        }
+        let Some((chrom, pos, _, _)) = parsed.first().cloned() else {
             return Ok(Vec::new());
         };
-        let spellings = self.indexed_spellings(chrom);
+        let spellings = self.indexed_spellings(&chrom);
         if spellings.is_empty() {
             return Ok(Vec::new());
         }
-        let Ok(pos) = pos.parse::<u64>() else {
-            return Ok(Vec::new());
-        };
         let mut found = Vec::new();
         let mut matched_allele = false;
         for c in &spellings {
@@ -1600,10 +2008,11 @@ impl Vcf {
                 if f.len() < 8 || f[1].parse::<u64>().ok() != Some(pos) {
                     continue;
                 }
-                if f[3] != *r {
-                    continue;
-                }
-                let Some(alt) = f[4].split(',').position(|x| x == *a) else {
+                let Some(alt) = parsed.iter().find_map(|(_, _, rf, al)| {
+                    (f[3] == *rf)
+                        .then(|| f[4].split(',').position(|x| x == *al))
+                        .flatten()
+                }) else {
                     continue;
                 };
                 if search == ObservationSearch::UniqueAllele
@@ -1754,27 +2163,28 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         Some(Err(e)) => {
             let _ = writeln!(
                 err,
-                "WARNING: could not read pypgx gene table ({e}); phenotypes left as pypgx wrote them, except TPMT and NUDT15 calls, which need the allele table and read Indeterminate, and the defining variants are not looked up"
+                "WARNING: could not read pypgx gene table ({e}); phenotype-rule genes need the allele table and read Indeterminate, and the defining variants are not looked up"
             );
             None
         }
         None => {
             let _ = writeln!(
                 err,
-                "WARNING: no pypgx tables beside the pypgx on PATH (give --pypgx-data); phenotypes left as pypgx wrote them, except TPMT and NUDT15 calls, which need the allele table and read Indeterminate, and the defining variants are not looked up"
+                "WARNING: no pypgx tables beside the pypgx on PATH (give --pypgx-data); phenotype-rule genes need the allele table and read Indeterminate, and the defining variants are not looked up"
             );
             None
         }
     };
     // pypgx writes Indeterminate for a gene it has no phenotype rule for:
     // say that instead, so the label is not read as an undecided call.
-    let mut no_rule: HashSet<&str> = HashSet::new();
+    let mut no_rule: HashSet<String> = HashSet::new();
     if let Some(t) = &tables {
         for g in &genes {
-            match t.has_phenotype(g) {
+            let canonical = pgx_rules::gene_name(g);
+            match t.has_phenotype(&canonical) {
                 Ok(true) => {}
                 Ok(false) => {
-                    no_rule.insert(g.as_str());
+                    no_rule.insert(canonical);
                 }
                 Err(e) => {
                     let _ = writeln!(
@@ -1787,7 +2197,8 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
             }
         }
     }
-    let mut vcf = if tables.is_some() || genes.iter().any(|g| g.as_str() == "CYP2C19") {
+    let mut vcf = if tables.is_some() || genes.iter().any(|g| pgx_rules::gene_name(g) == "CYP2C19")
+    {
         match Vcf::open(&a.vcf) {
             Ok(v) => Some(v),
             Err(e) => {
@@ -1805,9 +2216,10 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
     let depth = a.depth_check.as_deref().map(|p| read_depth_check(p, err));
     let mut rows: Vec<Vec<String>> = Vec::new();
     let na = || "N/A".to_owned();
-    for gene in &genes {
-        let gene = gene.as_str();
-        let source = if a.bam_genes.iter().any(|g| g == gene) {
+    for raw_gene in &genes {
+        let canonical = pgx_rules::gene_name(raw_gene);
+        let gene = canonical.as_str();
+        let source = if a.bam_genes.iter().any(|g| pgx_rules::gene_name(g) == gene) {
             "BAM"
         } else {
             "VCF"
@@ -1815,14 +2227,17 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         let head = |d: &str, p: &str, c: &str, status: &str| {
             [gene, d, p, c, source, status].map(str::to_owned).to_vec()
         };
-        if a.not_callable.iter().any(|g| g == gene) {
+        if a.not_callable
+            .iter()
+            .any(|g| pgx_rules::gene_name(g) == gene)
+        {
             let mut r = head("N/A", "N/A", "N/A", NOT_CALLABLE);
             r.extend(std::iter::repeat_with(na).take(5));
             r.push(String::new());
             rows.push(r);
             continue;
         }
-        let results = Path::new(&a.outbase).join(gene).join("results.zip");
+        let results = Path::new(&a.outbase).join(raw_gene).join("results.zip");
         let failed = !results.is_file();
         if failed && gene != "CYP2C19" {
             let mut r = head("FAILED", "N/A", "N/A", "failed");
@@ -1872,16 +2287,20 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         }
         let mut evidence = match (&tables, &mut vcf, failed) {
             (_, _, true) => std::iter::repeat_with(na).take(5).collect(),
-            (Some(t), Some(v), false) => defining_evidence(
-                &diplotype,
-                |allele| t.core_variants(gene, allele),
-                |variant| {
-                    v.lookup(variant, gene == "CYP2D6")
-                        .map_err(|e| Error::io(&e, &a.vcf))
-                },
-                a.gq_floor,
-            )?
-            .to_vec(),
+            (Some(t), Some(v), false) => {
+                let alleles = resolved_alleles_for_evidence(gene, &diplotype, t);
+                let require_alt = gene == "CYP2D6" || PYPGX_PHENOTYPE_GENES.contains(&gene);
+                defining_evidence_for_alleles(
+                    &alleles,
+                    |allele| t.core_variants(gene, allele),
+                    |variant| {
+                        v.lookup(variant, require_alt)
+                            .map_err(|e| Error::io(&e, &a.vcf))
+                    },
+                    a.gq_floor,
+                )?
+                .to_vec()
+            }
             _ => {
                 let mut e = vec!["not looked up".to_owned()];
                 e.extend(std::iter::repeat_with(na).take(4));
@@ -2068,6 +2487,25 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                     ),
                 };
                 phenotype = cyp2d6_evidence(&diplotype, &mut evidence, gap).to_owned();
+            } else if PYPGX_PHENOTYPE_GENES.contains(&gene)
+                && !no_rule.contains(gene)
+                && let Some(why) = verify_phenotype_gene(
+                    gene,
+                    &diplotype,
+                    &cnv,
+                    source,
+                    tables.as_ref(),
+                    vcf.as_mut(),
+                    a.gq_floor,
+                    &a.vcf,
+                )?
+            {
+                if matches!(evidence[3].as_str(), "PASS" | "none" | "N/A") {
+                    evidence[3] = why;
+                } else {
+                    let _ = write!(evidence[3], "; {why}");
+                }
+                phenotype = PYPGX_EVIDENCE_HOLD.to_owned();
             }
             "called"
         } else {
