@@ -86,6 +86,12 @@ mkdir -p "${CASE_WORK}/nfbin"
 cat > "${CASE_WORK}/nfbin/nextflow" <<'NF'
 #!/usr/bin/env bash
 [ -z "${PROCESS_STATUS:-}" ] || { printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n'; cat "$PROCESS_STATUS"; } > process_status.tsv
+# Every run that checked an alignment leaves its route. Here the indexed BAM matches.
+if [ -n "${PROCESS_STATUS:-}" ] && awk -F'\t' '$1 == "ALIGNMENT_PRECHECK" && $2 + $3 > 0 {f = 1} END {exit !f}' "$PROCESS_STATUS"; then
+  { printf 'run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups\n'
+    printf '%s\t%s\tbam\t-\t-\t-\t-\t-\t-\t0\n' "${OWNGENOME_RUN_ID:?}" "$(awk -F, 'NR == 2 {print $1}' samplesheet.csv)"
+  } > alignment-route.tsv
+fi
 [ -z "${FAILED_TASKS:-}" ] || { printf 'process\tstatus\n'; cat "$FAILED_TASKS"; } > failed_tasks.tsv
 exec "${REPO_ROOT}/scripts/ci/fake-docker/nextflow" "$@"
 NF
@@ -365,9 +371,11 @@ want from-vcf 11 ok
 
 # --- 9. the whole table of a run that ended well, for each kind of input ------------------
 # table NAME...: a row for each process of a run of one sample. The named ones had no task; one named with a '-' has no row,
-# and one with a '~' was cut off.
+# and one with a '~' was cut off. No run here recovers reads, so those processes never had a task.
+RECOVERY="PRIVATE_BAI PROBE_CRAM_REF FETCH_CRAM_REF RECOVER_READS REALIGN_INDEX BWA_REALIGN_INDEX REALIGN_FASTP BWA_REALIGN_SAM REALIGN_RG
+  FINALIZE_REALIGN VERIFY_REALIGN PUBLISH_REALIGN"
 table() {
-  local idle=" SOMALIER_RELATE_COHORT MULTIQC_COHORT $* "
+  local idle=" SOMALIER_RELATE_COHORT MULTIQC_COHORT $RECOVERY $* "
   awk -F'\t' -v idle="${idle//$'\n'/ }" '/^#/ || $1 == "step" || $1 == 38 || $1 == 39 {next}
     { n = split($5, p, ","); for (i = 1; i <= n; i++) if (!seen[p[i]]++ && !index(idle, " -" p[i] " ")) {
         cut = index(idle, " ~" p[i] " ") > 0; print p[i], (cut || index(idle, " " p[i] " ") ? 0 : 1), 0, 0, 0, cut } }' "${REPO_ROOT}/assets/steps.tsv"

@@ -116,7 +116,8 @@ process DEEPVARIANT {
     tag "$meta.id"
     label 'process_high'
 
-    publishDir { "${params.outdir}/${meta.id}/vcf" }, mode: params.publish_dir_mode, overwrite: true
+    publishDir { "${params.outdir}/${meta.id}/vcf" }, mode: params.publish_dir_mode, overwrite: true, saveAs: { fn -> meta.realigned ? null : fn }
+    publishDir { "${params.outdir}/${meta.id}/vcf" }, mode: (params.publish_dir_mode in ['symlink', 'rellink'] ? 'copy' : params.publish_dir_mode), overwrite: true, saveAs: { fn -> meta.realigned ? fn : null }
 
     input:
     tuple val(meta), path(bam), path(bai)

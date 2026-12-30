@@ -1,0 +1,1 @@
+- Use `INPUT=cram` or `INPUT=bam` with or without an index. Setup now reports the first reference difference. The launcher can realign paired short reads and checks which alignment produced the calls before reusing them.

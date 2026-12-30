@@ -10,16 +10,20 @@
 #   A full run on 8 CPUs can take more than a day: start it inside tmux or screen, or with nohup. A closed terminal stops
 #   it, as Ctrl-C does, and the next run of the sample starts from the beginning.
 # Needs Docker, bash 4.4+, Java 17+ and Nextflow (NEXTFLOW_VERSION in versions.env). Results: GENOME_DIR/<sample>/.
-# With INPUT=auto, the first match is an indexed BAM with an indexed VCF, an indexed BAM, the two gzipped FASTQs,
-#   or an indexed VCF. The previous samplesheet can be reused while its files exist and its BAM matches ALIGN_DIR,
-#   if it ranks as high as the first match or the previous run did not finish.
+# With INPUT=auto, prefer an indexed BAM, indexed CRAM, two gzipped FASTQs, a validated unindexed
+#   alignment, then an indexed VCF. An unfinished run can keep its original inputs for -resume.
+#   Use INPUT=bam or INPUT=cram for aligned/<sample>_sorted.bam[.bai] or aligned/<sample>_sorted.cram[.crai].
+#   A matching BAM without an index gets a private index. Matching CRAMs decode in work.
+#   A mismatch needs complete paired short reads and an empty results folder. Choose INPUT=vcf for calls alone.
+#   CRAM_REF=/path/source.fa (--cram_ref) needs its .fai. CRAM_REFGET=true (--cram_refget) allows
+#   reference downloads by digest. REALIGN_TRIM=true (--realign_trim) trims recovered pairs. Both default off.
 #   ORA files (fastq/*.ora, from Illumina's DRAGEN ORA compression) are not read here: decompress each one first
 #   with scripts/01-ora-to-fastq.sh <sample> <ora_reference_dir> <ora_file>, which writes the gzipped FASTQs
 #   (docs/01-ora-to-fastq.md: name or join them as <sample>_R1/_R2.fastq.gz).
 # The stall watchdog names unfinished tasks after --max_time plus OWNGENOME_STALL_GRACE_SECONDS (default 3600).
 # It stops exact task containers when possible. If the driver is interrupted, the sample must run fresh before reports.
-# Switches: INPUT=auto (default), fastq (align and call), bam (call from the indexed BAM), or vcf (use the indexed
-#   VCF alone). With auto, only a BAM+VCF row takes the indexed gVCF beside the VCF. With fastq or bam, DeepVariant
+# Switches: INPUT=auto (default), fastq (align and call), bam or cram (call variants), or vcf (use the indexed
+#   VCF alone). With auto, only an alignment+VCF row takes the indexed gVCF beside the VCF. With fastq, bam or cram, DeepVariant
 #   writes a VCF and a gVCF. With vcf, the samplesheet gives PharmCAT and PRS the variant sites from the VCF.
 #   A file the run would write over and OwnGenome is not known to have made stops an auto run; with INPUT set, it is
 #   moved to previous/ beside it.
@@ -100,7 +104,7 @@ fi
 # SAME_PERSON is left out on purpose: it is an answer about the files of one run.
 # 'meta switches' names them all, so a replay drops one set now that the run did not have. The replay reads this
 # shape back word by word and starts run-all.sh with those arguments, never through a shell; it refuses any other.
-SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR TOOLS KIR HLA_QC DV_GPU PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
+SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR CRAM_REF CRAM_REFGET REALIGN_TRIM REALIGN_ALIGNER TOOLS KIR HLA_QC DV_GPU PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
   MANTA_CALL_REGIONS PARASCOPY_POPULATION PARAPHASE_REGIONS ANCESTRY_PANEL ANCESTRY_FINE_DIR ARCHAIC_DIR ARCHAIC_POP
   PGSC_CALC_DIR ANCIENT_PANEL_DIR VIRAL_REF MEGANE_KMERS MOCHA_DATA GRIDSS TIDDIT IMPUTATION SOMATIC EXTRA_CALLERS BENCHMARK
   FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE OWNGENOME_STALL_GRACE_SECONDS)
@@ -134,6 +138,50 @@ case "$GENOME_DIR" in *[,\"$'\n\r']*)
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
 validate_sample "$SAMPLE"
+# Normalize environment and command-line values once. Keep the original argv
+# above for recheck, including relative paths and identical duplicates.
+declare -A alignment_options=()
+alignment_option() {
+  local name=$1 value=$2
+  case "$name:$value" in
+    cram_ref:|*:--*) echo "ERROR: --$name needs a value." >&2; exit 2 ;;
+    cram_ref:*) ;;
+    *:true|*:1) value=true ;;
+    *:false|*:0) value=false ;;
+    *) echo "ERROR: --$name must be true or false." >&2; exit 2 ;;
+  esac
+  if [[ -n ${alignment_options[$name]+x} && ${alignment_options[$name]} != "$value" ]]; then
+    echo "ERROR: conflicting values for --$name." >&2; exit 2
+  fi
+  alignment_options[$name]=$value
+}
+for v in CRAM_REF CRAM_REFGET REALIGN_TRIM; do
+  [ -z "${!v:-}" ] || alignment_option "${v,,}" "${!v}"
+done
+rest_options=()
+while (( $# )); do
+  case "$1" in
+    --cram_ref) alignment_option cram_ref "${2-}"; shift ;;
+    --cram_refget|--realign_trim)
+      # Like Nextflow, a bare boolean switch means true.
+      if [[ $# == 1 || $2 == -* ]]; then alignment_option "${1#--}" true
+      else alignment_option "${1#--}" "$2"; shift; fi ;;
+    --cram_ref=*|--cram_refget=*|--realign_trim=*)
+      name=${1%%=*}; alignment_option "${name#--}" "${1#*=}" ;;
+    --cram-ref*|--realign-trim*) echo "ERROR: use --cram_ref, --cram_refget or --realign_trim." >&2; exit 2 ;;
+    *) rest_options+=("$1") ;;
+  esac
+  shift
+done
+set -- "${rest_options[@]}"
+if [[ ${alignment_options[realign_trim]:-false} == true && ${SKIP_TRIM:-} =~ ^(true|1)$ ]]; then
+  echo 'ERROR: REALIGN_TRIM conflicts with SKIP_TRIM.' >&2; exit 2
+fi
+effective_aligner=${REALIGN_ALIGNER:-minimap2}
+case "$effective_aligner" in
+  minimap2|bwamem2) ;;
+  *) echo 'ERROR: REALIGN_ALIGNER must be minimap2 or bwamem2.' >&2; exit 2 ;;
+esac
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
 # RUN_CAPTURE: the last --capture_bed, for the alternative callers (03a-03d) run after the pipeline.
@@ -231,7 +279,7 @@ LOCK_KEEP=${OWNGENOME_RERUN_OF:+true} lock_acquire "$RUN_LOCK"
 # shellcheck disable=SC2034  # read by run_nextflow (lib/nextflow-watchdog.sh)
 NEXTFLOW_GROUP_FILE="$RUN_LOCK/nextflow"
 # The names are this script's own: the handler below also sees the locals of the function that was running.
-RUN_ALL_PID=$BASHPID RUN_ALL_STATUS_DIR="" RUN_ALL_STARTED=false CUSTOM_PUBLICATION="" RUN_ALL_CLAIM=""
+RUN_ALL_PID=$BASHPID RUN_ALL_STATUS_DIR="" CHECK_DIR="" RUN_ALL_STARTED=false CUSTOM_PUBLICATION="" RUN_ALL_CLAIM=""
 # remove_status_dir: delete the status folder mktemp made in this run's logs folder, and no other path.
 # shellcheck disable=SC2329  # called by the EXIT handler
 remove_status_dir() {
@@ -250,6 +298,7 @@ remove_status_dir() {
 finish_status() {
   local rc=$? finished
   [ "$BASHPID" = "$RUN_ALL_PID" ] || return 0
+  if [ -n "$CHECK_DIR" ]; then rm -f "$CHECK_DIR/alignment"; rmdir "$CHECK_DIR" || true; fi
   # Nextflow did not start, so the folder in another --outdir is not this run's any more.
   if [ -n "$RUN_ALL_CLAIM" ] && [ "$(open_run_field "$RUN_ALL_CLAIM" run)" = "$OWNGENOME_RUN_ID" ]; then rm -f "$RUN_ALL_CLAIM" || true; fi
   if [ "$RUN_ALL_STARTED" != true ]; then
@@ -329,38 +378,119 @@ if [ -n "$fresh" ]; then
 fi
 [ -z "$fresh" ] || echo "Restarting $SAMPLE without -resume because the previous run left incomplete outputs."
 B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
+# og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the input is chosen and the family plan, which runs og.
+[ ! -f "${PGP_ROOT}/rust/og.sh" ] || OG_MSG=$(bash "${PGP_ROOT}/rust/og.sh" check 2>&1) || { echo "$OG_MSG" >&2; exit 2; }
 input_mode=${INPUT:-auto}
 RUN_INPUT=""  # vcf or reads once the samplesheet row is known: run_manifest.tsv's run input row
 SHEET="${S}/nextflow/samplesheet.csv"
-row="" input_files=() original_gvcf="" original_gvcf_index=""
-# Check an explicit input before replacing the previous run's status or samplesheet.
+# Only a successful recovery can issue this receipt.
+CALL_PROOF=$S/nextflow/realigned-calls.tsv
+CRAM=${B%.bam}.cram
+BI=$B.bai CRAI=$CRAM.crai VI=$V.tbi
+row="" input_files=() original_gvcf="" original_gvcf_index="" fc="" fci=""
+on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
+probe=false
+if ! on SKIP_VALIDATION && [ -r "$REF_FASTA.fai" ] && [ -s "$REF_FASTA.fai" ]; then probe=true; fi
+case "${ALIGN_DIR:-aligned}" in /*|..|../*|*/../*|*/..|*[,\"$'\t\n\r']*) echo 'ERROR: invalid ALIGN_DIR.' >&2; exit 2 ;; esac
+for idx in "$BI" "$CRAI"; do
+  data=${idx%.*}
+  if [[ $input_mode == auto || $input_mode == "${data##*.}" ]] && [[ ! -f $data && ( -e $idx || -L $idx ) ]]; then
+    echo "ERROR: index without alignment: $idx" >&2; exit 2
+  fi
+done
+[ -f "$BI" ] || BI=""
+[ -f "$CRAI" ] || CRAI=""
+# Read by name. Earlier sheets ended at sex, and some have gVCF columns but no CRAM.
+saved_row() {
+  awk -F, -v id="$SAMPLE" '
+    NR==1 {for(i=1;i<=NF;i++) col[$i]=i; next}
+    function value(k) {return k in col ? $(col[k]) : ""}
+    NR==2 && value("sample")==id {
+      print value("fastq_1") "," value("fastq_2") "," value("bam") "," value("bam_index") "," value("vcf") "," value("vcf_index") "," value("cram") "," value("crai") "," value("gvcf") "," value("gvcf_index")
+    }' "$SHEET"
+}
 case "$input_mode" in
   auto)
-    if [ -n "$recovery" ]; then
-      IFS=, read -r recorded_sample fastq1 fastq2 bam bam_index vcf vcf_index _ original_gvcf original_gvcf_index \
-        < <(sed -n '2p' "$SHEET" 2>/dev/null) || true
-      if [ "$recorded_sample" != "$SAMPLE" ] || [ -z "$fastq1$bam$vcf" ]; then
-        echo "ERROR: No original inputs for $SAMPLE in $SHEET. Restore the inputs before choosing INPUT." >&2
-        exit 2
+    first="" first_cram="" first_crai="" companion="," ended=""
+    pipeline_finished_without_failures "${S}/nextflow" && ended=1
+    if [ -f "$V" ] && [ -f "$VI" ]; then companion="$V,$VI"; fi
+    if [ -n "$BI" ]; then first=",,$B,$BI,$companion"
+    elif [ -n "$CRAI" ]; then first=",,,,$companion" first_cram=$CRAM first_crai=$CRAI
+    elif [ -f "${F}1.fastq.gz" ] && [ -f "${F}2.fastq.gz" ]; then first="${F}1.fastq.gz,${F}2.fastq.gz,,,,"
+    elif [ -f "$B" ] || [ -f "$CRAM" ]; then
+      if "$probe"; then
+        if [ -f "$B" ]; then first=",,$B,,$companion"; else first=",,,,$companion" first_cram=$CRAM; fi
+      elif [ "$companion" != , ]; then
+        echo "ERROR: choose INPUT=vcf, INPUT=bam or INPUT=cram for an unindexed alignment beside calls." >&2; exit 1
       fi
-      for f in "$fastq1" "$fastq2" "$bam" "$bam_index" "$vcf" "$vcf_index" "$original_gvcf" "$original_gvcf_index"; do
-        [ -z "$f" ] || [ -f "$f" ] || { echo "ERROR: Original input is missing: $f. Restore it before rerunning." >&2; exit 2; }
-      done
-      if [[ -z "$original_gvcf" && -n "$original_gvcf_index" || -n "$original_gvcf" && -z "$original_gvcf_index" ]]; then
-        echo "ERROR: The original samplesheet $SHEET has an incomplete gVCF pair." >&2
-        exit 2
+    elif [ "$companion" != , ]; then first=",,,,$companion"; fi
+    if [ -f "$SHEET" ] && { [ -n "$recovery" ] || [ -z "$ended" ] || [ -z "$first" ]; }; then
+      IFS=, read -r fastq1 fastq2 bam bam_index vcf vcf_index fc fci original_gvcf original_gvcf_index <<< "$(saved_row)"
+      # Verified reuse writes the recovered BAM into the sheet. Go back to the original alignment: call_binding below
+      # checks it, the recovered pair and the calls against the proof, and names the recovered BAM again.
+      IFS=, read -r _ _ first_bam first_index _ <<< "$first"
+      if [[ -n $first_bam$first_cram && $bam == "$S/aligned/realigned/"* && -f $CALL_PROOF && ! -L $CALL_PROOF ]] &&
+         IFS=$'\t' read -r saved_key saved_gen saved_binding < "$CALL_PROOF" &&
+         [[ $bam == "$S/aligned/realigned/$saved_key/$saved_gen/${SAMPLE}_sorted.bam" && $bam_index == "$bam.bai" &&
+            $vcf == "$V" && $vcf_index == "$VI" ]]; then
+        bam=$first_bam bam_index=$first_index fc=$first_cram fci=$first_crai
       fi
       row="$fastq1,$fastq2,$bam,$bam_index,$vcf,$vcf_index"
-    fi ;;
+      for f in "$fastq1" "$fastq2" "$bam" "$bam_index" "$vcf" "$vcf_index" "$fc" "$fci" "$original_gvcf" "$original_gvcf_index"; do
+        if [ -n "$f" ] && [ ! -f "$f" ]; then
+          [ -z "$recovery" ] || { echo "ERROR: Original input is missing: $f. Restore it before rerunning." >&2; exit 2; }
+          row=""
+        fi
+      done
+      if [[ -z $fastq1$bam$fc$vcf || -n $fastq1 && -z $fastq2 || -z $fastq1 && -n $fastq2 ]]; then row=""; fi
+      if [[ -n $bam && ( $bam != "$B" || $bam_index != "$BI" ) || -n $fc && ( $fc != "$CRAM" || $fci != "$CRAI" ) ||
+            -n $vcf && ( $vcf != "$V" || $vcf_index != "$VI" ) || -n $fc && -n $bam ||
+            -n $fastq1 && -n $bam$fc$vcf || -z $fc && -n $fci || -z $bam && -n $bam_index ||
+            -z $vcf && -n $vcf_index ]]; then row=""; fi
+      if [[ -z $original_gvcf && -n $original_gvcf_index || -n $original_gvcf && -z $original_gvcf_index ]]; then
+        [ -z "$recovery" ] || { echo "ERROR: The original samplesheet $SHEET has an incomplete gVCF pair." >&2; exit 2; }
+        row=""
+      fi
+      # A newly discovered companion must go through the same precheck.
+      if [[ -z $recovery && -n $bam$fc && -z $vcf && $companion != , ]]; then row=""; fi
+      if ! "$probe" && [[ -n $bam$fc && -z $bam_index$fci && -z $recovery ]]; then row=""; fi
+    fi
+    if [ -z "$row" ]; then
+      [ -z "$recovery" ] || { echo "ERROR: No original inputs for $SAMPLE in $SHEET. Restore the inputs before choosing INPUT." >&2; exit 2; }
+      row=$first fc=$first_cram fci=$first_crai
+    fi
+    if [ -z "$recovery" ]; then original_gvcf="" original_gvcf_index=""; fi
+    ;;
   fastq) input_files=("${F}1.fastq.gz" "${F}2.fastq.gz"); row="${F}1.fastq.gz,${F}2.fastq.gz,,,," ;;
-  bam) input_files=("$B" "${B}.bai"); row=",,${B},${B}.bai,," ;;
-  vcf) input_files=("$V" "${V}.tbi"); row=",,,,${V},${V}.tbi" ;;
-  *) echo "ERROR: INPUT must be auto, fastq, bam, or vcf, got '${input_mode}'." >&2; exit 2 ;;
+  bam) input_files=("$B"); row=",,$B,$BI,," ;;
+  cram) input_files=("$CRAM"); row=",,,,," fc=$CRAM fci=$CRAI ;;
+  vcf) input_files=("$V" "$VI"); row=",,,,$V,$VI" ;;
+  *) echo "ERROR: INPUT must be auto, fastq, bam, cram or vcf, got '${input_mode}'." >&2; exit 2 ;;
 esac
 for f in "${input_files[@]}"; do
   [ -f "$f" ] || { echo "ERROR: INPUT=${input_mode} requires ${f}." >&2; exit 2; }
 done
-on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
+if [ "$input_mode" = auto ]; then
+  if [ -z "$row" ]; then
+    {
+      echo "ERROR: no input for ${SAMPLE}. Supply one complete pair:"
+      echo "  FASTQ reads: ${F}1.fastq.gz and ${F}2.fastq.gz"
+      echo "  BAM and index: ${B} and ${B}.bai"
+      echo "  CRAM and index: $CRAM and $CRAM.crai"
+      if [ -f "$CRAM" ]; then echo "  Missing CRAM index: $CRAM.crai"; fi
+      echo "  VCF and index: ${V} and ${V}.tbi"
+      if [ -f "$B" ]; then echo "  Missing BAM index: ${B}.bai"; fi
+      if [ -f "$V" ]; then echo "  Missing VCF index: ${V}.tbi"; fi
+      if [ -f "${F}1.fastq.gz" ]; then echo "  Missing FASTQ mate: ${F}2.fastq.gz"; fi
+      if [ -f "${F}2.fastq.gz" ]; then echo "  Missing FASTQ mate: ${F}1.fastq.gz"; fi
+    } >&2
+    exit 1
+  fi
+fi
+IFS=, read -r f1 f2 fb fbi fv fvi <<< "$row"
+alignment=$fb$fc
+kind=BAM
+[ -z "$fc" ] || kind=CRAM
 # The regions DeepVariant is limited to: the last --intervals, as for Nextflow, else INTERVALS. genome and chip are
 # words of step 29 alone (SOMATIC=true). Checked here, so that a wrong one does not replace the last run's status.
 REGIONS=${INTERVALS:-} previous="" ONLY_29=""   # ONLY_29: INTERVALS is step 29's, so no other step gets it
@@ -406,7 +536,7 @@ require_clinvar_ready "$G" || exit 1
 java_major=$(java -version 2>&1 | awk -F'"' '/version "/ {split($2, v, "."); print (v[1] == 1 ? v[2] : v[1]); exit}') || true
 if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]] || [ "$java_major" -lt 17 ]; then
   printf '%s\n' "ERROR: run-all.sh starts the Nextflow pipeline and needs Java 17 or later (found: ${java_major:-none}) and Nextflow ($(command -v nextflow || echo 'not on PATH'))." \
-    "  Install the release CI validates:  curl -s https://get.nextflow.io | NXF_VER=${NEXTFLOW_VERSION} bash && sudo mv nextflow /usr/local/bin/" \
+    "  Install the release CRAI validates:  curl -s https://get.nextflow.io | NXF_VER=${NEXTFLOW_VERSION} bash && sudo mv nextflow /usr/local/bin/" \
     "  Or run the steps one by one: ./scripts/<step>.sh ${SAMPLE} (docs/getting-started.md)." >&2; exit 2; fi
 # The work directory of this run, resolved once: the last nonempty -w or -work-dir, else NXF_WORK, else work. A relative
 # one is under <sample>/nextflow (and a relative GENOME_DIR under the current folder); then . and .. are dropped as
@@ -430,10 +560,310 @@ esac
 a=""
 while IFS= read -r -d / p; do case "$p" in ''|.) ;; ..) a=${a%/*} ;; *) a+="/$p" ;; esac; done < <(printf '%s/' "$WD")
 WD=${a:-/}
-on SKIP_VALIDATION || INPUT="$input_mode" NXF_WORK="$WD" FRESH_RUN="$fresh" "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" \
-  || { echo "ERROR: setup validation failed; fix the items above. To bypass: SKIP_VALIDATION=true $0 ${SAMPLE} ${SEX}" >&2; exit 1; }
-# og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the family plan, which runs og.
-[ ! -f "${PGP_ROOT}/rust/og.sh" ] || OG_MSG=$(bash "${PGP_ROOT}/rust/og.sh" check 2>&1) || { echo "$OG_MSG" >&2; exit 2; }
+# Only plain components below a trusted root are eligible for import.
+plain_path() {
+  local path=$1 component
+  local -a parts
+  IFS=/ read -r -a parts <<< "$2"
+  for component in "${parts[@]}"; do
+    [[ -n $component && $component != .. && $component != . ]] || return 1
+    path+=/$component
+    [ ! -L "$path" ] || return 1
+  done
+}
+whole_record() {
+  [ -f "$1" ] && awk -F'\t' '
+    done { bad = 1 }
+    $0 == "end" { done = 1; next }
+    $0 == "unchecked" { next }
+    { n = $1 == "bam" || $1 == "cram" ? 7 : 5; if (NF != n || $2 == "" || $3 !~ /^[0-9]+$/ || length($4) != 64 || length($5) != 64 || $NF == "") bad = 1; seen[$1]++ }
+    END { exit !(done && !bad && seen["vcf"] == 1) }' "$1"
+}
+CALLED_FROM=$S/nextflow/called_from.tsv
+# The partial stamps in called_from.tsv cannot establish ancestry; CALL_PROOF does.
+effective_dir=""
+# Keep only non-execution arguments in proof_args: resource/runtime flags (--max_cpus,
+# --max_memory, --max_time, -w, -resume, report/trace flags, --tools, publish modes)
+# and already-normalized --model_type / --capture_bed must not invalidate a valid proof.
+proof_args=()
+_pa_i=0
+while (( _pa_i < ${#NFO[@]} )); do
+  _pa_arg=${NFO[_pa_i]}
+  case "$_pa_arg" in
+    --max_cpus|--max_memory|--max_time|--publish_dir_mode|--publish_bam_mode|--tools|--outdir|--model_type|--capture_bed|-qs|-queue-size|-poll-interval|-name|-log)
+      _pa_i=$((_pa_i + 2)) ;;
+    --max_cpus=*|--max_memory=*|--max_time=*|--publish_dir_mode=*|--publish_bam_mode=*|--tools=*|--outdir=*|--model_type=*|--capture_bed=*|-w=*|-work-dir=*|-ansi-log=*|-qs=*|-queue-size=*|-poll-interval=*|-name=*|-N=*|-log=*|-resume=*|-with-report=*|-with-trace=*|-with-timeline=*|-with-dag=*|-with-weblog=*)
+      _pa_i=$((_pa_i + 1)) ;;
+    -N|-resume|-with-report|-with-trace|-with-timeline|-with-dag|-with-weblog)
+      _pa_next=$((_pa_i + 1))
+      if (( _pa_next < ${#NFO[@]} )) && [[ ${NFO[_pa_next]} != -* ]]; then _pa_i=$((_pa_i + 2))
+      else _pa_i=$((_pa_i + 1)); fi ;;
+    -q|-quiet|-dump-hashes|-dump-channels)
+      _pa_i=$((_pa_i + 1)) ;;
+    *)
+      proof_args+=("$_pa_arg")
+      _pa_i=$((_pa_i + 1)) ;;
+  esac
+done
+unset _pa_i _pa_arg _pa_next
+EXT_CONFIG_FLAG=""
+for a in ${NFO[@]+"${NFO[@]}"}; do
+  case "$a" in
+    -params-file|-params-file=*|-c|-c=*|-config|-config=*|-C|-C=*)
+      EXT_CONFIG_FLAG=${a%%=*}
+      break ;;
+  esac
+done
+PROOF_CAPTURE_BED=$RUN_CAPTURE
+if [[ -n $PROOF_CAPTURE_BED && $PROOF_CAPTURE_BED != /* ]]; then PROOF_CAPTURE_BED=$S/nextflow/$PROOF_CAPTURE_BED; fi
+PROOF_PAR_BED=""
+if [ "$SEX" = male ]; then PROOF_PAR_BED=$PGP_ROOT/assets/par_grch38.bed; fi
+PRE_CAPTURE_BED_SHA="" PRE_PAR_BED_SHA=""
+call_binding() (
+  set -o pipefail
+  local key=$1 gen=$2 pair=$S/aligned/realigned/$1/$2/${SAMPLE}_sorted.bam file digest decode
+  local mode=${3:-reuse}
+  local capture_file=$PROOF_CAPTURE_BED par_bed=$PROOF_PAR_BED
+  local receipt=$S/aligned/realigned/$1/.calls-$2.tsv r_line r_key r_gen r_bam_sha r_bai_sha r_src_sha
+  local tab=$'\t' hdr_re row_re f_name f_sum r_rows=0
+  local -a r_canon=()
+  local -A r_call_sha=()
+  local links=true
+  local gv=${V%.vcf.gz}.g.vcf.gz
+  [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
+  if [ -n "$EXT_CONFIG_FLAG" ]; then exit 1; fi
+  if [ "$RUN_MODEL" = WES ] && [ -z "$capture_file" ]; then exit 1; fi
+  if [ "$mode" = issue ]; then
+    if [ -n "$capture_file" ] && [[ ! $PRE_CAPTURE_BED_SHA =~ ^[0-9a-f]{64}$ ]]; then exit 1; fi
+    if [ -n "$par_bed" ] && [[ ! $PRE_PAR_BED_SHA =~ ^[0-9a-f]{64}$ ]]; then exit 1; fi
+  fi
+  [ -d "$S" ] && [ ! -L "$S" ] && plain_path "$G" "$SAMPLE" || exit 1
+  plain_path "$S" "aligned/realigned/$key/$gen" || exit 1
+  plain_path "$S" "vcf" || exit 1
+  [ -f "$receipt" ] && [ ! -L "$receipt" ] || exit 1
+  hdr_re="^v1${tab}([0-9a-f]{64})${tab}(g\.[A-Za-z0-9]{8})${tab}([0-9a-f]{64})${tab}([0-9a-f]{64})${tab}([0-9a-f]{64})\$"
+  row_re="^([^${tab}]+)${tab}([0-9a-f]{64})\$"
+  {
+    IFS= read -r r_line || exit 1
+    [[ $r_line =~ $hdr_re ]] || exit 1
+    r_canon=("$r_line")
+    r_key=${BASH_REMATCH[1]} r_gen=${BASH_REMATCH[2]} r_bam_sha=${BASH_REMATCH[3]} r_bai_sha=${BASH_REMATCH[4]} r_src_sha=${BASH_REMATCH[5]}
+    [[ $r_key == "$key" && $r_gen == "$gen" ]] || exit 1
+    while IFS= read -r r_line || [ -n "$r_line" ]; do
+      [[ $r_line =~ $row_re ]] || exit 1
+      f_name=${BASH_REMATCH[1]} f_sum=${BASH_REMATCH[2]}
+      case "$f_name" in
+        "${SAMPLE}.vcf.gz"|"${SAMPLE}.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz"|"${SAMPLE}.g.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz.pair.tsv") ;;
+        *) exit 1 ;;
+      esac
+      [[ -z ${r_call_sha[$f_name]+x} ]] || exit 1
+      r_call_sha[$f_name]=$f_sum
+      r_canon+=("$r_line")
+      r_rows=$((r_rows + 1))
+    done
+  } < "$receipt"
+  [ "$r_rows" -eq 5 ] || exit 1
+  printf '%s\n' "${r_canon[@]}" | cmp -s - "$receipt" || exit 1
+  whole_record "$CALLED_FROM" && ! grep -qx unchecked "$CALLED_FROM" &&
+    grep -q "^${kind,,}"$'\t' "$CALLED_FROM" || exit 1
+  decode=${alignment_options[cram_ref]:-}
+  if [[ -n $decode && $decode != /* ]]; then decode=$S/nextflow/$decode; fi
+  {
+    printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$SEX" "$alignment" "$r_src_sha" "$RUN_MODEL" "$REGIONS" "$capture_file" \
+      "${DV_GPU:-}" "$effective_aligner" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
+    # An input can be a link: the digest is of the file behind it. What the run made cannot.
+    for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" "$capture_file" -- \
+        "$PGP_ROOT/versions.env" "$PGP_ROOT/modules/local/realign/main.nf" "$PGP_ROOT/scripts/lib/realign.sh" \
+        "$PGP_ROOT/scripts/lib/input-validation.sh" "$PGP_ROOT/modules/local/deepvariant/main.nf" "$par_bed" \
+        "$pair" "$pair.bai" "$V" "$V.tbi" "$gv" "$gv.tbi" "$gv.pair.tsv"; do
+      [ -n "$file" ] || continue
+      if [ "$file" = -- ]; then links=false; continue; fi
+      [[ -s $file && -f $file && -r $file ]] && { "$links" || [ ! -L "$file" ]; } || exit 1
+      digest=$(_digest sha256 "$file") || exit 1
+      [[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 1
+      if [ "$file" = "$alignment" ] && [ "$digest" != "$r_src_sha" ]; then exit 1; fi
+      if [ "$file" = "$pair" ] && [ "$digest" != "$r_bam_sha" ]; then exit 1; fi
+      if [ "$file" = "$pair.bai" ] && [ "$digest" != "$r_bai_sha" ]; then exit 1; fi
+      if [ "$mode" = issue ]; then
+        if [ -n "$capture_file" ] && [ "$file" = "$capture_file" ] && [ "$digest" != "$PRE_CAPTURE_BED_SHA" ]; then exit 1; fi
+        if [ -n "$par_bed" ] && [ "$file" = "$par_bed" ] && [ "$digest" != "$PRE_PAR_BED_SHA" ]; then exit 1; fi
+      fi
+      case "$file" in
+        "$V"|"$V.tbi"|"$gv"|"$gv.tbi"|"$gv.pair.tsv")
+          [ "$digest" = "${r_call_sha[${file##*/}]:-}" ] || exit 1 ;;
+      esac
+      printf '%s\0%s\0' "$file" "$digest"
+    done
+  } | _digest sha256 -
+)
+if [[ $input_mode == auto && -n $alignment && -n $fv && ( -e $CALL_PROOF || -L $CALL_PROOF ) ]]; then
+  if [ -n "$EXT_CONFIG_FLAG" ]; then
+    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery or recovery proof reuse. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+    exit 2
+  fi
+  if [[ ! -f $CALL_PROOF || -L $CALL_PROOF ]] ||
+     ! IFS=$'\t' read -r saved_key saved_gen saved_binding < "$CALL_PROOF" ||
+     [[ ! $saved_binding =~ ^[a-f0-9]{64}$ ]] ||
+     ! binding=$(call_binding "$saved_key" "$saved_gen") || [ "$binding" != "$saved_binding" ] ||
+     ! printf '%s\t%s\t%s\n' "$saved_key" "$saved_gen" "$binding" | cmp -s - "$CALL_PROOF"; then
+    echo 'ERROR: The VCF belongs to another or unverified alignment. Recovery proof is incomplete or stale.' >&2
+    if [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then
+      echo '  WES recovery proof requires an explicit --capture_bed path; pass --capture_bed on the command line.' >&2
+    fi
+    exit 1
+  fi
+  effective_dir=aligned/realigned/$saved_key/$saved_gen
+  effective=$S/$effective_dir/${SAMPLE}_sorted.bam
+  row=",,$effective,$effective.bai,$fv,$fvi"
+  echo "Using verified calls from $effective_dir. Original input: $alignment"
+fi
+# recovery_calls_proven SAMPLE_OUT: true when SAMPLE_OUT/vcf holds only the five
+# DeepVariant call files produced by an intact recovery generation for $alignment.
+recovery_calls_proven() {
+  local out=$1 calls=$1/vcf realigned=$1/aligned/realigned
+  local src_sha receipt ver r_key key gen bam_sha bai_sha saved_src extra
+  local rec rec_gen rec_sha rec_idx gen_dir manifest man_sha m_key m_idx m_bam m_bai
+  local line_n f_name f_sum f_extra bad_rec entry name expected_sum seen matched=0
+  local -A want_sha=()
+  [ -n "$alignment" ] && [ -d "$out" ] && [ ! -L "$out" ] && [ -d "$calls" ] && [ ! -L "$calls" ] && [ -d "$realigned" ] && [ ! -L "$realigned" ] || return 1
+  plain_path "$out" "aligned/realigned" || return 1
+  plain_path "$out" "vcf" || return 1
+  src_sha=$(_digest sha256 "$alignment") || return 1
+  [[ $src_sha =~ ^[0-9a-f]{64}$ ]] || return 1
+  for receipt in "$realigned"/*/.calls-g.*.tsv; do
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || continue
+    key=${receipt%/*}; key=${key##*/}
+    [[ $key =~ ^[0-9a-f]{64}$ ]] || continue
+    plain_path "$out" "aligned/realigned/$key" || continue
+    IFS=$'\t' read -r ver r_key gen bam_sha bai_sha saved_src extra < "$receipt" || continue
+    [[ $ver == v1 && $r_key == "$key" && $gen =~ ^g\.[a-zA-Z0-9]{8}$ && ${receipt##*/} == ".calls-$gen.tsv" &&
+       $bam_sha =~ ^[0-9a-f]{64}$ && $bai_sha =~ ^[0-9a-f]{64}$ && $saved_src == "$src_sha" && -z ${extra:-} ]] || continue
+    if [ -f "$realigned/$key/complete" ] && [ ! -L "$realigned/$key/complete" ]; then
+      rec=$realigned/$key/complete
+    elif [ -f "$realigned/$key/.pending-$gen" ] && [ ! -L "$realigned/$key/.pending-$gen" ]; then
+      rec=$realigned/$key/.pending-$gen
+    else
+      continue
+    fi
+    IFS=$'\t' read -r rec_gen rec_sha rec_idx extra < "$rec" || continue
+    [[ $rec_gen == "$gen" && $rec_sha =~ ^[0-9a-f]{64}$ && $rec_idx =~ ^[0-9a-f]{64}$ && -z ${extra:-} ]] || continue
+    gen_dir=$realigned/$key/$gen
+    plain_path "$out" "aligned/realigned/$key/$gen" || continue
+    manifest=$gen_dir/manifest.json
+    [ -f "$manifest" ] && [ ! -L "$manifest" ] &&
+      [ -f "$gen_dir/${SAMPLE}_sorted.bam" ] && [ ! -L "$gen_dir/${SAMPLE}_sorted.bam" ] &&
+      [ -f "$gen_dir/${SAMPLE}_sorted.bam.bai" ] && [ ! -L "$gen_dir/${SAMPLE}_sorted.bam.bai" ] &&
+      [ -f "$gen_dir/${SAMPLE}_read_count.tsv" ] && [ ! -L "$gen_dir/${SAMPLE}_read_count.tsv" ] || continue
+    man_sha=$(_digest sha256 "$manifest") || continue
+    [ "$man_sha" = "$rec_sha" ] || continue
+    m_key=$(sed -n 's/.*"key":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    m_idx=$(sed -n 's/.*"index":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    m_bam=$(sed -n 's/.*"bam":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    m_bai=$(sed -n 's/.*"bai":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    [[ $m_key == "$key" && $m_idx == "$rec_idx" && $m_bam == "$bam_sha" && $m_bai == "$bai_sha" ]] || continue
+    want_sha=()
+    line_n=0 bad_rec=""
+    while IFS=$'\t' read -r f_name f_sum f_extra; do
+      line_n=$((line_n + 1))
+      [ "$line_n" -gt 1 ] || continue
+      if [[ -n ${f_extra:-} || ! $f_sum =~ ^[0-9a-f]{64}$ ]]; then bad_rec=1; break; fi
+      case "$f_name" in
+        "${SAMPLE}.vcf.gz"|"${SAMPLE}.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz"|"${SAMPLE}.g.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz.pair.tsv")
+          want_sha[$f_name]=$f_sum ;;
+        *) bad_rec=1; break ;;
+      esac
+    done < "$receipt"
+    [ -z "$bad_rec" ] && [ "${#want_sha[@]}" -eq 5 ] || continue
+    seen=0 bad_rec=""
+    while IFS= read -r -d '' entry; do
+      name=${entry##*/}
+      if [ "$name" = versions.yml ]; then
+        [ -f "$entry" ] && [ ! -L "$entry" ] || { bad_rec=1; break; }
+        continue
+      fi
+      expected_sum=${want_sha[$name]:-}
+      if [ -z "$expected_sum" ] || [ ! -f "$entry" ] || [ -L "$entry" ] || [ "$(_digest sha256 "$entry")" != "$expected_sum" ]; then
+        bad_rec=1; break
+      fi
+      seen=$((seen + 1))
+    done < <(find "$calls" -mindepth 1 -maxdepth 1 -print0)
+    if [ -z "$bad_rec" ] && [ "$seen" -eq 5 ]; then matched=$((matched + 1)); fi
+  done
+  [ "$matched" -eq 1 ]
+}
+proven_recovery_calls=""
+if [[ $input_mode == auto && -n $alignment && -n $fv && -z $effective_dir ]] &&
+   [ -d "$S" ] && [ ! -L "$S" ] && [ -d "$NF_OUTDIR/$SAMPLE" ] && [ ! -L "$NF_OUTDIR/$SAMPLE" ] &&
+   plain_path "$S" "vcf" && plain_path "$NF_OUTDIR/$SAMPLE" "vcf" &&
+   [ -f "$fv" ] && [ ! -L "$fv" ] && [ -f "$fvi" ] && [ ! -L "$fvi" ] &&
+   [ "$S" -ef "$NF_OUTDIR/$SAMPLE" ] && [ "$S/vcf" -ef "$NF_OUTDIR/$SAMPLE/vcf" ] &&
+   [[ $fv == "$V" && $fvi == "$VI" ]] &&
+   recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
+  proven_recovery_calls=1
+  fv="" fvi=""
+  row="$f1,$f2,$fb,$fbi,,"
+fi
+decision=deferred
+if ! on SKIP_VALIDATION; then
+  CHECK_DIR=$(mktemp -d)
+  check_input=$input_mode
+  if [ "$input_mode" = auto ]; then
+    if [ -n "$f1" ]; then check_input=fastq
+    elif [ -z "$alignment" ]; then check_input=vcf
+    elif [ -z "$fv" ]; then check_input=${kind,,}; fi
+  fi
+  check_kind=$kind
+  [ -z "$effective_dir" ] || check_kind=BAM
+  ALIGN_DIR="${effective_dir:-${ALIGN_DIR:-aligned}}" OWNGENOME_CHECK_DIR="$CHECK_DIR" MODEL_TYPE="$RUN_MODEL" INPUT="$check_input" NXF_WORK="$WD" FRESH_RUN="$fresh" \
+    "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" || { echo "ERROR: setup validation failed; fix the items above. To bypass: SKIP_VALIDATION=true $0 ${SAMPLE} ${SEX}" >&2; exit 1; }
+  if "$probe" && [ -n "$alignment" ]; then
+    reply=$(cat "$CHECK_DIR/alignment" 2>/dev/null || true)
+    case "$reply" in
+      "$check_kind"$'\tmatch') decision=match ;;
+      "$check_kind"$'\trecover\tFirst difference: '?*)
+        [[ $reply != *$'\n'* && ${reply#*$'\t'$'recover\t'} != *$'\t'* ]] || { echo 'ERROR: malformed alignment verdict.' >&2; exit 1; }
+        decision=recover ;;
+      *) echo 'ERROR: missing or malformed alignment verdict.' >&2; exit 1 ;;
+    esac
+  fi
+fi
+if [ "$decision" = recover ]; then
+  calls=$NF_OUTDIR/$SAMPLE/vcf
+  if [ -n "$fv" ] || [ -L "$calls" ] || { [ -d "$calls" ] && [ -n "$(ls -A "$calls")" ]; }; then
+    if [ -n "$proven_recovery_calls" ]; then
+      :
+    elif [ -z "$fv" ] && recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
+      proven_recovery_calls=1
+    else
+      echo 'ERROR: The VCF belongs to another or unverified alignment. Choose BAM or CRAM alone to realign and call into an empty results folder, or choose VCF-only Path C.' >&2
+      exit 1
+    fi
+  fi
+fi
+# publish_mode OPTION...: how Nextflow publishes the results. The last --publish_dir_mode counts.
+publish_mode() {
+  local a mode=copy prev=""
+  for a in "$@"; do
+    case "$a" in --publish_dir_mode=*) mode=${a#*=} ;; esac
+    [ "$prev" != --publish_dir_mode ] || mode=$a
+    prev=$a
+  done
+  printf '%s' "$mode"
+}
+# External Nextflow config or parameter files can override calling inputs (such as model_type or capture_bed) without the launcher seeing them.
+if [[ ( $decision == recover || -n $proven_recovery_calls ) && -n $EXT_CONFIG_FLAG ]]; then
+  echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+  exit 2
+fi
+# The proof ties a recovered alignment to call files, and a symbolic link into work/ is none. Say so before the hours of work.
+if [[ $decision != match && -n $alignment && -z $fv && $G -ef $NF_OUTDIR ]]; then
+  mode=$(publish_mode ${NFO[@]+"${NFO[@]}"})
+  case "$mode" in symlink|rellink)
+    echo "ERROR: --publish_dir_mode ${mode} publishes the calls as links into work/, and calls from a recovered alignment must be files. Use copy (the default) or link." >&2
+    [ "$decision" = recover ] || echo "  This run has not checked whether the alignment matches the reference. With that check (no SKIP_VALIDATION, and the .fai beside the reference), a matching alignment can use ${mode}." >&2
+    exit 2 ;;
+  esac
+fi
 # The sample's family (FAMILIES): the file is checked and the sex must be the one it gives, before anything runs.
 FAM=""
 famplan() {  # famplan [run_in options] -- [plan options]: og family plan on the FAMILIES file
@@ -546,52 +976,20 @@ for s in whole_genome_SNVs.tsv.gz:cadd_snv gnomad.genomes.r4.0.indel.tsv.gz:cadd
   f="${A}/${s%%:*}"; [ -e "${f}.tbi" ] || f=${f/.raw./.masked.}
   [ ! -e "${f}.tbi" ] || SCORES+=("--${s#*:}" "$f" "--${s#*:}_index" "${f}.tbi")
 done
-# In auto mode, use the first match below, or the last run's row while every file it names exists, its BAM is this call's
-# (ALIGN_DIR) and either it starts no earlier in that list or the run that wrote it did not end (so -resume continues it).
-# A run ended when main.nf wrote process_status.tsv with no failed, ignored or unfinished task
-# (pipeline_finished_without_failures, lib/common.sh): after it, a FASTQ row gives way to the BAM and VCF that run produced.
-rank() { local f1 b v; IFS=, read -r f1 _ b _ v _ <<< "$1"  # 1 BAM+VCF, 2 BAM, 3 FASTQ, 4 VCF: the order of the first match
-  if [ -n "$b" ] && [ -n "$v" ]; then echo 1; elif [ -n "$b" ]; then echo 2; elif [ -n "$f1" ]; then echo 3; else echo 4; fi; }
-if [ "$input_mode" = auto ] && [ -z "$recovery" ]; then
-  first="" ended=""
-  pipeline_finished_without_failures "${S}/nextflow" && ended=1
-  [ ! -f "$SHEET" ] || row=$(awk -F, 'NR == 2 {print $2","$3","$4","$5","$6","$7}' "$SHEET")
-  IFS=, read -r -a cols <<< "$row"; for f in "${cols[@]}"; do [ -z "$f" ] || [ -e "$f" ] || row=""; done
-  [ "${cols[2]:-}" = "$B" ] || [ -z "${cols[2]:-}${ALIGN_DIR:-}" ] || row=""
-  if [ -f "$B" ] && [ -f "${B}.bai" ] && [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,${B},${B}.bai,${V},${V}.tbi"
-  elif [ -f "$B" ] && [ -f "${B}.bai" ]; then first=",,${B},${B}.bai,,"
-  elif [ -f "${F}1.fastq.gz" ] && [ -f "${F}2.fastq.gz" ]; then first="${F}1.fastq.gz,${F}2.fastq.gz,,,,"
-  elif [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,,,${V},${V}.tbi"; fi
-  [ -n "$row" ] && { [ -z "$first" ] || [ -z "$ended" ] || [ "$(rank "$row")" -le "$(rank "$first")" ]; } || row=$first
-  if [ -z "$row" ]; then
-    {
-      echo "ERROR: no input for ${SAMPLE}. Supply one complete pair:"
-      echo "  FASTQ reads: ${F}1.fastq.gz and ${F}2.fastq.gz"
-      echo "  BAM and index: ${B} and ${B}.bai"
-      echo "  VCF and index: ${V} and ${V}.tbi"
-      if [ -f "$B" ]; then echo "  Missing BAM index: ${B}.bai"; fi
-      if [ -f "$V" ]; then echo "  Missing VCF index: ${V}.tbi"; fi
-      if [ -f "${F}1.fastq.gz" ]; then echo "  Missing FASTQ mate: ${F}2.fastq.gz"; fi
-      if [ -f "${F}2.fastq.gz" ]; then echo "  Missing FASTQ mate: ${F}1.fastq.gz"; fi
-    } >&2
-    exit 1
-  fi
-fi
 # called_from.tsv: the files the calls in vcf/ belong to, one row each: kind, name, size, sha256 of the first and of the
-# last MiB, and for the BAM the sample name in its header and its folder. No time, since a copy or a chmod changes it.
+# last MiB, and for the BAM or the CRAM the sample name in its header and its folder. No time, since a copy or a chmod changes it.
 # The last line is "end". Without it, without the VCF or with a row cut short, the file counts as no record.
 # A line "unchecked" stays when the VCF alone was replaced after a recorded run, until the calls are made again.
 # called_from KIND...: the rows of the files that are there now. A run from FASTQ makes its BAM in aligned/.
-CALLED_FROM="${S}/nextflow/called_from.tsv"
 called_from() {
   local kind f st dir=${ALIGN_DIR:-aligned}
   [ -z "$f1" ] || dir=aligned
   for kind in "$@"; do
-    case "$kind" in bam) f="${S}/${dir}/${SAMPLE}_sorted.bam" ;; vcf) f=$V ;; r1) f=${F}1.fastq.gz ;; r2) f=${F}2.fastq.gz ;; esac
+    case "$kind" in cram) f=$CRAM ;; bam) f="${S}/${dir}/${SAMPLE}_sorted.bam" ;; vcf) f=$V ;; r1) f=${F}1.fastq.gz ;; r2) f=${F}2.fastq.gz ;; esac
     [ -f "$f" ] || continue
     st=$(input_stamp "$f") || return 1
     printf '%s\t%s' "$kind" "$(cut -f1,2,4,5 <<< "$st")"
-    [ "$kind" != bam ] || printf '\t%s\t%s' "$(bam_sample "$f")" "$dir"
+    [[ $kind != bam && $kind != cram ]] || printf '\t%s\t%s' "$(bam_sample "$f")" "$dir"
     echo
   done
 }
@@ -601,36 +999,44 @@ unchecked() {
   echo "NOTE: ${1}nothing says which BAM or reads the calls in ${V} were made from; not checked. To settle it, call again with INPUT=bam."
 }
 save_called_from() { printf '%s\n%send\n' "$1" "$UNCHECKED" > "${CALLED_FROM}.part" && mv -f "${CALLED_FROM}.part" "$CALLED_FROM"; }
-whole_record() {
-  [ -f "$1" ] && awk -F'\t' '
-    done { bad = 1 }
-    $0 == "end" { done = 1; next }
-    $0 == "unchecked" { next }
-    { n = $1 == "bam" ? 7 : 5; if (NF != n || $2 == "" || $3 !~ /^[0-9]+$/ || length($4) != 64 || length($5) != 64 || $NF == "") bad = 1; seen[$1]++ }
-    END { exit !(done && !bad && seen["vcf"] == 1) }' "$1"
-}
 # In auto mode the calls of an earlier run are used again. Stop when the BAM or the reads beside them are another file and
 # the VCF is not: the calls would not belong to the BAM or the reads. A folder of an earlier version has
 # no record; there, a BAM or reads that came after the last run ended, beside a VCF that did not, stop it too.
 check_called_from() {
-  local now=$1 kind old new end t vt changed="" name=""
+  local now=$1 kind old new end t vt changed="" name="" old_fmt format old_sm new_sm
   if whole_record "$CALLED_FROM"; then
     if [ "$(awk '$1 == "vcf"' "$CALLED_FROM")" != "$(awk '$1 == "vcf"' <<< "$now")" ]; then
       unchecked "the VCF is another file than after the last run. "
       return 0
     fi
     ! grep -qx unchecked "$CALLED_FROM" || unchecked ""
-    for kind in bam r1 r2; do
-      old=$(awk -F'\t' -v k="$kind" '$1 == k' "$CALLED_FROM") new=$(awk -F'\t' -v k="$kind" '$1 == k' <<< "$now")
+    # The calls are of one alignment, so a CRAM is compared with the BAM recorded before it, and the reverse.
+    for kind in 'bam|cram' r1 r2; do
+      old=$(awk -F'\t' -v k="^($kind)\$" '$1 ~ k' "$CALLED_FROM") new=$(awk -F'\t' -v k="^($kind)\$" '$1 ~ k' <<< "$now")
       if [ -z "$old" ] || [ -z "$new" ] || [ "$(cut -f1-6 <<< "$old")" = "$(cut -f1-6 <<< "$new")" ]; then continue; fi
       # Another ALIGN_DIR is another alignment, so other bytes are expected there; another sample name, or none, is not.
-      if [ "$(cut -f7 <<< "$old")" != "$(cut -f7 <<< "$new")" ] && [ "$(cut -f6 <<< "$new")" != - ] \
-        && [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ]; then
-        echo "NOTE: this run reads the BAM ${B}. The calls were made with the one in $(cut -f7 <<< "$old")/, another file with the same sample name '$(cut -f6 <<< "$new")'."
+      # Another format in place of the first is not taken on its name alone: SAME_PERSON says that it was converted.
+      old_fmt=${old%%$'\t'*}
+      format=${new%%$'\t'*}
+      old_sm=$(cut -f6 <<< "$old")
+      new_sm=$(cut -f6 <<< "$new")
+      if [ "$old_fmt" = "$format" ] && [ "$(cut -f7 <<< "$old")" != "$(cut -f7 <<< "$new")" ] && [ "$new_sm" != - ] \
+        && [ "$old_sm" = "$new_sm" ]; then
+        echo "NOTE: this run reads the ${format^^} ${alignment}. The calls were made with the one in $(cut -f7 <<< "$old")/, another file with the same sample name '${new_sm}'."
         continue
       fi
       changed+=" $(cut -f2 <<< "$new")"
-      [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ] || name="The sample name in the BAM is now '$(cut -f6 <<< "$new")'; it was '$(cut -f6 <<< "$old")'."
+      if [ "$old_fmt" != "$format" ]; then
+        if [[ -z $old_sm || $old_sm == - || -z $new_sm || $new_sm == - ]]; then
+          name="The sample name in the ${format^^} is '${new_sm}' and was '${old_sm}' in the ${old_fmt^^}; both files must carry one known, matching sample name to switch formats."
+        elif [[ $old_sm == *,* || $new_sm == *,* ]]; then
+          name="The sample name in the ${format^^} is '${new_sm}' and was '${old_sm}' in the ${old_fmt^^}; both files must carry one known, matching sample name to switch formats."
+        elif [ "$old_sm" != "$new_sm" ]; then
+          name="The sample name in the ${format^^} is now '${new_sm}'; it was '${old_sm}'."
+        fi
+      else
+        [ "$old_sm" = "$new_sm" ] || name="The sample name in the ${format^^} is now '${new_sm}'; it was '${old_sm}'."
+      fi
     done
   else
     [ ! -e "$CALLED_FROM" ] || echo "NOTE: ${CALLED_FROM} is not complete, so it does not count."
@@ -640,15 +1046,14 @@ check_called_from() {
       echo "NOTE: no record of the files the calls in ${V} were made from; not checked. This run writes it."
       return 0
     fi
-    for t in "$B" "${F}1.fastq.gz" "${F}2.fastq.gz"; do
+    for t in "$alignment" "${F}1.fastq.gz" "${F}2.fastq.gz"; do
       [ ! -f "$t" ] || [ ! "$(changed_utc "$t")" \> "$end" ] || changed+=" ${t##*/}"
     done
-    [ -z "$changed" ] || echo "NOTE: the sample name in ${B##*/} is '$(bam_sample "$B")'."
+    [ -z "$changed" ] || echo "NOTE: the sample name in ${alignment##*/} is '$(bam_sample "$alignment")'."
   fi
   [ -n "$changed" ] || return 0
   if on SAME_PERSON && [ -z "$name" ]; then
     echo "SAME_PERSON=true: the calls are kept, and${changed} recorded as the same person's."
-    save_called_from "$now"
     return 0
   fi
   {
@@ -661,11 +1066,10 @@ check_called_from() {
   } >&2
   return 2
 }
-IFS=, read -r f1 _ fb _ fv _ <<< "$row"
 CALLED_NOW=""
-if [ "$input_mode" = auto ] && [ -z "$recovery" ] && [ "$fb" = "$B" ] && [ "$fv" = "$V" ]; then
+if [ "$input_mode" = auto ] && [ -z "$recovery" ] && [ -n "$alignment" ] && [ "$fv" = "$V" ]; then
   mkdir -p "${S}/nextflow"
-  CALLED_NOW=$(called_from bam vcf r1 r2) || { echo "ERROR: cannot read the BAM, the VCF or the reads of ${SAMPLE} (above)." >&2; exit 2; }
+  CALLED_NOW=$(called_from "${kind,,}" vcf r1 r2) || { echo "ERROR: cannot read the BAM, the VCF or the reads of ${SAMPLE} (above)." >&2; exit 2; }
   check_called_from "$CALLED_NOW" || exit 2
 fi
 # A run that aligns writes aligned/<s>_sorted.bam, and one that calls writes vcf/<s>.vcf.gz and <s>.g.vcf.gz, over any file
@@ -744,10 +1148,19 @@ keep_other_files() {
   if [ -n "$recovery" ] || { [ -f "$SHEET" ] && ! pipeline_finished_without_failures "${S}/nextflow"; }; then unfinished=1; fi
   [ -z "$f1" ] || files+=("${out}/aligned/${SAMPLE}_sorted.bam")
   [ -n "$fv" ] || files+=("${out}/vcf/${SAMPLE}.vcf.gz" "${out}/vcf/${SAMPLE}.g.vcf.gz")
+  local source
   for f in ${files[@]+"${files[@]}"}; do
+    for x in "$f" "$f.bai" "$f.tbi" "$f.csi" "$f.pair.tsv"; do
+      for source in "$f1" "$f2" "$fb" "$fbi" "$fc" "$fci" "$fv" "$fvi"; do
+        if [ -n "$source" ] && [ "$x" -ef "$source" ]; then
+          echo "ERROR: output aliases a selected input: $x" >&2; return 2
+        fi
+      done
+    done
     there=""
     for x in "$f" "${f}.bai" "${f}.tbi" "${f}.csi" "${f}.pair.tsv"; do if [ -e "$x" ] || [ -L "$x" ]; then there=1; fi; done
     if [ -z "$there" ] || made_here "$f"; then continue; fi
+    if [ -n "$proven_recovery_calls" ] && [[ $f == "${out}/vcf/"* ]]; then continue; fi
     i="${f}.tbi"; [[ "$f" != *.bam ]] || i="${f}.bai"
     half=""; ! half_copied "$f" || half=1
     if [ "$input_mode" != auto ] || [ -n "$unfinished" ] || { [ ! -e "$f" ] && [ ! -L "$f" ]; } || [ -n "$half" ]; then
@@ -779,14 +1192,24 @@ keep_other_files() {
     set_aside "$f" || { echo "ERROR: could not move ${f} to previous/. The run was not started." >&2; return 2; }
   done
 }
+if [ -z "$proven_recovery_calls" ] && [ "$decision" = deferred ] && [ -n "$alignment" ] && [ -z "$fv" ] &&
+   [ -d "$NF_OUTDIR/$SAMPLE/vcf" ] && [ -n "$(ls -A "$NF_OUTDIR/$SAMPLE/vcf")" ] &&
+   recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
+  proven_recovery_calls=1
+  if [ -n "$EXT_CONFIG_FLAG" ]; then
+    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+    exit 2
+  fi
+fi
 keep_other_files || exit 2
 NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
+NOBAM+=$fc
 # A row with a VCF, as main.nf marks it (vcf_input): og summary collect names a VCF whose header is not DeepVariant's a vendor VCF.
 RUN_INPUT=reads; [ -z "$fv" ] || RUN_INPUT=vcf
 if [ -n "$f1" ]; then
   echo "Starting from FASTQ: aligning and calling"
-elif [ -n "$fb" ] && [ -n "$fv" ]; then
-  echo "Starting from the existing BAM and VCF: alignment and calling are reused"
+elif [ -n "$alignment" ] && [ -n "$fv" ]; then
+  echo "Starting from the existing ${kind} and VCF: alignment and calling are reused"
   if [ -z "$recovery" ] && [ -f "$GV" ] && [ -f "${GV}.tbi" ] && [ -s "${GV}.pair.tsv" ]; then
     original_gvcf=$GV original_gvcf_index=${GV}.tbi
   fi
@@ -796,8 +1219,8 @@ elif [ -n "$fb" ] && [ -n "$fv" ]; then
   else
     echo "NOTE: starting from the existing VCF, without a companion gVCF with recorded provenance (${GV}). PharmCAT and PRS read its variant sites only. Set INPUT=bam to call again and write a gVCF."
   fi
-elif [ -n "$fb" ]; then
-  echo "Starting from the existing BAM: calling variants"
+elif [ -n "$alignment" ]; then
+  echo "Starting from the existing ${kind}: calling variants"
 else
   echo "Starting from the existing VCF: reusing variant calls"
 fi
@@ -805,6 +1228,7 @@ NOGV="no gVCF: ${GV#"$G"/}"
 if [ "$input_mode" = vcf ] && [ -f "$GV" ]; then
   NOGV="INPUT=vcf: the gVCF beside the VCF is not read"
 fi
+if [ -n "$fc" ] && [ -z "$effective_dir" ]; then GCOL+=",cram,crai" GROW+=",$fc,$fci"; fi
 printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex%s\n%s,%s,%s%s\n' "$GCOL" "$SAMPLE" "$row" "$SEX" "$GROW" > "$SHEET"
 # Step 16 (indexcov) reads depth along the whole genome: main.nf runs it on a whole genome's BAM only.
 if [ -n "$EXOME" ]; then printf 'step\t16\tskipped (not run: exome)\n' >> "$STATUS"
@@ -813,7 +1237,7 @@ elif old_result 16; then KEPT_STEPS+=(16); printf 'step\t16\tskipped (no BAM, ol
 else printf 'step\t16\tskipped (no BAM)\n' >> "$STATUS"; fi
 # Steps 02 and 03 get a row only in a run that aligns or calls itself. A BAM or a VCF this run starts from is meant to be
 # older than the run: with no row, the reports take it as it is.
-[ -z "$f1" ] || { RUNS+=(02); TOOL_OF[02]=alignment; }
+if [ -n "$f1" ] || [ "$decision" = recover ]; then RUNS+=(02); TOOL_OF[02]=alignment; fi
 [ -n "$fv" ] || { RUNS+=(03); TOOL_OF[03]=deepvariant; }
 echo "[Steps] ${SAMPLE} (${SEX})"
 for p in "07 PharmCAT:pharmcat" "27 CPIC lookup:cpic" "11 ROH:roh" "12 Mito haplogroup:mito_haplogroup" "16b mosdepth:mosdepth" \
@@ -1101,6 +1525,9 @@ if [[ " $* " != *" --publish_dir_mode"* && " $* " != *" --publish_bam_mode"* && 
     && NF+=(--publish_bam_mode link)
   rm -f "$LP"
 fi
+for v in cram_ref cram_refget realign_trim; do
+  if [[ -n ${alignment_options[$v]+x} ]]; then NF+=("--$v" "${alignment_options[$v]}"); fi
+done
 if on SKIP_TRIM; then NF+=(--skip_trim true); fi
 # DV_GPU=1: the check pulls the GPU image and stops here (exit 2) when Docker cannot give it a GPU, not hours into the
 # run. Nextflow (26.10 or newer) gives each DeepVariant task one GPU of CUDA_VISIBLE_DEVICES, so two samples never share one.
@@ -1219,6 +1646,8 @@ if [ ! "$SF_DIR" -ef "$S" ]; then
   CUSTOM_PUBLICATION=$SF_DIR
 fi
 publish_progress
+ROUTE_FILE="$S/nextflow/alignment-route.tsv"
+rm -f "$ROUTE_FILE"
 FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f "$FT" "$PT"  # main.nf writes both as the run ends
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
@@ -1228,18 +1657,13 @@ rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 nflog_id() { stat -c '%i %s %Y' "$1" 2>/dev/null || stat -f '%i %z %m' "$1" 2>/dev/null || true; }
 # A copied result has its work file's mode. New tasks set it (nextflow.config); a cached task of an earlier version does not. Links are skipped: the file behind one can be yours.
 # Only this user's files in the folders of tasks are changed (two hex characters, then 30, with Nextflow's script inside): -w can be a folder with other files in it.
-# As in Nextflow, the last --publish_dir_mode counts. A task's file that an earlier run published by link is one file with
+# A task's file that an earlier run published by link is one file with
 # the result, and Nextflow does not publish it again over itself: a step run by hand that writes over the result would
 # change work/ too. So the task's file is replaced by a private copy, whatever its rights, with the same time: -resume still
 # knows it and the other link keeps its rights. An aligned BAM or CRAM in the results gets no copy (Nextflow does not
 # publish it again while size and time are the same) and is never changed, because it can be your own file: a warning says
 # how to close it when others can read it.
-mode=copy prev=""
-for a in ${NF[@]+"${NF[@]}"} ${NFO[@]+"${NFO[@]}"}; do
-  case "$a" in --publish_dir_mode=*) mode=${a#*=} ;; esac
-  [ "$prev" != --publish_dir_mode ] || mode=$a
-  prev=$a
-done
+mode=$(publish_mode ${NF[@]+"${NF[@]}"} ${NFO[@]+"${NFO[@]}"})
 inode() { stat -c '%d:%i' "$1" 2>/dev/null || stat -f '%d:%i' "$1" 2>/dev/null || true; }
 if [[ "$mode" != *link ]]; then
   declare -A linked=() whole=()   # this user's results with a second name, by inode
@@ -1275,21 +1699,114 @@ fi
 # What the run reads is stamped before it starts, and what it makes after it ended. The record then names the files the
 # calls are from, also when one was replaced in between.
 RUN_READS=(r1 r2) RUN_MAKES=()
-if [ -n "$f1" ]; then RUN_MAKES+=(bam); else RUN_READS+=(bam); fi
+if [ -n "$f1" ]; then RUN_MAKES+=(bam); else RUN_READS+=("${kind,,}"); fi
 if [ -n "$fv" ]; then RUN_READS+=(vcf); else RUN_MAKES+=(vcf); fi
 [ -z "$NOBAM" ] || [ -n "$CALLED_NOW" ] || CALLED_NOW=$(called_from "${RUN_READS[@]}") || CALLED_NOW=""
+if [[ -z $fv && $G -ef $NF_OUTDIR ]]; then
+  if [ -n "$PROOF_CAPTURE_BED" ] && [[ -s $PROOF_CAPTURE_BED && -f $PROOF_CAPTURE_BED && -r $PROOF_CAPTURE_BED ]]; then
+    PRE_CAPTURE_BED_SHA=$(_digest sha256 "$PROOF_CAPTURE_BED" 2>/dev/null) || PRE_CAPTURE_BED_SHA=""
+  fi
+  if [ -n "$PROOF_PAR_BED" ] && [[ -s $PROOF_PAR_BED && -f $PROOF_PAR_BED && ! -L $PROOF_PAR_BED && -r $PROOF_PAR_BED ]]; then
+    PRE_PAR_BED_SHA=$(_digest sha256 "$PROOF_PAR_BED" 2>/dev/null) || PRE_PAR_BED_SHA=""
+  fi
+fi
 rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 # Without the BAM these steps would write over fuller files of an earlier run.
 set_aside_steps "$LAST_RUN" ${LESS_STEPS[@]+"${LESS_STEPS[@]}"} || exit 1
 # From here a run that is cut off can leave half-written files, and the record says so to the next one.
 open_run_begin "$S" "$OWNGENOME_RUN_ID" "$NF_OUTDIR" || { echo "ERROR: Cannot write the record of this run in $S/nextflow" >&2; exit 1; }
 RUN_ALL_CLAIM=""
-OWNGENOME_LAUNCHER=true OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
+OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 for n in ${ASIDE_STEPS[@]+"${ASIDE_STEPS[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done
 if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
 # Nextflow has ended, and run_nextflow marked the outputs if they are incomplete. Without that mark the record stays.
 if ! "$NEXTFLOW_OUTPUTS_UNSAFE" || [ -e "$sentinel" ]; then open_run_end "$S"; fi
+# A route belongs to this launch only. A pending or incomplete plan must
+# remain visible after an abort, even when the reference index was installed.
+alignment_route="" route_ok=true handoff="$effective_dir" route_key="" generation="" route_groups=0
+read_route() {
+  local run id extra
+  [ -f "$ROUTE_FILE" ] && [ ! -L "$ROUTE_FILE" ] || return 1
+  awk -F '\t' 'NR==1 && $0!="run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups" {bad=1}
+    NF!=10 {bad=1} END {exit (NR!=2 || bad)}' "$ROUTE_FILE" || return 1
+  IFS=$'\t' read -r run id alignment_route route_key generation route_bam route_bai bh ih route_groups extra < <(sed -n '2p' "$ROUTE_FILE") || return 1
+  [[ $run == "$OWNGENOME_RUN_ID" && $id == "$SAMPLE" && -z $extra ]] || return 1
+  case "$alignment_route" in
+    bam) [[ -n $fbi$effective_dir && $decision != recover ]]; return ;;
+    private) [[ -n $fb && -z $fbi && $decision != recover ]] || return 1 ;;
+    cram) [[ -n $fc && $decision != recover ]] || return 1 ;;
+    hit|miss)
+      [[ $decision != match && -z $fv && $route_key =~ ^[0-9a-f]{64}$ && $generation =~ ^g\.[[:alnum:]]{8}$ ]] || return 1
+      [[ $alignment_route != miss || $route_groups =~ ^[1-9][0-9]*$ ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  [[ $bh =~ ^[0-9a-f]{64}$ && $ih =~ ^[0-9a-f]{64}$ && $route_bai == "$route_bam.bai" ]]
+}
+# Serialize space checks with other recoveries writing to this filesystem.
+copy_pair() (
+  local path=$1 dir=$2 bytes free
+  LOCK_NOWAIT=true lock_acquire "$G/.realign-space.lock" || exit 1
+  trap 'lock_release "$G/.realign-space.lock"' EXIT
+  bytes=$(( $(file_bytes "$path") + $(file_bytes "$path.bai") ))
+  (( bytes > 0 )) || exit 1
+  free=$(df -Pk "$dir" | awk 'NR==2 {print $4}') || exit 1
+  if [[ ! $free =~ ^[0-9]+$ ]] || (( free * 1024 < bytes * 6 / 5 )); then
+    echo "ERROR: private alignment needs $((bytes * 6 / 5)) bytes, ${free:-0} KiB available." >&2; exit 1
+  fi
+  # shellcheck disable=SC2016 # inner bash expands $1
+  run_in -v "$path:/source/input.bam:ro" -v "$path.bai:/source/input.bam.bai:ro" -v "$dir:/private" \
+    "$SAMTOOLS_IMAGE" bash -euc 'set -C; cat /source/input.bam > "$1"; cat /source/input.bam.bai > "$1.bai"' \
+    copy "/private/${SAMPLE}_sorted.bam" || exit 1
+)
+import_pair() {
+  local root=$NF_OUTDIR/$SAMPLE base relative path dest dir x
+  case "$alignment_route" in
+    hit|miss)
+      relative="aligned/realigned/$route_key/$generation"
+      [ "$route_bam" = "$relative/${SAMPLE}_sorted.bam" ] || return 1 ;;
+    private|cram)
+      root=$WD
+      base=${route_bam%/*}
+      if [ "$alignment_route" = private ]; then
+        [[ $route_bam == */private/"${SAMPLE}_sorted.bam" ]] || return 1
+        base=${base%/private}
+      else
+        [[ $route_bam == */"${SAMPLE}_from_cram.bam" ]] || return 1
+      fi
+      [[ $base =~ ^[0-9a-f]{2}/[0-9a-f]{30}$ ]] || return 1
+      route_key=$bh ;;
+    *) return 1 ;;
+  esac
+  [ ! -L "$root" ] && plain_path "$root" "$route_bam" || return 1
+  path=$root/$route_bam
+  for x in "$path" "$path.bai"; do
+    [[ -f $x && -s $x && ! -L $x && ! $x -ef $alignment && ! $x -ef $fbi && ! $x -ef $fci ]] || return 1
+  done
+  [[ ! $path -ef $path.bai ]] && same_bytes "$path" "$bh" && same_bytes "$path.bai" "$ih" || return 1
+  if [ "$root" -ef "$S" ] && [ -n "${relative:-}" ]; then handoff=$relative; return 0; fi
+  base="aligned/realigned/$route_key"
+  [ ! -L "$S" ] && plain_path "$S" "$base" && mkdir -p "$S/$base" || return 1
+  dir=$(mktemp -d "$S/$base/g.XXXXXXXX") || return 1
+  dest=$dir/${SAMPLE}_sorted.bam
+  if ! ln "$path" "$dest" 2>/dev/null; then
+    copy_pair "$path" "$dir" || return 1
+  else
+    ln "$path.bai" "$dest.bai" || return 1
+  fi
+  same_bytes "$dest" "$bh" && same_bytes "$dest.bai" "$ih" || return 1
+  handoff=${dir#"$S"/}
+}
+if [ -n "$alignment" ]; then
+  if [ -e "$ROUTE_FILE" ] || [ "$decision" = recover ] || [ -z "$fbi$effective_dir" ] ||
+      awk -F'\t' '$1 ~ /(^|:)(ALIGNMENT_PRECHECK|VERIFY_REALIGN|RECOVER_READS)$/ && $2+$3+$4+$5+$6 {found=1} END {exit !found}' "$PT" 2>/dev/null; then
+    read_route || route_ok=false
+    if ! "$route_ok" || [[ $alignment_route == hit || $alignment_route == miss || $alignment_route == pending ]]; then
+      if [[ -z ${TOOL_OF[02]:-} ]]; then RUNS+=(02); TOOL_OF[02]=alignment; fi
+      if "$NEXTFLOW_OUTPUTS_UNSAFE"; then printf 'step\t02\tnot finished\n' >> "$STATUS"; fi
+    fi
+  fi
+fi
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 # A step's result is what Nextflow says of its tool's processes in this run. 'failed': a task failed (a report-only
 # tool's failure is ignored by the pipeline, which goes on; any other stops it). 'ok': the pipeline ended well, or it
@@ -1366,6 +1883,38 @@ while IFS=$'\t' read -r n p; do PRODUCERS[$n]=$p; done < <(awk -F'\t' '/^#/ {nex
 # Other inputs reuse those files, so the shared table leaves their producers empty.
 PRODUCERS[02]=ALIGN_MINIMAP2
 PRODUCERS[03]=DEEPVARIANT
+# ALIGN_MINIMAP2 and its index are idle for recovered reads. Count the
+# shards, including cached tasks. An empty or aborted publication never passes.
+ext_config_refused=false
+if [ -n "$alignment" ] && { [ -n "$alignment_route" ] || ! "$route_ok"; }; then
+  case "$alignment_route" in
+    hit) PRODUCERS[02]=ALIGNMENT_PRECHECK,VERIFY_REALIGN ;;
+    miss) PRODUCERS[02]=ALIGNMENT_PRECHECK,RECOVER_READS,REALIGN_RG,FINALIZE_REALIGN,VERIFY_REALIGN,PUBLISH_REALIGN ;;
+  esac
+  if [[ $alignment_route == hit || $alignment_route == miss || $alignment_route == pending ]]; then
+    [ -n "${LEFT[alignment]:-}" ] || unset 'OPEN[alignment]'
+    if [ "$alignment_route" = miss ] && ! awk -F'\t' -v n="$route_groups" '$1 ~ /(^|:)REALIGN_RG$/ {sum+=$2+$3} END {exit !(n>0 && sum==n)}' "$PT"; then route_ok=false; fi
+  fi
+  if [ "$rc" -eq 0 ] && [ -z "${MADE[ALIGNMENT_PRECHECK]:-}" ]; then route_ok=false; fi
+  if [ "$rc" -eq 0 ] && "$route_ok" && [ "$alignment_route" != bam ]; then
+    if [[ ( $alignment_route == hit || $alignment_route == miss ) && -n $EXT_CONFIG_FLAG ]]; then
+      echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+      if [ "$G" -ef "$NF_OUTDIR" ]; then rm -f "$CALL_PROOF"; fi
+      OPEN[alignment]=1 failed=1 OPTIN=()
+      ext_config_refused=true
+    else
+      case "$alignment_route" in
+        cram) [ -n "${MADE[CRAM_TO_BAM]:-}" ] || route_ok=false ;;
+        private) [ -n "${MADE[PRIVATE_BAI]:-}" ] || route_ok=false ;;
+      esac
+      import_pair || route_ok=false
+    fi
+  fi
+  if ! "$route_ok"; then
+    echo 'ERROR: missing, stale or incomplete alignment route. Cannot use the original alignment for follow-up calls.' >&2
+    OPEN[alignment]=1 failed=1 OPTIN=()
+  fi
+fi
 if [ "$rc" -eq 0 ] && ! "$TABLE"; then
   failed=1
   echo "ERROR: the pipeline ended well, but ${PT} is missing or not whole, so nothing shows which steps ran. They count as not finished, and the reports take their files as an earlier run's. See ${NFLOG}. ${AGAIN}" >&2
@@ -1382,6 +1931,7 @@ for n in "${RUNS[@]}"; do
   if [ "$part" -eq 0 ] && [ -z "${OPEN[$t]:-}" ]; then r=ok
   elif [ "$part" -eq 2 ] && [ "$rc" -eq 0 ] && "$TABLE" && [ -z "${LEFT[$t]:-}" ] && [[ "$n" != 0[23] || -z "${OPEN[$t]:-}" ]]; then
     r="skipped (no task ran)"
+    if [ "$n" = 02 ] && [ -n "$alignment" ]; then r="not finished"; fi
     case "$n" in 07|27|32) if "$NFLOG_NEW" && grep -qF ' is a genotyping array VCF (' "$NFLOG"; then r="skipped (genotyping array VCF: runs only with --allow_unfiltered true)"; fi ;; esac
   fi
   [ -z "${BAD[$t]:-}" ] || r=failed
@@ -1392,6 +1942,7 @@ for n in "${RUNS[@]}"; do
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"
 done
+if [ -n "$alignment" ] && [ "$failed" -ne 0 ] && [ -n "${TOOL_OF[02]:-}" ]; then OPTIN=(); fi
 # An incomplete mark goes only now, when each step's processes are known: a step that failed, or has only a part of its
 # result, can still have half of an earlier run's file in place.
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
@@ -1404,12 +1955,33 @@ fi
 require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || exit 1
 # The record goes with the calls this run made or used; INPUT=vcf reads no BAM, so it says nothing about one, and a run
 # with another --outdir wrote no calls here.
-if [ "$rc" -eq 0 ] && [ -n "$NOBAM" ] && [ -f "$V" ] && [ "$G" -ef "$NF_OUTDIR" ]; then
+if [ "$rc" -eq 0 ] && "$route_ok" && [ -n "$NOBAM" ] && [ -f "$V" ] && [ "$G" -ef "$NF_OUTDIR" ]; then
   if [ -n "$CALLED_NOW" ] && CALLED_MADE=$(called_from ${RUN_MAKES[@]+"${RUN_MAKES[@]}"}); then
     save_called_from "${CALLED_NOW}${CALLED_MADE:+$'\n'$CALLED_MADE}"
     [ "$(called_from "${RUN_READS[@]}" | sort)" = "$(sort <<< "$CALLED_NOW")" ] \
       || echo "NOTE: a BAM, VCF or FASTQ file of ${SAMPLE} changed while the run went on. The calls count as made from the file that was there at the start."
   else rm -f "$CALLED_FROM"; fi
+fi
+# The proof needs the alignment and the calls whole, and no more: a failed optional step stays a failure of its own.
+if [[ $rc == 0 && $route_ok == true && -z $fv && $G -ef $NF_OUTDIR ]]; then
+  if [[ $alignment_route == hit || $alignment_route == miss ]]; then
+    if [ -n "$EXT_CONFIG_FLAG" ]; then
+      "$ext_config_refused" || echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+      rm -f "$CALL_PROOF"
+      failed=1 OPTIN=()
+    elif [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then
+      echo 'ERROR: cannot bind a WES recovery proof without an explicit --capture_bed path; pass --capture_bed on the command line.' >&2
+      rm -f "$CALL_PROOF"
+      failed=1 OPTIN=()
+    elif ! made 02 || ! made 03 || [[ -n ${OPEN[alignment]:-}${BAD[alignment]:-}${OPEN[deepvariant]:-}${BAD[deepvariant]:-} ]] || ! current=$(called_from "${RUN_READS[@]}") || [ "$current" != "$CALLED_NOW" ] ||
+       ! binding=$(call_binding "$route_key" "$generation" issue); then
+      echo 'ERROR: cannot bind the recovered alignment to its completed calls.' >&2
+      failed=1 OPTIN=()
+    else
+      printf '%s\t%s\t%s\n' "$route_key" "$generation" "$binding" > "$RUN_ALL_STATUS_DIR/calls"
+      mv -f "$RUN_ALL_STATUS_DIR/calls" "$CALL_PROOF"
+    fi
+  elif [ -n "${MADE[DEEPVARIANT]:-}" ]; then rm -f "$CALL_PROOF"; fi
 fi
 if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
 # Start and task failures leave both saved choices intact. Publish the opt-in
@@ -1502,6 +2074,9 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   # OG_NO_BAM: this run has no BAM, so such a step without a finished result is skipped; by hand it stops on the missing BAM.
   cm=()
   case "$sc" in 03[a-d]-*|04[ab]-*|29-*) cm=(OG_RUN_COMMAND="$RERUN_CMD"); [ -n "$NOBAM" ] || cm+=(OG_NO_BAM=skip) ;; esac
+  if [[ $sc == 03[a-d]-* || $sc == 04[ab]-* || $sc == 29-* ]] && [ -n "$handoff" ]; then
+    cm+=(ALIGN_DIR="$handoff")
+  fi
   if [[ "$sc" == 03[a-d]-*.sh ]]; then
     cap=$RUN_CAPTURE
     case "$cap" in ''|/*) ;; *) cap="${S}/nextflow/${cap}" ;; esac
