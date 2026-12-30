@@ -92,6 +92,7 @@ input	LOCITYPER_DATA	-	-	another database for step 53
 input	LOCITYPER_BG_REGION	-	-	another background region for step 53
 input	long-read	-	-	scripts 02b, 03e and 04c read ONT or PacBio HiFi reads: run them by hand on long-read data
 input	pangenie	-	-	script 04d needs a 2.9 GB pangenome panel downloaded by hand (docs/04d-pangenie.md): run it by hand
+input	--cram_ref	-	-	the original FASTA for decoding a CRAM comes from the user
 input	--pedigree	-	-	the family file of the Nextflow path (FAMILIES on run-all.sh)
 input	--exomiser_family	-	-	step 48 ranks on the family's joint call, with the members' status; only the user knows who is affected
 input	--medications	-	-	the drugs taken, for step 27's phenoconversion
@@ -110,6 +111,8 @@ excluded	NXF_HOME	-	-	Nextflow's home folder, not a step
 excluded	NXF_OFFLINE	-	-	Nextflow's offline mode, not a step
 excluded	OWNGENOME_STALL_GRACE_SECONDS	-	-	the watchdog margin added to Nextflow's max_time
 excluded	--allow_unfiltered	-	-	accepts a VCF with no FILTER=PASS record: an input choice, not a step
+excluded	--cram_refget	-	-	fetches missing CRAM reference sequences only with explicit permission
+excluded	--realign_trim	-	-	trims recovered read pairs only when requested
 excluded	--skip_trim	-	-	skips fastp, so it removes a step
 excluded	DV_GPU	-	-	runs DeepVariant on an NVIDIA GPU: a hardware choice, not a step
 excluded	--deepvariant_gpu	-	-	runs DeepVariant on an NVIDIA GPU: a hardware choice, not a step
@@ -174,6 +177,6 @@ image	BCFTOOLS_HTTPS_IMAGE	--ancestry-fine-panel	-	setup.sh --ancestry-fine-pane
 image	MOCHA_IMAGE	mocha	-	step 51
 image	IBDMIX_IMAGE	archaic	-	step 43
 image	EIGENSOFT_IMAGE	ancient	-	step 44
-excluded	SAMTOOLS_HTTPS_IMAGE	-	-	standalone step 03 fetches missing reference sequences only with explicit CRAM_REFGET
+excluded	SAMTOOLS_HTTPS_IMAGE	-	-	only CRAM_REFGET or --cram_refget enables the isolated reference download
 excluded	HG002_HAPPY_IMAGE	-	-	manual small-variant release scoring in docs/accuracy.md
 excluded	HG002_TRUVARI_IMAGE	-	-	manual structural variant release scoring in docs/accuracy.md

@@ -1,0 +1,1 @@
+- Nextflow can recover paired short reads from a BAM or CRAM aligned to another reference. It checks each recovered BAM before calling variants and keeps the original files intact.
