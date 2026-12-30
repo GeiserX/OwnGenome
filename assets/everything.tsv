@@ -74,6 +74,9 @@ input	FAMILIES	-	-	who is related to whom; steps 38 and 39 run when the family h
 input	CPSR_SECONDARY_FINDINGS	-	-	the sample's saved preference for seeing secondary findings
 input	INPUT	-	-	the sample input to start from
 input	ALIGN_DIR	-	-	the BAM of another aligner (script 02a writes aligned_bwamem2/)
+excluded	REALIGN_TRIM	-	-	trims recovered read pairs only when requested
+excluded	CRAM_REFGET	-	-	fetches missing CRAM reference sequences only with explicit permission
+input	CRAM_REF	-	-	the original FASTA for decoding a CRAM comes from the user
 input	REF_FASTA	-	-	another GRCh38 build
 input	EH_CATALOG	-	-	another catalog for steps 09 and 9b
 input	MANTA_CALL_REGIONS	-	-	the regions Manta calls on

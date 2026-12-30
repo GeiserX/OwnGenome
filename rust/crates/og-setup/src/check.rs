@@ -5,7 +5,7 @@
 //! its memory, wget or curl, CPUs, RAM, free disk, the architecture), the
 //! environment (GENOME_DIR), the reference data, the images of versions.env
 //! with their pinned tags, og's own binaries, and with SAMPLE the sample's
-//! reads, BAM or VCF. Every line keeps validate-setup.sh's text and its
+//! reads, BAM, CRAM or VCF. Every line keeps validate-setup.sh's text and its
 //! `[OK]`/`[WARN]`/`[FAIL]`/`[INFO]` form, and the exit status is its:
 //! 0 with no `[FAIL]`, 1 for a failure or invalid configuration, 2 for a sample
 //! name or reference the scripts refuse, or for `OG_SETUP=bash`.
@@ -918,8 +918,16 @@ impl Check {
         }
     }
 
+    fn align_dir(&self) -> &str {
+        self.vars.nonempty("ALIGN_DIR").unwrap_or("aligned")
+    }
+
     fn bam_c(&self) -> String {
-        format!("/genome/{0}/aligned/{0}_sorted.bam", self.sample)
+        format!(
+            "/genome/{0}/{1}/{0}_sorted.bam",
+            self.sample,
+            self.align_dir()
+        )
     }
 
     /// The versions of REF_DICT and REF_FASTA on disk now.
@@ -927,123 +935,132 @@ impl Check {
         [stamp(&self.ref_dict), stamp(&self.ref_fasta)]
     }
 
-    /// check_bam_reference HEADER: the BAM's @SQ names and lengths are the
-    /// .fai's in the same order, its M5s REF_DICT's, and it is
-    /// coordinate-sorted.
+    /// Keep the validator's diagnostics separate from its one-line verdict.
+    fn classify(
+        &self,
+        r: &mut Report,
+        img: &str,
+        kind: &str,
+        companion: bool,
+        reference: &ReferenceIndex,
+    ) -> bool {
+        let mut place = Place::from_vars(&self.vars);
+        place.sample = None;
+        let model = self.vars.nonempty("MODEL_TYPE").unwrap_or("WGS");
+        let call = if companion || matches!(model, "ONT_R104" | "PACBIO") {
+            ""
+        } else {
+            model
+        };
+        let input = format!(
+            "/genome/{0}/{1}/{0}_sorted.{2}",
+            self.sample,
+            self.align_dir(),
+            kind.to_ascii_lowercase()
+        );
+        let args = [
+            "-v".to_owned(),
+            format!(
+                "{}/scripts/lib/input-validation.sh:/pgp/input-validation.sh:ro",
+                self.root.display()
+            ),
+            img.to_owned(),
+            "bash".into(),
+            "/pgp/input-validation.sh".into(),
+            "classify".into(),
+            input,
+            self.ref_fasta_c.clone(),
+            format!("{}.fai", self.ref_fasta_c),
+            String::new(),
+            call.into(),
+            model.into(),
+        ];
+        let Ok(argv) = RunIn::default().argv(&place, &args) else {
+            r.fail("Cannot prepare alignment validation");
+            return false;
+        };
+        let Ok(output) = child::output(
+            Command::new(&self.engine.cmd)
+                .args(argv)
+                .stdin(Stdio::null())
+                .stderr(Stdio::piped()),
+        ) else {
+            r.fail("Cannot start alignment validation");
+            return false;
+        };
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if let Some(message) = line
+                .strip_prefix("WARNING: ")
+                .or_else(|| line.strip_prefix("NOTE: "))
+            {
+                r.warn(message);
+            } else if !output.status.success() {
+                r.fail(&format!("{kind} {}", line.trim_start_matches("ERROR: ")));
+            }
+        }
+        if !output.status.success() {
+            r.fail(&format!("{kind} validation failed"));
+            return false;
+        }
+        let reply = std::str::from_utf8(&output.stdout).unwrap_or_default();
+        let reply = reply.strip_suffix('\n').unwrap_or(reply);
+        let matched = reply == "match";
+        if matched {
+            r.pass(&format!(
+                "{kind} header matches the reference: the same {} sequences in the same order",
+                count_index_lines(&reference.fai)
+            ));
+            r.pass(&format!("{kind} is coordinate-sorted (@HD SO:coordinate)"));
+            r.pass(&format!("{kind} passes samtools quickcheck"));
+        } else if let Some(diff) = reply.strip_prefix("recover\tFirst difference: ")
+            && !diff.trim().is_empty()
+            && !diff.contains(['\t', '\n', '\r'])
+        {
+            r.warn(&format!("{kind} needs automatic realignment if paired short reads can be recovered. First difference: {diff}"));
+            if companion {
+                r.fail("The VCF belongs to another or unverified alignment. Choose BAM or CRAM alone to realign and call into an empty results folder, or choose VCF-only Path C.");
+            }
+        } else {
+            r.fail("Missing or malformed alignment verdict");
+            return false;
+        }
+        // A private launch directory lets run-all consume the same verdict without
+        // scanning the reference twice or interpreting the human-readable report.
+        if let Some(dir) = self.vars.nonempty("OWNGENOME_CHECK_DIR")
+            && let Err(error) = std::fs::File::create_new(Path::new(dir).join("alignment"))
+                .and_then(|mut f| writeln!(f, "{kind}\t{reply}"))
+        {
+            r.fail(&format!("Cannot deliver alignment verdict: {error}"));
+        }
+        matched
+    }
+
+    // The validator derives M5 from the FASTA. An older dictionary is advisory.
     fn check_bam_reference(
         &self,
         r: &mut Report,
         header: &[u8],
         reference: Option<&ReferenceIndex>,
     ) -> M5 {
-        let mut bam_m5 = M5::Unknown;
-        let header_text = String::from_utf8_lossy(header);
-        let hl = lines(&header_text);
         if let Some(ReferenceIndex {
-            fai,
-            dictionary,
+            dictionary: Some(dictionary),
             generation,
+            ..
         }) = reference
-            && hl.iter().any(|line| line.starts_with("@SQ"))
+            && let Some(result) = Self::m5_compare(dictionary, header)
         {
-            let bam: Vec<_> = sequence_lines(header)
-                .map(|line| (last_byte_tag(line, b"SN:"), last_byte_tag(line, b"LN:")))
-                .collect();
-            let reference: Vec<_> = fai
-                .split(|b| *b == b'\n')
-                .filter_map(|line| {
-                    let mut fields = line.split(|b| *b == b'\t');
-                    Some((fields.next()?, fields.next()?))
-                })
-                .collect();
-            let describe = |entry: Option<&(&[u8], &[u8])>| {
-                entry.map_or_else(
-                    || "missing".to_owned(),
-                    |(name, len)| {
-                        format!(
-                            "{} ({} bp)",
-                            String::from_utf8_lossy(name),
-                            String::from_utf8_lossy(len)
-                        )
-                    },
-                )
-            };
-            let n = bam.len().max(reference.len());
-            let mut diff = String::new();
-            for i in 0..n {
-                if bam.get(i) != reference.get(i) {
-                    diff = format!(
-                        "sequence {} is {} in the BAM and {} in the reference",
-                        i + 1,
-                        describe(bam.get(i)),
-                        describe(reference.get(i))
-                    );
-                    break;
+            if generation.is_none_or(|g| g != self.reference_generation()) {
+                r.warn("REF_FASTA or its dictionary changed while this check ran, so run the check again.");
+            } else if !older(&self.ref_dict, &self.ref_fasta) {
+                if result.is_ok() {
+                    r.pass("BAM's @SQ MD5s (M5) match the reference dictionary");
+                    return M5::Match;
                 }
-            }
-            if diff.is_empty() {
-                r.pass(&format!(
-                    "BAM header matches the reference: the same {} sequences in the same order",
-                    count_index_lines(fai)
-                ));
-                // The M5s are only REF_FASTA's while the dictionary they
-                // came from is still the file on disk.
-                let current = generation.is_some_and(|g| g == self.reference_generation());
-                if let Some(dictionary) = dictionary {
-                    match Self::m5_compare(dictionary, header) {
-                        Some(_) if !current => {
-                            r.warn("REF_FASTA or its dictionary changed while this check ran, so the BAM's @SQ MD5s were not compared with the reference it now names: run the check again");
-                        }
-                        Some(Ok(())) => {
-                            if !older(&self.ref_dict, &self.ref_fasta) {
-                                bam_m5 = M5::Match;
-                            }
-                            r.pass("BAM's @SQ MD5s (M5) match the reference dictionary: it was aligned to these bases");
-                        }
-                        Some(Err(d)) => {
-                            bam_m5 = M5::Differ;
-                            r.fail("this BAM was aligned to a FASTA with other bases than REF_FASTA, though with the same names and lengths (the masked reference, or another copy of GRCh38): realign (docs/realignment.md)");
-                            r.say(&format!("       First difference: {d}."));
-                            r.say(&format!("       Reference: {}", self.ref_fasta));
-                        }
-                        None => {}
-                    }
-                }
-            } else {
-                r.fail(
-                    "this BAM was aligned to a different reference: realign (docs/realignment.md)",
-                );
-                r.say(&format!("       First difference: {diff}."));
-                r.say(&format!("       Reference: {}", self.ref_fasta));
+                r.warn("The installed dictionary disagrees with the validated BAM. Rebuild the dictionary.");
+                return M5::Differ;
             }
         }
-        let so: Vec<&str> = hl
-            .iter()
-            .filter(|l| l.starts_with("@HD"))
-            .flat_map(|l| l.split('\t').skip(1).filter_map(|f| f.strip_prefix("SO:")))
-            .collect();
-        let so = so.join("\n");
-        match so.as_str() {
-            "coordinate" => r.pass("BAM is coordinate-sorted (@HD SO:coordinate)"),
-            "" => {
-                let bam = format!(
-                    "{}/{}/aligned/{}_sorted.bam",
-                    self.genome, self.sample, self.sample
-                );
-                let bai = format!("{bam}.bai");
-                if is_file(&bai) && !older(&bai, &bam) {
-                    r.pass("BAM is coordinate-sorted (no @HD SO: tag, but samtools only indexes a sorted BAM and its .bai is not older than it)");
-                } else if is_file(&bai) {
-                    r.fail("BAM header does not say how it is sorted (no @HD SO: tag) and its .bai is older than the BAM: index it again (samtools index fails on an unsorted BAM) or realign with step 02");
-                } else {
-                    r.fail("BAM header does not say how it is sorted (no @HD SO: tag) and it has no .bai: sort and index it (samtools sort, samtools index) or realign with step 02");
-                }
-            }
-            other => r.fail(&format!(
-                "BAM is sorted by {other}, not by coordinate: sort it (samtools sort) or realign with step 02"
-            )),
-        }
-        bam_m5
+        M5::Unknown
     }
 
     /// The M5 half of check_bam_reference: `Some(Ok)` when every @SQ line
@@ -1294,23 +1311,13 @@ impl Check {
         }
     }
 
-    /// check_bam_quickcheck.
-    fn check_bam_quickcheck(&self, r: &mut Report, img: &str) {
-        let bam = self.bam_c();
-        if self.run_in(&[img, "samtools", "quickcheck", &bam]).0 == 0 {
-            r.pass("BAM passes samtools quickcheck");
-        } else {
-            r.fail("BAM fails samtools quickcheck (truncated, no sequences in its header, or not a BAM): realign with step 02");
-        }
-    }
-
     /// check_bam_read_count: the BAM's primary records equal the reads fastp
     /// wrote, when fastp's report is there.
     fn check_bam_read_count(&self, r: &mut Report, sample_dir: &str, img: &str) {
         let sm = &self.sample;
         let json = format!("{sample_dir}/fastq_trimmed/{sm}_fastp.json");
         let table = format!("{sample_dir}/qc/{sm}_read_count.tsv");
-        let bam = format!("{sample_dir}/aligned/{sm}_sorted.bam");
+        let bam = format!("{sample_dir}/{}/{sm}_sorted.bam", self.align_dir());
         if !is_file(&json) {
             return;
         }
@@ -2985,7 +2992,7 @@ impl Check {
         };
         let sd = format!("{g}/{sm}");
         let fq = format!("{sd}/fastq");
-        let (mut has_ora, mut has_fastq, mut has_bam, mut has_vcf) = (false, false, false, false);
+        let (mut has_ora, mut has_fastq, mut has_vcf) = (false, false, false);
         let mut input_missing = false;
 
         let ora = if is_dir(&fq) {
@@ -3033,24 +3040,62 @@ impl Check {
             }
         }
 
-        let bam = format!("{sd}/aligned/{sm}_sorted.bam");
+        let input = self.vars.nonempty("INPUT").unwrap_or("auto");
+        let dir = self.align_dir();
+        if dir.starts_with('/')
+            || dir.split('/').any(|part| part == "..")
+            || dir.contains([',', '"', '\t', '\n', '\r'])
+        {
+            r.fail("Invalid ALIGN_DIR. Choose a folder below the sample directory.");
+            return;
+        }
+        let bam = format!("{sd}/{dir}/{sm}_sorted.bam");
+        let cram = format!("{sd}/{dir}/{sm}_sorted.cram");
         let bai = format!("{bam}.bai");
-        if is_file(&bam) {
-            has_bam = true;
-            let size = std::fs::metadata(&bam).map_or(0, |m| m.len());
+        let crai = format!("{cram}.crai");
+        let indexed_bam = is_file(&bam) && is_file(&bai);
+        let indexed_cram = is_file(&cram) && is_file(&crai);
+        let use_cram = input == "cram"
+            || (input == "auto" && !indexed_bam && (indexed_cram || !is_file(&bam)));
+        let (kind, source, index) = if use_cram {
+            ("CRAM", &cram, &crai)
+        } else {
+            ("BAM", &bam, &bai)
+        };
+        let mut has_bam = is_file(source);
+        if matches!(input, "auto" | "bam" | "cram") {
+            for (data, idx) in [(&bam, &bai), (&cram, &crai)] {
+                if (input == "auto" || data == source)
+                    && !is_file(data)
+                    && (is_file(idx) || is_symlink(idx))
+                {
+                    r.fail(&format!("Index without alignment: {idx}"));
+                }
+            }
+            if input != "auto" && !has_bam {
+                r.fail(&format!("INPUT={input} requires {source}"));
+                input_missing = true;
+            }
+        }
+        let auto_fastq = input == "auto" && !indexed_bam && !indexed_cram && has_fastq;
+        if auto_fastq {
+            has_bam = false;
+        }
+        if has_bam {
+            let size = std::fs::metadata(source).map_or(0, |m| m.len());
             r.pass(&format!(
-                "BAM file found: {} GB",
+                "{kind} file found: {} GB",
                 fixed(size as f64 / 1_073_741_824.0, 1)
             ));
-            if is_file(&bai) {
-                r.pass("BAM index (.bai) present");
+            if is_file(index) {
+                r.pass(if use_cram {
+                    "CRAM index (.crai) present"
+                } else {
+                    "BAM index (.bai) present"
+                });
             } else {
-                r.warn("BAM index not found. Create it before running BAM-dependent steps:");
-                r.say(&format!(
-                    "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
-                ));
-                r.say(&format!(
-                    "         samtools index /genome/{sm}/aligned/{sm}_sorted.bam"
+                r.info(&format!(
+                    "No index beside {source}. A matching input gets a private indexed BAM."
                 ));
             }
         }
@@ -3060,7 +3105,7 @@ impl Check {
         // The containers see GENOME_DIR and the sample folder only: a file
         // that resolves outside them cannot be read by bcftools or any step.
         // INPUT=fastq or bam does not read the VCF, so it is not judged then.
-        let vcf_read = !matches!(self.vars.nonempty("INPUT"), Some("fastq" | "bam"));
+        let vcf_read = !auto_fastq && !matches!(input, "fastq" | "bam" | "cram");
         let outside = |p: &str| outside_mounts(p, g, &sd).filter(|_| vcf_read);
         let mut vcf_outside = false;
         if is_file(&vcf) {
@@ -3103,7 +3148,7 @@ impl Check {
 
         self.check_stale_indexes(r, &sd);
 
-        match self.vars.nonempty("INPUT").unwrap_or("auto") {
+        match if auto_fastq { "fastq" } else { input } {
             "fastq" => {
                 if has_bam {
                     r.info("INPUT=fastq: the existing BAM is not read, so it is not checked");
@@ -3114,9 +3159,11 @@ impl Check {
                 has_bam = false;
                 has_vcf = false;
             }
-            "bam" => {
+            "bam" | "cram" => {
                 if has_vcf {
-                    r.info("INPUT=bam: the existing VCF is not read, so it is not checked");
+                    r.info(&format!(
+                        "INPUT={input}: the existing VCF is not read, so it is not checked"
+                    ));
                 }
                 has_vcf = false;
             }
@@ -3140,68 +3187,29 @@ impl Check {
         }
 
         let engine = command_v(&self.engine.cmd);
-        let bam_c = self.bam_c();
-        if has_bam && engine {
+        if has_bam
+            && engine
+            && is_file(&self.ref_fasta)
+            && let Some(reference) = reference
+        {
             r.say("");
-            r.info("Checking genome build of BAM...");
-            let mut len = self.bam_chr1_len(&samtools, &bam_c, |l| sq_named(l, "chr1"));
-            if len.is_empty() || len == "0" {
-                // Try without chr prefix (hg19 style)
-                len = self.bam_chr1_len(&samtools, &bam_c, |l| sq_named(l, "1"));
-                if !len.is_empty() && len != "0" {
-                    r.fail("BAM uses chromosome names WITHOUT 'chr' prefix (hg19/GRCh37 style)");
-                    r.say("       This pipeline requires GRCh38 (hg38) with 'chr' prefix.");
-                    r.say(
-                        "       Extract FASTQ and re-align: samtools fastq -> step 2 (alignment)",
-                    );
-                    r.say("       See docs/vendor-guide.md for build conversion instructions.");
+            let matched = self.classify(r, &samtools, kind, has_vcf && is_file(&tbi), reference);
+            if matched && !use_cram {
+                let (rc, header) =
+                    self.run_in_bytes(&[&samtools, "samtools", "view", "-H", &self.bam_c()]);
+                if rc == 0 && !header.is_empty() {
+                    self.check_bam_reference(r, &header, Some(reference));
+                    if !header
+                        .split(|b| *b == b'\n')
+                        .any(|line| line.starts_with(b"@RG"))
+                    {
+                        r.warn("BAM header has no @RG read group line. GATK steps (20, 03a, 29) will reject its reads.");
+                    }
                 }
-            } else if len == "248956422" {
-                r.pass("BAM genome build: GRCh38 (chr1 length = 248,956,422)");
-            } else if len == "249250621" {
-                r.fail("BAM genome build: GRCh37/hg19 (chr1 length = 249,250,621)");
-                r.say("       This pipeline requires GRCh38. Re-align from FASTQ.");
-            } else {
-                r.warn(&format!(
-                    "BAM chr1 length ({len}) does not match known builds"
-                ));
-                r.say("       Expected: 248956422 (GRCh38) or 249250621 (GRCh37)");
-            }
-
-            // Read group: GATK steps (20, 03a, 29) reject reads without one,
-            // and DeepVariant takes the sample name from it.
-            let (rc, header) = self.run_in_bytes(&[&samtools, "samtools", "view", "-H", &bam_c]);
-            if rc == 0 {
-                let m5 = self.check_bam_reference(r, &header, reference);
-                let header = String::from_utf8_lossy(&header);
-                self.check_bam_masked_reference(r, &header, m5);
-                if lines(&header).iter().any(|l| l.starts_with("@RG")) {
-                    r.pass("BAM has a read group (@RG)");
-                } else {
-                    r.warn("BAM header has no @RG read group line. GATK steps (20, 03a, 29) will reject its reads.");
-                    r.say("       Add one, then replace the BAM and re-index it:");
-                    r.say(&format!(
-                        "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
-                    ));
-                    r.say(&format!("         samtools addreplacerg -r ID:{sm} -r SM:{sm} -r PL:ILLUMINA -r LB:{sm} \\"));
-                    r.say(&format!(
-                        "         -o /genome/{sm}/aligned/{sm}_sorted.rg.bam /genome/{sm}/aligned/{sm}_sorted.bam"
-                    ));
-                    r.say(&format!(
-                        "       mv \"{sd}/aligned/{sm}_sorted.rg.bam\" \"{bam}\""
-                    ));
-                    r.say(&format!(
-                        "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
-                    ));
-                    r.say(&format!(
-                        "         samtools index /genome/{sm}/aligned/{sm}_sorted.bam"
-                    ));
+                if dir == "aligned" {
+                    self.check_bam_read_count(r, &sd, &samtools);
                 }
-            } else {
-                r.fail("Could not read the BAM header (samtools view -H failed): the BAM is unreadable or not a BAM");
             }
-            self.check_bam_quickcheck(r, &samtools);
-            self.check_bam_read_count(r, &sd, &samtools);
         }
 
         let mut vcf_header = None;
@@ -3339,7 +3347,7 @@ impl Check {
                 "       or step by step, starting with:  ./scripts/02-alignment.sh {sm}"
             ));
         } else if has_bam && !has_vcf {
-            r.info("Suggested: Path B (BAM -> VCF)");
+            r.info(&format!("Suggested: Path B ({kind} -> VCF)"));
             r.say(&hint);
             r.say(&format!(
                 "       or step by step, starting with:  ./scripts/03-deepvariant.sh {sm}"
@@ -3373,7 +3381,7 @@ impl Check {
                     "         {sd}/fastq/{sm}_R1.fastq.gz + {sm}_R2.fastq.gz  (Path A)"
                 ));
                 r.say(&format!(
-                    "         {sd}/aligned/{sm}_sorted.bam                         (Path B)"
+                    "         {sd}/{dir}/{sm}_sorted.bam[.bai] or {sm}_sorted.cram[.crai] (Path B)"
                 ));
                 r.say(&format!(
                     "         {sd}/vcf/{sm}.vcf.gz                                 (Path C)"
@@ -3389,35 +3397,6 @@ impl Check {
             }
         }
     }
-
-    /// `$(run_in SAMTOOLS samtools view -H BAM 2>/dev/null | grep "^@SQ" |
-    /// grep PATTERN | head -1 | sed 's/.*LN://' | cut -f1 || echo "0")`
-    /// under pipefail: the length after the last LN: of the first matching
-    /// @SQ line, with "0" after it when a stage of the pipe failed.
-    fn bam_chr1_len(&self, img: &str, bam: &str, pick: impl Fn(&str) -> bool) -> String {
-        let (rc, out) = self.run_in(&[img, "samtools", "view", "-H", bam]);
-        let first = lines(&out)
-            .into_iter()
-            .find(|l| l.starts_with("@SQ") && pick(l));
-        let v = first.map(|l| {
-            let after = match l.rfind("LN:") {
-                Some(i) => &l[i + 3..],
-                None => l,
-            };
-            after.split('\t').next().unwrap_or("").to_owned()
-        });
-        match (rc == 0, v) {
-            (true, Some(v)) => v,
-            (false, Some(v)) => format!("{v}\n0"),
-            (_, None) => "0".to_owned(),
-        }
-    }
-}
-
-/// The @SQ line L names sequence NAME: one of its tab-separated fields is
-/// exactly `SN:NAME`, so chr10 is not chr1.
-fn sq_named(l: &str, name: &str) -> bool {
-    l.split('\t').any(|f| f.strip_prefix("SN:") == Some(name))
 }
 
 /// Whether P is itself a symbolic link.
@@ -3614,7 +3593,7 @@ const HELP: &str = "usage: og setup check [SAMPLE]
   Checks the setup before a run, as scripts/validate-setup.sh did and
   still does through og: the system, GENOME_DIR, the reference data the
   component table names, the images of versions.env and their pinned tags,
-  og's own binaries, and with SAMPLE the sample's reads, BAM or VCF (in the
+  og's own binaries, and with SAMPLE the sample's reads, BAM, CRAM or VCF (in the
   samtools and bcftools images).
 
   It reads versions.env from the OwnGenome checkout: the one this og sits
@@ -3631,6 +3610,8 @@ const HELP: &str = "usage: og setup check [SAMPLE]
 
   Requires UTF-8 environment variables and configuration paths.
 
+  Use INPUT=bam or INPUT=cram for SAMPLE/aligned/SAMPLE_sorted.bam[.bai]
+  or SAMPLE/aligned/SAMPLE_sorted.cram[.crai]. ALIGN_DIR replaces aligned.
   Reads GENOME_DIR, REF_FASTA, INPUT, TOOLS, ALLOW_ALT_REFERENCE,
   READ_COUNT_CHECK, NXF_WORK, OG_ARCHES, THREADS and CONTAINER_ENGINE.
 ";
@@ -3980,28 +3961,87 @@ mod tests {
         assert_eq!(failures, 0, "{out}");
     }
 
-    /// chr1 is found as the whole SN field, so a chr10 listed first is not
-    /// read as chr1: the GRCh37 BAM fails instead of warning.
     #[test]
-    fn chr10_is_not_chr1() {
-        assert!(sq_named("@SQ\tSN:chr1\tLN:1", "chr1"));
-        assert!(!sq_named("@SQ\tSN:chr10\tLN:1", "chr1"));
-        assert!(!sq_named("@SQ\tSN:chr1_alt\tLN:1", "chr1"));
-        assert!(sq_named("@SQ\tSN:1\tLN:1", "1"));
-        assert!(!sq_named("@SQ\tSN:10\tLN:1", "1"));
+    fn setup_requires_one_verdict_and_reports_companion_conflicts() {
+        let d = scratch("verdict");
+        let g = d.0.join("genome");
+        std::fs::create_dir_all(&g).unwrap();
+        let engine = fake_engine(&d.0);
+        let c = check(
+            &g,
+            "s1",
+            &[
+                ("CONTAINER_ENGINE", &engine),
+                ("ALIGN_DIR", "vendor"),
+                ("OWNGENOME_CHECK_DIR", d.0.to_str().unwrap()),
+                ("SKIP_VALIDATION", "true"),
+            ],
+        );
+        let reference = ReferenceIndex {
+            fai: b"chr1\t1\t6\t1\t2\n".to_vec(),
+            dictionary: None,
+            generation: None,
+        };
+        let verdict = d.0.join("alignment");
+        let run = |reply: &str, companion| {
+            std::fs::write(
+                &engine,
+                format!(
+                    r#"#!/bin/sh
+case "$*" in
+  *'/pgp/input-validation.sh:ro'*'classify /genome/s1/vendor/s1_sorted.cram '*) ;;
+  *) exit 2 ;;
+esac
+printf '%s' '{reply}'
+"#
+                ),
+            )
+            .unwrap();
+            let mut out = Vec::new();
+            let mut r = Report::new(&mut out, Colors::default());
+            let matched = c.classify(&mut r, "samtools", "CRAM", companion, &reference);
+            let failures = r.failures;
+            drop(r);
+            (matched, failures, String::from_utf8(out).unwrap())
+        };
+        for malformed in ["", "match\nmatch\n", "recover\t\n", "match\t"] {
+            let (matched, failures, out) = run(malformed, false);
+            assert!(
+                !matched && failures > 0 && out.contains("malformed"),
+                "{out}"
+            );
+            assert!(!verdict.exists());
+        }
+        let (matched, failures, out) = run("match\n", true);
+        assert!(matched && failures == 0, "{out}");
+        assert_eq!(std::fs::read_to_string(&verdict).unwrap(), "CRAM\tmatch\n");
+        std::fs::remove_file(&verdict).unwrap();
+        for companion in [false, true] {
+            let (matched, failures, out) = run(
+                "recover\tFirst difference: sequence 1 differs.\n",
+                companion,
+            );
+            assert!(!matched && out.contains("automatic realignment"), "{out}");
+            assert_eq!(failures > 0, companion, "{out}");
+            assert_eq!(out.contains("unverified alignment"), companion, "{out}");
+            std::fs::remove_file(&verdict).unwrap();
+        }
+    }
 
-        let d = scratch("chr10");
+    #[test]
+    fn no_classification_without_reference_index() {
+        let d = scratch("no-fai");
         let g = d.0.join("genome");
         put(&g.join("s1/aligned/s1_sorted.bam"), b"bam");
-        put(&g.join("s1/aligned/s1_sorted.bam.bai"), b"bai");
+        put(
+            &g.join("reference/GRCh38_no_alt_analysis_set.fasta"),
+            b">chr1\nA\n",
+        );
         let engine = fake_engine(&d.0);
         let c = check(&g, "s1", &[("CONTAINER_ENGINE", &engine)]);
         let (out, _) = sample_output(&c, None);
-        assert!(
-            out.contains("[FAIL]") && out.contains("BAM genome build: GRCh37/hg19"),
-            "{out}"
-        );
-        assert!(!out.contains("does not match known builds"), "{out}");
+        assert!(!out.contains("header matches"), "{out}");
+        assert!(!d.0.join("engine.log").exists());
     }
 
     /// With REF_FASTA missing, the VCF REF spot check does not start a

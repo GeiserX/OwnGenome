@@ -35,4 +35,68 @@ if [ "${1:-}" = run ] && [ "${FAKE_NEXTFLOW_RC:-0}" -eq 0 ] && [ -z "${FAKE_NEXT
           n = split("ALIGNMENT_PRECHECK,CRAM_TO_BAM,GVCF_PRECHECK", p, ","); for (i = 1; i <= n; i++) print p[i], 0, 0, 0, 0, 0 }' \
     "$(dirname "$0")/../../../assets/steps.tsv" > process_status.tsv
 fi
+# Opt in only for tests of the launcher's handoff. Ordinary placeholder
+# rows intentionally produce exactly the old log and table.
+if [[ ${1:-} == run && -n ${FAKE_ALIGNMENT_ROUTE:-} ]]; then
+  set -e
+  route=$FAKE_ALIGNMENT_ROUTE
+  run=${OWNGENOME_RUN_ID:?}
+  sample=$(awk -F, 'NR==2 {print $1}' samplesheet.csv)
+  out=${GENOME_DIR:?} work=$PWD/work
+  while (( $# )); do
+    case "$1" in --outdir) out=$2 ;; --outdir=*) out=${1#*=} ;; -w) work=$2 ;; esac
+    shift
+  done
+  key=- gen=- bam=- bai=- bh=- ih=- groups=0
+  tasks=(ALIGNMENT_PRECHECK)
+  case "$route" in
+    pending|bam) ;;
+    private|cram)
+      root=$work
+      sub=ab/012345678901234567890123456789
+      if [ "$route" = private ]; then
+        tasks+=(PRIVATE_BAI); bam=$sub/private/${sample}_sorted.bam
+      else
+        tasks+=(CRAM_TO_BAM); bam=$sub/${sample}_from_cram.bam
+      fi ;;
+    hit|miss)
+      root=$out/$sample
+      key=$(printf '%064d' 1) gen=g.12345678
+      bam=aligned/realigned/$key/$gen/${sample}_sorted.bam
+      tasks+=(VERIFY_REALIGN)
+      if [ "$route" = miss ]; then
+        groups=1
+        tasks+=(RECOVER_READS REALIGN_RG FINALIZE_REALIGN PUBLISH_REALIGN)
+      fi
+      # shellcheck source=../../../tests/fake-docker/variant-pair-fixture.bash
+      . "${REPO_ROOT:?}/tests/fake-docker/variant-pair-fixture.bash"
+      seed_fixture_pair "$out" "$sample" ;;
+    *) exit 2 ;;
+  esac
+  if [ "$bam" != - ]; then
+    bai=$bam.bai
+    mkdir -p "$root/${bam%/*}"
+    printf 'verified\n' > "$root/$bam"
+    printf 'index\n' > "$root/$bai"
+    bh=$(shasum -a 256 "$root/$bam" | cut -d' ' -f1)
+    ih=$(shasum -a 256 "$root/$bai" | cut -d' ' -f1)
+  fi
+  case "${FAKE_ROUTE_ERROR:-}" in
+    stale) run=old ;;
+    corrupt) echo changed >> "$root/$bam" ;;
+    escape) bam=../vendor.bam bai=../vendor.bam.bai ;;
+    shard) groups=2 ;;
+  esac
+  printf 'run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups\n' > alignment-route.tsv
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$run" "$sample" "$route" "$key" "$gen" "$bam" "$bai" "$bh" "$ih" "$groups" >> alignment-route.tsv
+  if [ -f process_status.tsv ]; then
+    awk -F'\t' -v OFS='\t' -v tasks="${tasks[*]}" -v skip="${FAKE_ROUTE_ERROR:-}" '
+      BEGIN {n=split(tasks,t," "); for(i=1;i<=n;i++) done[t[i]]=1}
+      $1 in done || $1=="ALIGN_MINIMAP2" {next}
+      {print}
+      END {for(p in done) if(p!=skip) print p,1,0,0,0,0}' process_status.tsv > status.new
+    mv status.new process_status.tsv
+  fi
+  if [ "${FAKE_ROUTE_ERROR:-}" = missing ]; then rm alignment-route.tsv; fi
+fi
 exit "${FAKE_NEXTFLOW_RC:-0}"

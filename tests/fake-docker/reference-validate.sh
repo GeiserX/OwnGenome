@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
-# validate-setup.sh and the reference a run uses:
-#   - a reference .fai with ALT or HLA contigs fails, unless
-#     ALLOW_ALT_REFERENCE=true turns the failure into a warning;
-#   - a BAM whose @SQ lines are not the .fai's (another length, an extra
-#     contig, another order) fails and names the first difference;
-#   - a BAM sorted by name, one with no sort order in its header and no .bai
-#     or a .bai older than itself,
-#     one samtools quickcheck rejects, or one whose header samtools cannot
-#     read, fails (quickcheck runs in every case);
-#   - the default reference with a BAM aligned to it passes every one.
-# The fake docker answers `samtools view -H` with HEADER and `samtools
-# quickcheck` with QUICKCHECK_RC through a run hook.
+# Exercise the shared classifier against synthetic headers. A reference
+# difference permits recovery, but corrupt or unsorted matching inputs fail.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
+export INPUT=bam FAKE_CLASSIFY=hook
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
 seed_clinvar "$GENOME_DIR"
@@ -33,9 +24,32 @@ header() {
   printf '@RG\tID:sample1\tSM:sample1\n'
 }
 
+use_output_hook
+mkdir -p "$CASE_WORK/stub"
+cat > "$CASE_WORK/stub/samtools" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+  quickcheck) exit "$(cat "$CASE_WORK/quickcheck.rc")" ;;
+  view)
+    [ ! -f "$CASE_WORK/view.rc" ] || exit "$(cat "$CASE_WORK/view.rc")"
+    cat "$CASE_WORK/header.sam" ;;
+  faidx) [ "$2" = --fai-idx ]; cp "$4.fai" "$3" ;;
+  head) : ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$CASE_WORK/stub/samtools"
 cat > "${CASE_WORK}/bam-hook" <<'HOOK'
 #!/usr/bin/env bash
+set -eu
 shift   # the image
+if [[ $1 == bash && $3 == classify ]]; then
+  . "$CASE_WORK/host-path.sh"
+  mount_is_ro "$2" && mount_is_ro "$4" || exit 2
+  PATH="$CASE_WORK/stub:$PATH" exec bash "$(host_path "$2")" classify "$(host_path "$4")" \
+    "$(host_path "$5")" "$(host_path "$6")" "" "$8" "$9"
+fi
 case "$*" in
   *"samtools view -H"*)
     # view.rc, when present, makes the header unreadable.
@@ -80,51 +94,59 @@ output_lacks with-alt-allowed '^ *\[FAIL\]'
 # Another length for chr2: the first difference is sequence 2.
 OTHER_LEN=$'chr1\t248956422\t112\t70\t71\nchr2\t111\t252513167\t70\t71\nchrM\t16569\t3099750718\t70\t71'
 scenario "$NOALT" "$(header "$OTHER_LEN")" 0
-run_expect 1 other-length "${SCRIPTS}/validate-setup.sh" sample1
-output_has other-length '\[FAIL\].*this BAM was aligned to a different reference: realign \(docs/realignment\.md\)'
-output_has other-length 'First difference: sequence 2 is chr2 \(111 bp\) in the BAM and chr2 \(242193529 bp\) in the reference\.'
+run_expect 0 other-length "${SCRIPTS}/validate-setup.sh" sample1
+output_has other-length '\[WARN\].*automatic realignment'
+output_lacks other-length 'this BAM was aligned to a different reference'
+output_has other-length 'First difference: sequence 2 is chr2 \(111 bp\) in the alignment and chr2 \(242193529 bp\) in the reference\.'
 
 # The BAM of the with-ALT reference against the no-ALT one: two more sequences.
 scenario "$NOALT" "$(header "$WITHALT")" 0
-run_expect 1 extra-contigs "${SCRIPTS}/validate-setup.sh" sample1
-output_has extra-contigs 'First difference: sequence 4 is chr22_KI270879v1_alt \(304135 bp\) in the BAM and missing in the reference\.'
+run_expect 0 extra-contigs "${SCRIPTS}/validate-setup.sh" sample1
+output_has extra-contigs '\[WARN\].*automatic realignment'
+output_lacks extra-contigs 'this BAM was aligned to a different reference'
+output_has extra-contigs 'First difference: sequence 4 is chr22_KI270879v1_alt \(304135 bp\) in the alignment and absent in the reference\.'
 
 # The same sequences in another order.
 SWAPPED=$'chr2\t242193529\t112\t70\t71\nchr1\t248956422\t252513167\t70\t71\nchrM\t16569\t3099750718\t70\t71'
 scenario "$NOALT" "$(header "$SWAPPED")" 0
-run_expect 1 swapped "${SCRIPTS}/validate-setup.sh" sample1
-output_has swapped 'First difference: sequence 1 is chr2 \(242193529 bp\) in the BAM and chr1 \(248956422 bp\) in the reference\.'
+run_expect 0 swapped "${SCRIPTS}/validate-setup.sh" sample1
+output_has swapped '\[WARN\].*automatic realignment'
+output_lacks swapped 'this BAM was aligned to a different reference'
+output_has swapped 'First difference: sequence 1 is chr2 \(242193529 bp\) in the alignment and chr1 \(248956422 bp\) in the reference\.'
 
 # --- a BAM sorted by name, and one samtools quickcheck rejects ------------------------
 scenario "$NOALT" "$(header "$NOALT" queryname)" 0
 run_expect 1 by-name "${SCRIPTS}/validate-setup.sh" sample1
-output_has by-name '\[FAIL\].*BAM is sorted by queryname, not by coordinate'
+output_has by-name '\[FAIL\].*missing @HD SO:coordinate'
 
 scenario "$NOALT" "$(header "$NOALT")" 1
 run_expect 1 quickcheck "${SCRIPTS}/validate-setup.sh" sample1
 output_has quickcheck '\[FAIL\].*BAM fails samtools quickcheck'
 
-# No @HD SO: tag: a .bai not older than the BAM shows it is sorted (samtools
-# index refuses an unsorted one); an older .bai or none is a failure.
+# No BAI can substitute for coordinate order in the header.
 scenario "$NOALT" "$(header "$NOALT" | grep -v '^@HD')" 0
-run_expect 0 no-so "${SCRIPTS}/validate-setup.sh" sample1
-output_has no-so '\[OK\].*BAM is coordinate-sorted \(no @HD SO: tag, but samtools only indexes a sorted BAM and its \.bai is not older than it\)'
+run_expect 1 no-so "${SCRIPTS}/validate-setup.sh" sample1
+output_has no-so '\[FAIL\].*missing @HD SO:coordinate'
 # An index older than the BAM may belong to a BAM it replaced.
 touch -t 202001010000 "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam.bai"
 run_expect 1 no-so-old-bai "${SCRIPTS}/validate-setup.sh" sample1
-output_has no-so-old-bai '\[FAIL\].*no @HD SO: tag\) and its \.bai is older than the BAM'
+output_has no-so-old-bai '\[FAIL\].*missing @HD SO:coordinate'
 touch "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam.bai"
 mv "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam.bai" "${CASE_WORK}/bai.aside"
 run_expect 1 no-so-no-bai "${SCRIPTS}/validate-setup.sh" sample1
-output_has no-so-no-bai '\[FAIL\].*no @HD SO: tag\) and it has no \.bai'
+output_has no-so-no-bai '\[FAIL\].*missing @HD SO:coordinate'
 mv "${CASE_WORK}/bai.aside" "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam.bai"
 
 # A header samtools cannot read: a failure, and quickcheck still runs.
 scenario "$NOALT" "$(header "$NOALT")" 1
 echo 1 > "${CASE_WORK}/view.rc"
 run_expect 1 no-header "${SCRIPTS}/validate-setup.sh" sample1
-output_has no-header '\[FAIL\].*Could not read the BAM header'
+output_has no-header '\[FAIL\].*could not read the alignment header'
 output_has no-header '\[FAIL\].*BAM fails samtools quickcheck'
 rm -f "${CASE_WORK}/view.rc"
 
-echo "reference-validate: ALT contigs, a BAM from another reference, a name-sorted BAM and a broken BAM fail; the default reference passes"
+for bad in empty corrupt; do
+  FAKE_CLASSIFY=$bad run_expect 1 "$bad" "${SCRIPTS}/validate-setup.sh" sample1
+  output_lacks "$bad" 'automatic realignment'
+done
+echo "reference-validate: recoverable differences warn, bad targets and broken inputs fail"

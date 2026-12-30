@@ -1098,7 +1098,6 @@ workflow {
     def installed_parts = (suffixes + ['.realign.sha256']).collect { suffix -> file("${installed_prefix}${suffix}") }
     def installed = installed_parts.every { p -> java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && p.size() > 0 } ? installed_parts : []
     def is_stub = workflow.stubRun
-    def launcher = System.getenv('OWNGENOME_LAUNCHER') == 'true'
     def docker_run = workflow.containerEngine == 'docker'
     if (allow_fetch && cram_ids && !is_stub && !workflow.preview && !docker_run) {
         error '--cram_refget needs the Docker profile to isolate the downloader.'
@@ -1138,7 +1137,6 @@ workflow {
             if (recoveries.any { row -> alignment_vcf_ids.contains(row[0]) }) {
                 error 'The VCF belongs to another or unverified alignment. Choose BAM or CRAM alone to realign and call into an empty results folder, or choose VCF-only Path C.'
             }
-            if (recoveries && launcher) { error 'This launcher cannot hand off recovered alignments yet. Use direct Nextflow with a fresh results directory.' }
             if (recoveries && !is_stub) {
                 if (!docker_run) { error 'Alignment recovery needs the offline Docker profile.' }
                 recoveries.each { row ->
@@ -1181,7 +1179,19 @@ workflow {
     }
     CRAM_TO_BAM(ch_routes.cram.map { row -> row.take(3) }, ch_reference, ch_reference_fai)
     PRIVATE_BAI(ch_routes.private_bam.map { row -> row.take(2) })
-    ch_supplied_bam = ch_routes.indexed.map { row -> row.take(3) }.mix(CRAM_TO_BAM.out.bam, PRIVATE_BAI.out.bam)
+    // Private work remains the authoritative input. Only the launcher needs
+    // the relative paths to import a pair for its post-workflow callers.
+    ch_private = CRAM_TO_BAM.out.bam.mix(PRIVATE_BAI.out.bam).map { meta, bam, bai, proof ->
+        def sums = proof.readLines()
+        if (sums.size() != 2 || sums.any { v -> !(v ==~ /[0-9a-f]{64}/) }) { error 'Invalid private alignment proof' }
+        def plan = plans[meta.id]
+        plan.bam = ctx.work.toAbsolutePath().normalize().relativize(bam.toAbsolutePath().normalize()).toString()
+        plan.bai = plan.bam + '.bai'
+        plan.bam_sha = sums[0]
+        plan.bai_sha = sums[1]
+        [meta, bam, bai]
+    }
+    ch_supplied_bam = ch_routes.indexed.map { row -> row.take(3) }.mix(ch_private)
     // No supplied calls enter the pipeline until their companion passes.
     ch_allowed = ch_supplied_bam.map { meta, bam, bai -> [meta.id, meta] }
         .mix(ch_rows.filter { meta, row -> !row.bam && !row.cram }.map { meta, row -> [meta.id, meta] })
