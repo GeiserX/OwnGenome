@@ -3,7 +3,6 @@
 # rollout pull request removes its own rows; the list only shrinks. Rewrite it with
 # og dev reuse check --write-baseline.
 file	function	pattern	site
-main.nf	family_folder_error	exists	def before = members.exists() ? members.readLines().drop(1).collect { l -> l.split('\t')[0].trim() }.findAll { s -> s } : []
 main.nf	workflow	exists	&& !file("${params.locityper_data}/DONE").exists()) {
 main.nf	workflow	exists	ch_ancestry_sites = Channel.value(ancestry_sites && ancestry_sites.exists() ? ancestry_sites : [])
 main.nf	workflow	exists	ch_input_dict = Channel.value(input_dict_path != params.reference && input_dict.exists() ? input_dict : [])

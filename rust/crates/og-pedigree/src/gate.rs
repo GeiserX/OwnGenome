@@ -13,8 +13,9 @@
 
 use crate::layout::{self, People, header, record};
 use crate::run_mark;
+use pycompat::text::{lower, strip};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -300,23 +301,61 @@ impl Gate {
     }
 }
 
+/// One walk over a results folder: what is in it under a name that a family
+/// can have.
+pub struct Folders {
+    /// Those that can be listed and entered, by name.
+    pub open: Vec<(String, PathBuf)>,
+    /// The others, and the results folder itself when it cannot be read to
+    /// its end. As in [`Gate::read`], a dot name counts for nothing here.
+    pub closed: Vec<PathBuf>,
+}
+
+impl Folders {
+    pub fn of(root: &Path) -> Folders {
+        let mut closed = Vec::new();
+        let mut open = folders(root, &mut closed);
+        open.retain(|(name, dir)| {
+            let shut = shut(dir);
+            if shut && !name.starts_with('.') {
+                closed.push(dir.clone());
+            }
+            !shut
+        });
+        Folders { open, closed }
+    }
+}
+
+/// Whether `dir` is there and cannot be listed or entered.
+fn shut(dir: &Path) -> bool {
+    let no = |e: io::Error| !absent(&e);
+    fs::read_dir(dir).is_err_and(no) || fs::symlink_metadata(dir.join(MEMBERS)).is_err_and(no)
+}
+
 /// The folders under `root` that a family can have, with their names.
 fn folders(root: &Path, closed: &mut Vec<PathBuf>) -> Vec<(String, PathBuf)> {
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
+    match fs::read_dir(root) {
+        Ok(entries) => named(root, entries.map(|e| e.map(|e| e.file_name())), closed),
         // Also one that is not there: that is no word that there is no family.
         Err(_) => {
             closed.push(root.to_owned());
-            return Vec::new();
+            Vec::new()
         }
-    };
+    }
+}
+
+/// [`folders`] from the entries of `root`: one that cannot be read closes `root`.
+pub(crate) fn named(
+    root: &Path,
+    entries: impl Iterator<Item = io::Result<OsString>>,
+    closed: &mut Vec<PathBuf>,
+) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     for entry in entries {
-        let Ok(entry) = entry else {
+        let Ok(name) = entry else {
             closed.push(root.to_owned());
             continue;
         };
-        let name = entry.file_name();
         // Every name that a family's folder can have, those of earlier versions too.
         let Some(name) = name.to_str().filter(|n| !crate::bad_name(n)) else {
             continue;
@@ -637,8 +676,10 @@ fn sequenced(bytes: &[u8]) -> Option<Sequenced> {
     })
 }
 
+/// Whether no column is there twice, compared as the readers of a pedigree do.
 fn unique(head: &[String]) -> bool {
-    head.iter().collect::<BTreeSet<_>>().len() == head.len()
+    let names: BTreeSet<String> = head.iter().map(|h| lower(strip(h, None))).collect();
+    names.len() == head.len()
 }
 
 /// A whole table of the check.

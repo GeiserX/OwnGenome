@@ -173,7 +173,7 @@ with_family() {
   mkdir -p "$f" "${S}/couple"
   printf 'gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\nGENECPL\tCondition\tshared\t1 in 4\tsample1\tc.1A>G\tsample2\tc.2A>G\twhy\n' > "${S}/couple/sample1_couple_carrier.tsv"
   printf 'sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\trun\nsample1\tfemale\t\t\tsample2\tyes\tyes\tr1\nsample2\tmale\t\t\tsample1\tyes\tyes\tr1\n' > "${f}/members.tsv"
-  mark=$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "${f}/members.tsv")
+  mark=$(sha256sum "${f}/members.tsv" | cut -d ' ' -f 1)
   printf 'sample\tverdict\treason\trun\nsample1\tok\tr\t%s\nsample2\tok\tr\t%s\n' "$mark" "$mark" > "${f}/sex_check.tsv"
   printf 'sample_a\tsample_b\tverdict\treason\trun\nsample1\tsample2\tok\tr\t%s\n' "$mark" > "${f}/relationships.tsv"
   sed 's/\tok\t/\tmismatch\t/' "${f}/relationships.tsv" > "${CASE_WORK}/refused"

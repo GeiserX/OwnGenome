@@ -18,6 +18,7 @@
 //   7. The side-by-side table prints the note its haplogroup rows carry (a haplogroup follows one line of
 //      ancestry only), and not the note of a row only the closed DEMO-003 has a value in. With nobody closed, a
 //      row of no-calls prints none either, and one called member brings the note once.
+//   8. An error answer to the page's refresh takes the family off the page, and the same family is drawn again after it.
 // Controls: the same checks on a core.js with the trio rule cut out must fail, and the sibling checks on a
 // family-page.js that drops the reason from the list of pairs must fail.
 //
@@ -78,13 +79,15 @@ function load(core, files, page) {
       createElement: (t) => new Node(t), createElementNS: (ns, t) => new Node(t),
       createTextNode: (t) => { const n = new Node('#text'); n.text = String(t); return n; },
       getElementById: (id) => html.all().filter((n) => n.attrs.id === id)[0] || null },
-    location, name: '', scrollY: 0, scrollTo() {}, setInterval() { return 0; }, addEventListener() {},
+    location, name: '', scrollY: 0, scrollTo() {}, setInterval(f) { win.refresh = f; return 0; }, addEventListener() {},
     history: { replaceState() {} },
     sessionStorage: { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
     EventSource: function () {}, URL, Response, TextEncoder, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
     fetch: (u) => {
       const p = new URL(typeof u === 'string' ? u : u.url, location.href).pathname;
       const body = files[p];
+      if (body === 'no answer') { return Promise.reject(new TypeError('Failed to fetch')); }
+      if (body === 500) { return Promise.resolve(new Response('family not readable\n', { status: 500 })); }
       return Promise.resolve(body === undefined ? new Response('not found', { status: 404 }) : new Response(JSON.stringify(body), { status: 200 }));
     }
   };
@@ -182,6 +185,44 @@ async function closedChecks(core, label) {
     !/adult life/.test(String(win.PGPUI.closedText)) && !/adult life/.test(p.text), win.PGPUI.closedText]);
   ok.push(['closed: DEMO-005 keeps her entry and one fixed closed line (' + label + ')',
     p.main.querySelectorAll('[data-trio=closed]').length === 1 && /DEMO-003’s report is closed/.test(p.text), p.text.slice(-400)]);
+  return ok;
+}
+// The server gives no family while it cannot read the folder of one of its members (og-live's plugins.rs).
+async function waitChecks(core) {
+  const all = files(ROWS, true), url = '/runs/DEMO-FAMILY/family.json', fam = all[url];
+  delete all[url];
+  const win = load(core, all);
+  const again = () => pageOf(win).main.querySelectorAll('button').filter((b) => b.textContent === 'Try again')[0];
+  for (let i = 0; i < 400 && !again(); i++) { await tick(); }
+  const none = (t) => !shows(t, 'DEMO-003').length && !shows(t, 'DEMO-005').length;
+  const ok = [['no family: the page says so and has no row', !!again() && none(pageOf(win).text), pageOf(win).text]];
+  if (!again()) { return ok; }
+  all[url] = fam;
+  again().click();
+  const back = await settle(win, () => pageOf(win).main.querySelectorAll('[data-opening]').length === 1);
+  ok.push(['the family is back: its closed rows stay closed until they are opened', back && none(pageOf(win).text), pageOf(win).text]);
+  return ok;
+}
+// The same on the page's own refresh: the family that was drawn goes, and comes back with the same answer.
+async function refreshChecks(core, page) {
+  const all = files(ROWS, true), url = '/runs/DEMO-FAMILY/family.json', fam = all[url];
+  const win = load(core, all, page);
+  if (!(await settle(win))) { return [['refresh: the page loads', false]]; }
+  const first = pageOf(win).text;
+  const after = async (answer, until) => {
+    all[url] = answer;
+    win.refresh();
+    for (let i = 0; i < 40 && !until(); i++) { await tick(); }
+    return pageOf(win).text;
+  };
+  const ok = [['refresh: the family is on the page first', /DEMO-003/.test(first), first]];
+  const gone = await after(500, () => /could not be loaded/.test(pageOf(win).text));
+  ok.push(['refresh: an error answer takes the family off the page', /could not be loaded/.test(gone) && !/DEMO-00/.test(gone), gone]);
+  const back = await after(fam, () => pageOf(win).text === first);
+  ok.push(['refresh: the same family is drawn again', !/could not be loaded/.test(back) && back === first &&
+    win.document.documentElement.attrs['data-pgp-status'] === 'ready', back]);
+  const kept = await after('no answer', () => false);
+  ok.push(['refresh: a request without an answer keeps what is shown', kept === first, kept]);
   return ok;
 }
 async function openedChecks(core) {
@@ -308,6 +349,12 @@ async function bloodChecks(core) {
   }
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
   for (const c of await bloodChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await waitChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await refreshChecks(CORE)) { check(c[0], c[1], c[2]); }
+  const TAKEN = 'function failed() {\n    drawnKey = null;';
+  check('control: family-page.js holds the line the refresh control cuts out, once', PAGE.split(TAKEN).length === 2);
+  check('control: a page that keeps a drawn family fails the refresh checks',
+    (await refreshChecks(CORE, PAGE.replace(TAKEN, 'function failed() {\n    if (drawnKey !== null) { return; }'))).some((c) => !c[1]));
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await sideChecks(CORE)) { check(c[0], c[1], c[2]); }

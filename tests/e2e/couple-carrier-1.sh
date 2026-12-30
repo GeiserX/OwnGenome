@@ -236,12 +236,12 @@ check "the pipeline says why indexcov did not check HG002's sex" has 'Genetic se
 check_eq "the pipeline's shared gene: NAGA" "$(genes_of "$NT" shared)" NAGA
 check "the pipeline says why each partner's NAGA hit was not checked" \
   has "not checked by step 06's cDNA read check: HG002 \\(no exon BED\\) and PARTNER \\(no BAM\\)" "$(col "$NT" NAGA offspring_risk)"
-# Step 39 on the same inputs as the pipeline's screen, with the relationship
-# table and the members of the pipeline's own check in its folder, as step 38
-# leaves them there: both reports then read the partners' relatedness from one table.
+# Step 39 on the same inputs as the pipeline's screen, with the two tables and
+# the members of the pipeline's own check in its folder, as step 38 leaves them
+# there: both reports then read the partners' relatedness from one whole check.
 B="${C}/couple_nf"
 mkdir -p "$B"
-for f in relationships.tsv members.tsv; do
+for f in relationships.tsv sex_check.tsv members.tsv; do
   check "the pipeline published ${f}" cp -f "${OUT}/family/${f}" "${B}/${f}"
 done
 run_step 39-couple.sh couple_nf "${C}/pedigree.tsv"

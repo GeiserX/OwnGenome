@@ -26,10 +26,11 @@ use crate::state::{Live, get, has_act, now, obj, s};
 use crate::static_files as sf;
 use crate::viewer::{self, LIVE_CSP, unquote};
 use indexmap::IndexMap;
+use og_pedigree::gate::Gate;
 use og_runlog::host::{Host, System};
 use og_runlog::state::State;
 use pycompat::json::{Dump, Value, dumps};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -141,11 +142,13 @@ pub fn family_hook(live: &Live, d: &Path) -> Value {
 
 /// On the page of sample `sample`: the families that list it, and whether
 /// its pages treat it as a child. With no readable family listing it while
-/// a family cannot be read, the answer is unknown, never "in no family".
+/// a family cannot be read, the answer is unknown, never "in no family". A
+/// family folder that cannot be listed or entered is not named.
 pub fn member_state(root: &Path, sample: &str) -> Value {
-    let fams = family::families(root);
-    let child = runs::child_of(&fams, sample);
+    let fams = family::known_families(root);
+    let child = fams.child(sample);
     let mine: Vec<Value> = fams
+        .open
         .iter()
         .filter(|f| match get(f, "members") {
             Some(Value::Array(ms)) => ms
@@ -213,11 +216,11 @@ pub const LIVE_NOTE: &str = "    <p class=\"viewer\">The Viewer column opens the
 
 // --- the routes ---------------------------------------------------------------------------
 
-/// `/runs/<name>/<tail>` with a valid run name: `(name, tail)`.
+/// `/runs/<name>/<tail>` with a name that a run or a family can have: the name.
 fn run_route<'p>(path: &'p str, tail: &str) -> Option<&'p str> {
     let rest = path.strip_prefix("/runs/")?;
     let name = rest.strip_suffix(tail)?;
-    runs::valid_run(name).then_some(name)
+    family::family_name(name).then_some(name)
 }
 
 /// Answers `path` when a plugin has a route for it: `Ok(true)` once
@@ -228,7 +231,7 @@ pub fn route(req: &mut Req<'_>, path: &str) -> io::Result<bool> {
     // family
     if let Some(rest) = path.strip_prefix("/family/")
         && let Some((name, f)) = rest.split_once('/')
-        && runs::valid_run(name)
+        && family::family_name(name)
         && runs::valid_run(f)
     {
         if !get_ {
@@ -385,20 +388,50 @@ fn family_json(req: &mut Req<'_>, name: &str) -> io::Result<()> {
 }
 
 pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, String> {
-    let st = family::family_state(name, d).map_err(|e| e.0)?;
-    let listed = live.runs();
+    family_page_with(live, name, d, &mut family::members_of)
+}
+
+/// [`family_page`] with the family's people as `read` gives them.
+fn family_page_with(
+    live: &Live,
+    name: &str,
+    d: &Path,
+    read: &mut family::Reader<'_>,
+) -> Result<Value, String> {
+    let page = family::page_of(name, d, &Gate::around(d), read).map_err(|e| e.0)?;
+    with_runs(live, name, d, page, &live.listed())
+}
+
+/// The family's page with the runs of the members that this page shows.
+fn with_runs(
+    live: &Live,
+    name: &str,
+    d: &Path,
+    page: Value,
+    (listed, families): &(BTreeMap<String, Run>, family::Families),
+) -> Result<Value, String> {
+    let members = family::page_members(&page);
+    // The families say below who is a child: they have to know the same people.
+    if !members.is_empty() && families.members(name) != Some(&members[..]) {
+        return Err("the pedigree changed meanwhile".to_owned());
+    }
     let (mut runs_o, mut candidates, mut summaries) =
         (IndexMap::new(), IndexMap::new(), IndexMap::new());
-    let members = match get(&st, "members") {
-        Some(Value::Array(m)) => m.clone(),
-        _ => Vec::new(),
-    };
     for p in &members {
         let Some(Value::Str(sample)) = get(p, "sample") else {
             continue;
         };
+        // Their results may have to stay closed, and nothing here can say so.
+        let closed = || Err(format!("the folder of {sample} cannot be read"));
+        if families.hides(sample) {
+            return closed();
+        }
         let Some(r) = listed.get(sample) else {
-            continue;
+            // The same for a run that was not listed and is there now.
+            match runs::is_run(&live.root, sample) {
+                Ok(false) => continue,
+                _ => return closed(),
+            }
         };
         let rd = r.folder(&live.root);
         let rd_s = Value::Str(rd.to_string_lossy().into_owned());
@@ -418,7 +451,7 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
             .filter(|x| x.state.as_str() == "done")
             .count();
         let (mut n, mtime) = live.attention(&rd);
-        if live.gated(sample, &rd, &bst, Some(&listed)) {
+        if live.gated(sample, &rd, &bst, Some(families)) {
             n = None;
         }
         runs_o.insert(
@@ -430,7 +463,7 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
                 ("done", Value::Int(done as i128)),
                 ("attention", n.unwrap_or(Value::Null)),
                 ("results", Value::Bool(mtime.is_some())),
-                ("child", Value::Bool(live.child(sample, Some(&listed)))),
+                ("child", Value::Bool(live.child(sample, Some(families)))),
             ]),
         );
     }
@@ -439,7 +472,7 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
         ("candidates", Value::Object(candidates)),
         ("summaries", Value::Object(summaries)),
     ]);
-    family::site_page(name, d, &live.root, &input).map_err(|e| e.0)
+    Ok(family::site_page(page, d, &live.root, &input))
 }
 
 // --- ops ----------------------------------------------------------------------------------
@@ -1017,6 +1050,82 @@ mod tests {
         assert!(!valid_finding_id(&"a".repeat(81)) && valid_finding_id(&"a".repeat(80)));
     }
 
+    /// The family's page is of one reading of its people: the same ones whose
+    /// folders and runs are checked. `reads` are the answers of one request.
+    #[test]
+    fn a_family_page_is_of_the_people_that_were_checked() {
+        let base = std::env::temp_dir().join(format!("og-live-people-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (root, d) = (base.join("gd"), base.join("gd/family_a"));
+        fs::create_dir_all(&d).unwrap();
+        let from = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/families_live/family_a"
+        );
+        for f in fs::read_dir(from).unwrap() {
+            let f = f.unwrap();
+            fs::copy(f.path(), d.join(f.file_name())).unwrap();
+        }
+        fs::create_dir_all(root.join("child_a/nextflow")).unwrap();
+        let access = crate::server::AccessLog::new(&base.join("a.log"), 0.0).unwrap();
+        let live = Live::new(crate::server::Config::new(&root), Vec::new(), access);
+        let people = family::members_of(&d).unwrap();
+        let mut fewer = people.clone();
+        fewer.shift_remove("child_a").unwrap();
+        let (all, fewer, shut) = (Ok(people), Ok(fewer), Err("closed".to_owned()));
+        // The last answer is that of every later reading.
+        let ask = |reads: &[&Result<og_pedigree::layout::People, String>]| {
+            let mut n = 0;
+            family_page_with(&live, "family_a", &d, &mut |_| {
+                n += 1;
+                reads[(n - 1).min(reads.len() - 1)].clone()
+            })
+        };
+        let rows = |page: &Value| match get(page, "relationships") {
+            Some(Value::Array(rows)) => rows.len(),
+            other => panic!("{other:?}"),
+        };
+        let page = ask(&[&all]).unwrap();
+        let entry = get(&page, "runs").and_then(|r| get(r, "child_a")).unwrap();
+        assert_eq!(get(entry, "child"), Some(&Value::Bool(true)), "control");
+        assert_eq!(rows(&page), 15, "control");
+        // Readable only after the first reading: the page has nobody, and so no result.
+        let page = ask(&[&shut, &all]).unwrap();
+        assert_eq!(rows(&page), 0);
+        assert!(get(get(&page, "state").unwrap(), "error").is_some());
+        assert!(!dumps(&page, &Dump::default()).unwrap().contains("child_a"));
+        // Somebody new, gone or not readable at the end, and people that no other reader sees.
+        for (reads, what) in [
+            (vec![&fewer, &all], "new"),
+            (vec![&all, &fewer], "gone"),
+            (vec![&all, &shut], "closed"),
+            (vec![&fewer], "others"),
+        ] {
+            assert!(ask(&reads).is_err(), "{what}");
+        }
+        // A run that is there and was not listed.
+        let with = |listed| {
+            let page = family::family_page("family_a", &d).unwrap();
+            with_runs(&live, "family_a", &d, page, &listed)
+        };
+        let (mut runs, families) = live.listed();
+        assert!(with((runs.clone(), known(&live))).is_ok(), "control");
+        runs.remove("child_a").unwrap();
+        assert!(with((runs, families)).is_err());
+        // One that comes after the walk is not listed from another one.
+        let (_, families) = live.listed();
+        fs::create_dir_all(root.join("late/nextflow")).unwrap();
+        let names =
+            |f: &family::Families| runs::list(&root, &[], f).into_keys().collect::<Vec<_>>();
+        assert_eq!(names(&families), ["child_a", "family_a"]);
+        assert_eq!(names(&known(&live)), ["child_a", "family_a", "late"]);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    fn known(live: &Live) -> family::Families {
+        family::known_families(&live.root)
+    }
+
     /// A VCF whose index or marker resolves out of the root gets no track,
     /// and neither it nor the sidecar is a slot. A data request reads no
     /// VCF.
@@ -1235,6 +1344,13 @@ mod tests {
     fn run_routes() {
         assert_eq!(run_route("/runs/S1/map.json", "/map.json"), Some("S1"));
         assert_eq!(run_route("/runs/a/b/map.json", "/map.json"), None);
-        assert_eq!(run_route("/runs/.x/map.json", "/map.json"), None);
+        // A family folder of an earlier version can have such a name.
+        assert_eq!(run_route("/runs/.x/map.json", "/map.json"), Some(".x"));
+        for name in [".", "..", "-x", ""] {
+            assert_eq!(
+                run_route(&format!("/runs/{name}/map.json"), "/map.json"),
+                None
+            );
+        }
     }
 }

@@ -143,7 +143,7 @@ again() { run_expect "$1" "$2" "${SCRIPTS}/38-family.sh" family "${CASE_WORK}/pa
 # screen WANT WHEN: the couple screen of the two on the family's page: held or shown
 screen() {
   local got
-  got=$("${REPO_ROOT}/bin/og" live family state "$F" | python3 -c 'import json, sys; print("held" if json.load(sys.stdin)["couples"][0]["held"] else "shown")') || got=error
+  got=$("${REPO_ROOT}/bin/og" live family state "$F" | jq -er '.couples[0].held | if . == true then "held" elif . == false then "shown" else error("no answer") end') || got=error
   [ "$got" = "$1" ] || fail "$2: the couple screen is ${got}, not $1"
 }
 refuse() { partners 0.500 0; again 1 "$1"; screen held "$1"; }

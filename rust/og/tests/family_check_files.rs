@@ -1573,3 +1573,67 @@ fn a_saved_summary_is_rendered_without_what_is_held_now() {
     );
     let _ = fs::remove_dir_all(&work);
 }
+
+/// Step 48 checks a family again without a new run of step 38, so the refusal
+/// of the check before is still in the folder when the next one passes.
+#[test]
+fn a_check_that_passes_after_a_refusal_opens_the_results_again() {
+    let (work, root) = start("checked-again");
+    let f = root.join(FAMILY);
+    let samples = work.join("family.samples.tsv");
+    let mut t = "#family_id\tsample_id\tgt_depth_mean\tp_middling_ab\tX_n\tX_het\tX_hom_alt\tY_n\tY_depth_mean\n".to_owned();
+    for (s, het, depth) in [(A, 150, "0.1"), (B, 0, "15"), (K, 0, "15")] {
+        t += &format!("f\t{s}\t30\t0.01\t350\t{het}\t200\t40\t{depth}\n");
+    }
+    put(&samples, &t);
+    // the relatedness of the mother and the child, as somalier measures it
+    let checked = |relatedness: &str, ibs0: u32| {
+        let pairs = work.join("family.pairs.tsv");
+        put(
+            &pairs,
+            &format!(
+                "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\n{A}\t{B}\t0.0\t1000\t5000\t14000\n\
+                 {A}\t{K}\t{relatedness}\t{ibs0}\t5000\t14000\n{B}\t{K}\t0.5\t0\t5000\t14000\n"
+            ),
+        );
+        let done = Command::new(OG)
+            .args(["family", "check", "--members"])
+            .arg(f.join("members.tsv"))
+            .arg("--pairs")
+            .arg(&pairs)
+            .arg("--samples")
+            .arg(&samples)
+            .arg("--out")
+            .arg(f.join("relationships.tsv"))
+            .arg("--sex-out")
+            .arg(f.join("sex_check.tsv"))
+            .arg("--refused-report")
+            .arg(f.join("family_report.md"))
+            .output()
+            .unwrap();
+        done.status.code().unwrap()
+    };
+    let look = |want: Want| {
+        let new: Vec<(&str, Said)> = [A, K, C]
+            .map(|s| (s, render(&root, s, &work.join("new"), &[])))
+            .into();
+        let said: Vec<(&str, Said)> = [(A, COUPLE), (K, RANKED), (C, OWN)]
+            .map(|(s, gene)| (s, commands(&root, s, gene)))
+            .into();
+        let mcp = mcp(&work, &root);
+        let mut bad = problems(want, &new, &said, &BTreeMap::new(), &mcp.text);
+        // The page alone: `render` gives the summary, the text and the index with it.
+        for (s, gene) in [(A, COUPLE), (K, RANKED)] {
+            let page = fs::read_to_string(work.join(format!("new/{s}_report.html"))).unwrap();
+            if page.contains(gene) != (want == Want::Shown) {
+                bad.push(format!("the new HTML report of {s}: result"));
+            }
+        }
+        bad
+    };
+    assert_eq!(checked("0.0", 1000), 1, "the mother is not the child's");
+    assert_eq!(look(Want::Refused), Vec::<String>::new(), "refused");
+    assert_eq!(checked("0.5", 0), 0, "the right samples");
+    assert_eq!(look(Want::Shown), Vec::<String>::new(), "passed");
+    let _ = fs::remove_dir_all(&work);
+}

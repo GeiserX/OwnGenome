@@ -50,7 +50,7 @@ class Node {
 }
 
 const LATE = '2026-01-02T23:30:00Z';
-const RUNS = [{ name: 'DEMO-001', url: '/runs/DEMO-001/', state: 'finished', planned: 10, done: 10, failed: 0, running: 0,
+const RUNS = [{ name: 'DEMO-001', url: '/runs/DEMO-001/', child: false, state: 'finished', planned: 10, done: 10, failed: 0, running: 0,
   started_utc: '2026-01-02T03:30:00Z', finished_utc: LATE,
   levels: { act: 0, medicine: 0, review: 0, carrier: 0, trust: 0, info: 1 }, screened: true, lead: 'Invented lead.', top: [] }];
 
