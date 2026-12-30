@@ -375,7 +375,13 @@ impl Key {
             }
         };
         let since_seen = Instant::now().saturating_duration_since(first);
-        let since_change = u64::try_from(self.0[5])
+        self.ctime_age().max(since_seen)
+    }
+
+    /// How long ago this version's ctime was according to the wall clock,
+    /// or `Duration::ZERO` when the ctime is in the future or invalid.
+    pub(super) fn ctime_age(&self) -> Duration {
+        u64::try_from(self.0[5])
             .ok()
             .zip(
                 u32::try_from(self.0[6])
@@ -384,8 +390,7 @@ impl Key {
             )
             .and_then(|(s, ns)| UNIX_EPOCH.checked_add(Duration::new(s, ns)))
             .and_then(|at| SystemTime::now().duration_since(at).ok())
-            .unwrap_or(Duration::ZERO);
-        since_change.max(since_seen)
+            .unwrap_or(Duration::ZERO)
     }
 }
 
@@ -850,10 +855,10 @@ fn open_reads_within(
     }
     match state {
         reads::State::Ready(at) => {
-            let file = File::open(at).map_err(|_| (503, reads::PREPARING))?;
-            let size = file.metadata().map_err(|_| (503, reads::PREPARING))?.len();
+            let (file, meta) =
+                reads::open_cache_entry(&at, false).map_err(|_| (503, reads::PREPARING))?;
             Ok(Body {
-                size,
+                size: meta.len(),
                 reader: Box::new(file),
             })
         }
@@ -920,7 +925,7 @@ fn file_name(path: &Path) -> String {
 }
 
 /// The config for `sample`: the reference (`fasta`, with its `.fai`
-/// beside it), the reads (with their index, required), the VCF and the SV
+/// beside it), the reads (whose index the viewer builds itself), the VCF and the SV
 /// VCF, and the start locus ([`check_locus`]). A VCF is read in pieces
 /// through the index [`vcf_index`] builds; also when its build was
 /// unsettled, since the index request builds again. It is read whole when
@@ -2528,5 +2533,74 @@ mod tests {
         assert_eq!(host_name("[::1]"), "[::1]");
         assert_eq!(host_name("localhost"), "localhost");
         assert_eq!(host_name("evil.example:80"), "evil.example");
+    }
+
+    #[test]
+    fn build_config_within_refuses_outside_vcf_symlink_and_admits_inside_vcf() {
+        use std::os::unix::fs::symlink;
+        let base = og_io::scratch::ScratchDir::new("og-live-vcf-confined");
+        let root = base.join("gd");
+        let run = root.join("S");
+        let out = base.join("out");
+        fs::create_dir_all(run.join("vcf")).unwrap();
+        fs::create_dir_all(root.join("reference")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+
+        let contigs = vec![("chr1".to_owned(), "ACGT".repeat(50))];
+        let fa = root.join("reference/ref.fa");
+        og_browser::synthetic::write_fasta(&fa, &contigs);
+        let outside_vcf = out.join("outside.vcf.gz");
+        let variants = vec![("chr1", 10i64, "A".to_owned(), "G".to_owned(), "0/1")];
+        og_browser::synthetic::write_vcf(&outside_vcf, &contigs, &variants, false);
+        let vcf_link = run.join("vcf/outside.vcf.gz");
+        symlink(&outside_vcf, &vcf_link).unwrap();
+
+        let cfg_out = build_config_within(
+            "S",
+            &fa,
+            None,
+            Some(&vcf_link),
+            None,
+            None,
+            true,
+            &[&root, &run],
+        )
+        .unwrap();
+        let out_tracks = match &cfg_out.json {
+            Value::Object(m) => match m.get("tracks") {
+                Some(Value::Array(a)) => a.len(),
+                _ => 0,
+            },
+            _ => 0,
+        };
+        assert_eq!(out_tracks, 0, "outside VCF symlink produced a track");
+        assert!(
+            cfg_out.notes.iter().any(|n| n.contains("cannot be read")),
+            "expected refusal note, got {:?}",
+            cfg_out.notes
+        );
+
+        // Positive control: the exact same VCF inside the run is admitted.
+        let inside_vcf = run.join("vcf/inside.vcf.gz");
+        fs::copy(&outside_vcf, &inside_vcf).unwrap();
+        let cfg_in = build_config_within(
+            "S",
+            &fa,
+            None,
+            Some(&inside_vcf),
+            None,
+            None,
+            true,
+            &[&root, &run],
+        )
+        .unwrap();
+        let in_tracks = match &cfg_in.json {
+            Value::Object(m) => match m.get("tracks") {
+                Some(Value::Array(a)) => a.len(),
+                _ => 0,
+            },
+            _ => 0,
+        };
+        assert_eq!(in_tracks, 1, "inside VCF control did not produce a track");
     }
 }
