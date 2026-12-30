@@ -1157,7 +1157,17 @@ fn nudt15_summary(tmp: &Scratch, star5: [&str; 3], star3: [&str; 3]) -> Vec<Stri
     .unwrap();
     fs::write(data.join("allele-table.csv"), NUDT15_ALLELES).unwrap();
     let record = |pos: &str, r: &str, [alt, gt, ps]: [&str; 3]| {
-        format!("chr13\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:20,20:{ps}\n")
+        let alleles = 1 + alt.split(',').count();
+        let ad = (0..alleles)
+            .map(|i| {
+                let called = gt
+                    .split(['/', '|'])
+                    .any(|a| a.parse::<usize>().ok() == Some(i));
+                if called { "20" } else { "0" }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("chr13\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:{ad}:{ps}\n")
     };
     let text = format!(
         "##fileformat=VCFv4.2\n\
@@ -1216,7 +1226,7 @@ fn nudt15_star3_star5_phase_is_read_from_the_pinned_definitions() {
             "trans-other-alt",
             ["A", "1|0", "100"],
             ["T,G", "2|1", "100"],
-            "Poor Metabolizer",
+            unresolved,
         ),
         ("cis", ["A", "1|0", "100"], ["T", "1|0", "100"], unresolved),
         (
@@ -1538,11 +1548,12 @@ fn nudt15_star1(name: &str, samples: &str, records: &[&str]) -> String {
     .unwrap();
     fs::write(data.join("allele-table.csv"), NUDT15_STAR9).unwrap();
     let mut text = format!(
-        "##fileformat=VCFv4.2\n\
+        "##fileformat=VCFv4.5\n\
          ##contig=<ID=chr13,length=114364328>\n\
          ##INFO=<ID=END,Number=1,Type=Integer,Description=\"e\">\n\
          ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
          ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         ##FORMAT=<ID=LEN,Number=1,Type=Integer,Description=\"l\">\n\
          #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{samples}\n"
     );
     for r in records {
@@ -1608,6 +1619,36 @@ fn a_deletion_site_needs_a_reference_call_over_its_whole_ref() {
             vec!["48037700\t.\tT\t<*>\t.\tPASS\tEND=48037800\tGT:GQ\t0/0:50"],
             STAR1_NORMAL,
         ),
+        (
+            "block-star-len",
+            vec!["48037700\t.\tT\t<*>\t.\tPASS\t.\tGT:GQ:LEN\t0/0:50:101"],
+            STAR1_NORMAL,
+        ),
+        (
+            "block-non-ref-len",
+            vec!["48037700\t.\tT\t<NON_REF>\t.\tPASS\t.\tGT:GQ:LEN\t0/0:50:101"],
+            STAR1_NORMAL,
+        ),
+        (
+            "block-star-len-short",
+            vec!["48037700\t.\tT\t<*>\t.\tPASS\t.\tGT:GQ:LEN\t0/0:50:88"],
+            STAR1_NOT_VERIFIED,
+        ),
+        (
+            "block-non-ref-len-short",
+            vec!["48037700\t.\tT\t<NON_REF>\t.\tPASS\t.\tGT:GQ:LEN\t0/0:50:88"],
+            STAR1_NOT_VERIFIED,
+        ),
+        (
+            "block-len-overrides-end",
+            vec!["48037700\t.\tT\t<*>\t.\tPASS\tEND=48037800\tGT:GQ:LEN\t0/0:50:88"],
+            STAR1_NOT_VERIFIED,
+        ),
+        (
+            "block-len-missing-falls-back-to-end",
+            vec!["48037700\t.\tT\t<*>\t.\tPASS\tEND=48037800\tGT:GQ:LEN\t0/0:50:."],
+            STAR1_NORMAL,
+        ),
         ("first-base", every[..1].to_vec(), STAR1_NOT_VERIFIED),
         ("last-base-missing", every[..6].to_vec(), STAR1_NOT_VERIFIED),
         (
@@ -1643,13 +1684,31 @@ fn a_reference_call_needs_a_vcf_of_one_sample() {
 
 /// A reference call does not stand beside another record over the same bases
 /// that is no passing reference call, whichever comes first.
+const THIOPURINE_EVIDENCE: &str = "Indeterminate (thiopurine diplotype evidence)";
+
 #[test]
 fn a_reference_call_is_undone_by_another_record_over_the_site() {
-    for (name, other) in [
-        ("no-call", "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t./.:50"),
-        ("low-gq", "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:3"),
-        ("failed", "48037782\t.\tA\tG\t50\tRefCall\t.\tGT:GQ\t0/0:50"),
-        ("other-alt", "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:50"),
+    for (name, other, want) in [
+        (
+            "no-call",
+            "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t./.:50",
+            STAR1_NOT_VERIFIED,
+        ),
+        (
+            "low-gq",
+            "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:3",
+            STAR1_NOT_VERIFIED,
+        ),
+        (
+            "failed",
+            "48037782\t.\tA\tG\t50\tRefCall\t.\tGT:GQ\t0/0:50",
+            STAR1_NOT_VERIFIED,
+        ),
+        (
+            "other-alt",
+            "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:50",
+            THIOPURINE_EVIDENCE,
+        ),
     ] {
         for (order, records) in [
             ("after", [STAR9_REF, other]),
@@ -1657,7 +1716,7 @@ fn a_reference_call_is_undone_by_another_record_over_the_site() {
         ] {
             assert_eq!(
                 nudt15_star1(&format!("{name}-{order}"), "S", &records),
-                STAR1_NOT_VERIFIED,
+                want,
                 "{name}, {order}"
             );
         }
@@ -1666,13 +1725,333 @@ fn a_reference_call_is_undone_by_another_record_over_the_site() {
     let inside = "48037785\t.\tA\tT\t50\tPASS\t.\tGT:GQ\t0/1:50";
     assert_eq!(
         nudt15_star1("inside", "S", &[STAR9_REF, inside]),
-        STAR1_NOT_VERIFIED
+        THIOPURINE_EVIDENCE
     );
     // Control: two passing reference calls stand.
     let same = "48037782\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:50";
     assert_eq!(
         nudt15_star1("both-pass", "S", &[STAR9_REF, same]),
         STAR1_NORMAL
+    );
+}
+
+/// Step 32's phenotype for `gene` and `diplotype`, given a synthetic allele
+/// table and explicit VCF body lines on `chrom`.
+fn thiopurine_records_phenotype(
+    label: &str,
+    gene: &str,
+    diplotype: &str,
+    alleles: &str,
+    chrom: &str,
+    contig_len: u64,
+    records: &[&str],
+) -> String {
+    let tmp = Scratch::new(label);
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("gene-table.csv"),
+        format!(
+            "Gene,Target,Control,Paralog,Variants,SV,PhenotypeMethod\n{gene},TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n"
+        ),
+    )
+    .unwrap();
+    fs::write(data.join("allele-table.csv"), alleles).unwrap();
+    let mut text = format!(
+        "##fileformat=VCFv4.5\n\
+##contig=<ID={chrom},length={contig_len}>\n\
+##INFO=<ID=END,Number=1,Type=Integer,Description=\"e\">\n\
+##INFO=<ID=SVLEN,Number=A,Type=Integer,Description=\"s\">\n\
+##INFO=<ID=SVCLAIM,Number=A,Type=String,Description=\"c\">\n\
+##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+##FORMAT=<ID=FT,Number=1,Type=String,Description=\"f\">\n\
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"p\">\n\
+##FORMAT=<ID=LEN,Number=1,Type=Integer,Description=\"l\">\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+    );
+    for r in records {
+        text.push_str(chrom);
+        text.push('\t');
+        text.push_str(r);
+        text.push('\n');
+    }
+    let vcf = tmp.0.join("sample.vcf.gz");
+    write_indexed_vcf(&vcf, &text);
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join(format!("{gene}/results.zip")),
+        diplotype,
+        "Normal Metabolizer",
+        "Normal",
+    );
+    let out = tmp.path("summary.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec![gene.to_owned()],
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        depth_check: None,
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    let row: Vec<String> = fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(row[1], diplotype);
+    row[2].clone()
+}
+
+/// At a TPMT defining site, an unexplained ALT in a multiallelic genotype or
+/// split record holds the diplotype as Indeterminate, while a 0/1 call keeps
+/// the phenotype and a phased pair of two known star alleles at the same
+/// position is still called.
+#[test]
+fn tpmt_unexplained_alt_at_defining_site_holds_diplotype() {
+    let ref_3c = "18130687\t.\tT\tC\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+    let ref_3b = "18138997\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+    let ref_5 = "18147910\t.\tA\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+
+    for (name, gt, want) in [
+        ("het-ref-0-1", "0/1", "Normal Metabolizer"),
+        ("multiallelic-1-2", "1/2", THIOPURINE_EVIDENCE),
+        ("multiallelic-2-1", "2/1", THIOPURINE_EVIDENCE),
+        ("multiallelic-1-bar-2", "1|2", THIOPURINE_EVIDENCE),
+        ("multiallelic-2-2", "2/2", THIOPURINE_EVIDENCE),
+    ] {
+        let site8 = format!("18130762\t.\tC\tT,G\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:20,20,20:100");
+        assert_eq!(
+            thiopurine_records_phenotype(
+                &format!("tpmt-unexp-{name}"),
+                "TPMT",
+                "*1/*8",
+                TPMT_ALLELES,
+                "chr6",
+                170_805_979,
+                &[ref_3c, &site8, ref_3b, ref_5],
+            ),
+            want,
+            "TPMT *1/*8 {name}"
+        );
+    }
+
+    // Two split records at the *8 defining site: unexplained C>G holds *1/*8
+    // in either order, unphased or phased.
+    let s8_t = "18130762\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD:PS\t0/1:50:20,20:100";
+    let s8_g = "18130762\t.\tC\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t0/1:50:20,20:100";
+    let s8_t_ph = "18130762\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD:PS\t0|1:50:20,20:100";
+    let s8_g_ph = "18130762\t.\tC\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t1|0:50:20,20:100";
+    let s8_g_low_gq = "18130762\t.\tC\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t0/1:3:20,20:100";
+    let s8_g_low_qual = "18130762\t.\tC\tG\t50\tLowQual\t.\tGT:GQ:AD:PS\t0/1:50:20,20:100";
+    let s8_g_ft_fail = "18130762\t.\tC\tG\t50\tPASS\t.\tGT:GQ:FT:AD:PS\t0/1:50:LowQual:20,20:100";
+    let s8_g_ref = "18130762\t.\tC\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+    for (name, pair, want) in [
+        ("split-after", [s8_t, s8_g], THIOPURINE_EVIDENCE),
+        ("split-before", [s8_g, s8_t], THIOPURINE_EVIDENCE),
+        ("split-phased", [s8_t_ph, s8_g_ph], THIOPURINE_EVIDENCE),
+        ("split-low-gq", [s8_t, s8_g_low_gq], THIOPURINE_EVIDENCE),
+        (
+            "split-failed-filter",
+            [s8_t, s8_g_low_qual],
+            THIOPURINE_EVIDENCE,
+        ),
+        ("split-failed-ft", [s8_t, s8_g_ft_fail], THIOPURINE_EVIDENCE),
+        (
+            "split-passing-0-0-control",
+            [s8_t, s8_g_ref],
+            "Normal Metabolizer",
+        ),
+    ] {
+        assert_eq!(
+            thiopurine_records_phenotype(
+                &format!("tpmt-{name}"),
+                "TPMT",
+                "*1/*8",
+                TPMT_ALLELES,
+                "chr6",
+                170_805_979,
+                &[ref_3c, pair[0], pair[1], ref_3b, ref_5],
+            ),
+            want,
+            "TPMT *1/*8 {name}"
+        );
+    }
+
+    // Two known star alleles sharing one defining position (*2 at C>G, *8 at
+    // C>T): phased trans calls (multiallelic or split) are still called.
+    let shared_pos_alleles =
+        format!("{TPMT_ALLELES}TPMT,*2,N/A,No Function,N/A,N/A,6-18130762-C-G,N/A,FALSE\n");
+    for (name, recs, want) in [
+        (
+            "known-pair-1-bar-2",
+            vec![
+                ref_3c,
+                "18130762\t.\tC\tT,G\t50\tPASS\t.\tGT:GQ:AD:PS\t1|2:50:0,20,20:100",
+                ref_3b,
+                ref_5,
+            ],
+            "Intermediate Metabolizer",
+        ),
+        (
+            "known-pair-2-bar-1",
+            vec![
+                ref_3c,
+                "18130762\t.\tC\tT,G\t50\tPASS\t.\tGT:GQ:AD:PS\t2|1:50:0,20,20:100",
+                ref_3b,
+                ref_5,
+            ],
+            "Intermediate Metabolizer",
+        ),
+        (
+            "known-pair-split-phased",
+            vec![ref_3c, s8_t_ph, s8_g_ph, ref_3b, ref_5],
+            "Intermediate Metabolizer",
+        ),
+        (
+            "known-pair-unphased",
+            vec![
+                ref_3c,
+                "18130762\t.\tC\tT,G\t50\tPASS\t.\tGT:GQ:AD:PS\t1/2:50:0,20,20:100",
+                ref_3b,
+                ref_5,
+            ],
+            THIOPURINE_EVIDENCE,
+        ),
+    ] {
+        assert_eq!(
+            thiopurine_records_phenotype(
+                &format!("tpmt-{name}"),
+                "TPMT",
+                "*2/*8",
+                &shared_pos_alleles,
+                "chr6",
+                170_805_979,
+                &recs,
+            ),
+            want,
+            "TPMT *2/*8 {name}"
+        );
+    }
+}
+
+/// At a NUDT15 defining site, an unexplained ALT in a multiallelic genotype or
+/// split record holds *1/*3 as Indeterminate while 0/1 keeps the phenotype.
+#[test]
+fn nudt15_unexplained_alt_at_defining_site_holds_diplotype() {
+    let ref_5 = "48037798\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+    for (name, gt, want) in [
+        ("het-ref-0-1", "0/1", "Intermediate Metabolizer"),
+        ("multiallelic-1-2", "1/2", THIOPURINE_EVIDENCE),
+        ("multiallelic-2-1", "2/1", THIOPURINE_EVIDENCE),
+        ("multiallelic-1-bar-2", "1|2", THIOPURINE_EVIDENCE),
+        ("multiallelic-2-2", "2/2", THIOPURINE_EVIDENCE),
+    ] {
+        let site3 = format!("48045719\t.\tC\tT,G\t50\tPASS\t.\tGT:GQ:AD:PS\t{gt}:50:20,20,20:100");
+        assert_eq!(
+            thiopurine_records_phenotype(
+                &format!("nudt15-unexp-{name}"),
+                "NUDT15",
+                "*1/*3",
+                NUDT15_ALLELES,
+                "chr13",
+                114_364_328,
+                &[ref_5, &site3],
+            ),
+            want,
+            "NUDT15 *1/*3 {name}"
+        );
+    }
+
+    let s3_t = "48045719\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD:PS\t0/1:50:20,20:100";
+    let s3_g = "48045719\t.\tC\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t0/1:50:20,20:100";
+    for (name, pair) in [
+        ("split-after", [s3_t, s3_g]),
+        ("split-before", [s3_g, s3_t]),
+    ] {
+        assert_eq!(
+            thiopurine_records_phenotype(
+                &format!("nudt15-{name}"),
+                "NUDT15",
+                "*1/*3",
+                NUDT15_ALLELES,
+                "chr13",
+                114_364_328,
+                &[ref_5, pair[0], pair[1]],
+            ),
+            THIOPURINE_EVIDENCE,
+            "NUDT15 *1/*3 {name}"
+        );
+    }
+}
+
+/// A homopolymer deletion whose VCF REF overlaps a defining site's first base
+/// (`48037781 AA>A`) must hold `*1/*1` as Indeterminate rather than crediting
+/// the deleted base as reference.
+#[test]
+fn nudt15_star1_homopolymer_deletion_at_anchor_holds_diplotype() {
+    assert_eq!(
+        nudt15_star1(
+            "homopolymer-aa-to-a",
+            "S",
+            &[
+                "48037781\t.\tAA\tA\t50\tPASS\t.\tGT:GQ\t0/1:50",
+                "48037783\t.\tGGAGTC\t.\t50\tPASS\t.\tGT:GQ\t0/0:50",
+            ],
+        ),
+        THIOPURINE_EVIDENCE
+    );
+}
+
+/// Intended conservative holds under the simple exact-membership rule:
+/// any called ALT on an overlapping record that does not match one of the
+/// diplotype's own defining variants holds the call as Indeterminate,
+/// including a `*` spanning-deletion marker inside an explained deletion and
+/// a distant SNV sharing an `END`-extended record with an uncalled `<DEL>`.
+#[test]
+fn nudt15_simple_rule_intended_conservative_holds() {
+    // Intended conservative hold (a): `*` spanning-deletion marker inside *9.
+    assert_eq!(
+        thiopurine_records_phenotype(
+            "nudt15-conservative-star-marker",
+            "NUDT15",
+            "*1/*9",
+            NUDT15_STAR9,
+            "chr13",
+            114_364_328,
+            &[
+                "48037782\t.\tAGGAGTC\tA\t50\tPASS\t.\tGT:GQ:PS\t0|1:50:100",
+                "48037785\t.\tA\tT,*\t50\tPASS\t.\tGT:GQ:PS\t0|2:50:100",
+            ],
+        ),
+        THIOPURINE_EVIDENCE,
+        "intended conservative hold: * marker on an overlapping record"
+    );
+
+    // Intended conservative hold (b): distant SNV sharing an END-extended record.
+    assert_eq!(
+        thiopurine_records_phenotype(
+            "nudt15-conservative-end-extended-record",
+            "NUDT15",
+            "*1/*9",
+            NUDT15_STAR9,
+            "chr13",
+            114_364_328,
+            &[
+                "48037700\t.\tT\tC,<DEL>\t50\tPASS\tSVLEN=.,100;END=48037800;SVCLAIM=.,DJ\tGT:GQ\t0/1:50",
+                "48037782\t.\tAGGAGTC\tA\t50\tPASS\t.\tGT:GQ\t0/1:50",
+            ],
+        ),
+        THIOPURINE_EVIDENCE,
+        "intended conservative hold: called ALT sharing an END-extended overlapping record"
     );
 }
 
