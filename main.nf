@@ -63,6 +63,8 @@ def publish_run(publisher, String action, sample, String id, stage = null) {
     def command = ['bash', publisher.toString(), action, sample.toString(), id]
     if (stage != null) {
         command.add(stage.toString())
+    }
+    if (action == 'report') {
         // The tables of a family check that has passed can still be on their way.
         command.addAll(['--wait', '60'])
     }

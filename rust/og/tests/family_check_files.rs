@@ -489,9 +489,13 @@ const FILES_OF: [(&str, &str); 4] = [
 ];
 
 fn mcp(work: &Path, root: &Path) -> Said {
+    mcp_of(work, root, &[(A, "couple"), (K, "ranking")])
+}
+
+fn mcp_of(work: &Path, root: &Path, samples: &[(&str, &str)]) -> Said {
     let mut text = String::new();
     let mut output = String::new();
-    for (s, kind) in [(A, "couple"), (K, "ranking")] {
+    for (s, kind) in samples {
         let cfg = work.join(format!("mcp-{kind}.json"));
         let state = work.join(format!("mcp-state-{kind}"));
         fs::create_dir_all(&state).unwrap();
@@ -1111,27 +1115,80 @@ fn the_ped_of_a_ranking_does_not_release_it() {
     let _ = fs::remove_dir_all(&work);
 }
 
-/// A results folder that was renamed: the saved summary has the old name. A
-/// check that names either one holds the ranking, on every address of the site.
+/// One whole check of a family of these two, with this verdict for the pair.
+fn family_of_two(d: &Path, [a, b]: [&str; 2], verdict: &str) {
+    let mut t = "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\trun\n".to_owned();
+    for s in [a, b] {
+        t += &format!("{s}\tunknown\t\t\t\tyes\tyes\tr\n");
+    }
+    put(d.join("members.tsv"), &t);
+    let mark = og_io::sha256_file(d.join("members.tsv")).unwrap();
+    put(
+        d.join("relationships.tsv"),
+        &format!("sample_a\tsample_b\tverdict\treason\trun\n{a}\t{b}\t{verdict}\tr\t{mark}\n"),
+    );
+    put(
+        d.join("sex_check.tsv"),
+        &format!("sample\tverdict\treason\trun\n{a}\tok\tr\t{mark}\n{b}\tok\tr\t{mark}\n"),
+    );
+}
+
+/// Renders the reports of `s` and publishes them as one run; `change` can
+/// edit the files in between.
+fn publish(work: &Path, root: &Path, s: &str, change: impl Fn(&Path)) {
+    let (dir, stage) = (root.join(s), work.join(format!("stage-{s}")));
+    og(&["report", "publish", "start", path(&dir), "run-1"]);
+    render(root, s, &stage, &["--run-id", "run-1"]);
+    change(&stage);
+    let args = ["report", "publish", "report", path(&dir), "run-1"];
+    let more = [path(&stage), "--results-root", path(root)];
+    og(&[&args[..], &more].concat());
+}
+
+/// A results folder that was renamed: the saved summary and the report's files
+/// have the old name. A check that names either one holds the ranking, on
+/// every address of the site, in `og mcp` and in a report made again.
 #[test]
 fn a_renamed_folder_is_held_by_its_old_and_its_new_name() {
     const NEW: &str = "KIDNEW";
     for (case, holder) in [("old", K), ("new", NEW)] {
         let (work, root) = start(&format!("renamed-{case}"));
         fs::remove_dir_all(root.join(FAMILY)).unwrap();
-        let (dir, stage) = (root.join(K), work.join("stage"));
-        og(&["report", "publish", "start", path(&dir), "run-1"]);
-        render(&root, K, &stage, &["--run-id", "run-1"]);
-        let args = ["report", "publish", "report", path(&dir), "run-1"];
-        let more = [path(&stage), "--results-root", path(&root)];
-        og(&[&args[..], &more].concat());
-        fs::rename(&dir, root.join(NEW)).unwrap();
+        publish(&work, &root, K, |_| ());
+        let dir = root.join(NEW);
+        fs::rename(root.join(K), &dir).unwrap();
         let site = Site::start(&work, &root);
         let raw = format!("/runs/{NEW}/exomiser/{K}_exomiser_top.tsv");
         let results = format!("/runs/{NEW}/results.json");
-        for p in [&raw, &results] {
-            assert!(site.get(p).contains(RANKED), "control: {case} {p}");
-        }
+        let pages = [
+            format!("/runs/{NEW}/report.html"),
+            format!("/runs/{NEW}/{K}_report.html"),
+        ];
+        let made = |out: &str| {
+            let out = work.join(format!("{out}.html"));
+            og(&[
+                "report",
+                "render",
+                "--summary",
+                path(&dir.join("summary.json")),
+                "--sample-dir",
+                path(&dir),
+                "-o",
+                path(&out),
+            ]);
+            fs::read_to_string(out).unwrap()
+        };
+        let asked = || mcp_of(&work, &root, &[(NEW, "ranking")]).text;
+        let open = |when: &str| {
+            for p in [&raw, &results, &pages[0], &pages[1]] {
+                let text = site.get(p);
+                assert!(text.starts_with("HTTP/1.1 200 "), "{when}: {case} {p}");
+                assert!(text.contains(RANKED), "{when}: {case} {p}");
+            }
+            assert!(asked().contains(RANKED), "{when}: {case} og mcp");
+            assert!(made("open").contains(RANKED), "{when}: {case} render");
+        };
+        open("control");
         put(
             root.join("famnew/pedigree.tsv"),
             &format!("sample\tsex\tfather\tmother\tpartner\n{holder}\tmale\t\t\t\n"),
@@ -1140,10 +1197,162 @@ fn a_renamed_folder_is_held_by_its_old_and_its_new_name() {
         let mut answers = answers_of(&site, NEW);
         let file = site.get(&raw);
         assert!(file.contains(FILE_HELD), "{case}: {file}");
-        answers.push((raw, file));
+        answers.push((raw.clone(), file));
+        for p in &pages {
+            let text = site.get(p);
+            assert!(text.starts_with("HTTP/1.1 409 "), "{case} {p}: {text}");
+            assert!(text.contains(CLOSED), "{case} {p}: {text}");
+        }
+        for (what, text) in [("og mcp", asked()), ("render", made("held"))] {
+            let text = plain(&text);
+            assert!(text.contains(NOT_FINISHED), "{case} {what}: {text}");
+            answers.push((what.to_owned(), text));
+        }
         for (path, text) in answers {
             assert!(!text.contains(RANKED), "{case} {path}: {text}");
         }
+        family_of_two(&root.join("famnew"), [holder, "GUS8"], "ok");
+        open("the check has passed");
+        drop(site);
+        let _ = fs::remove_dir_all(&work);
+    }
+}
+
+/// Only the partner of A is held, by a family that does not name A. The saved
+/// summary says who the partner is, also after A's folder got a new name. The
+/// couple's own file is held with the rest, and A's ranking is not.
+#[test]
+fn the_couple_file_of_a_person_whose_partner_is_held_is_held() {
+    const NEW: &str = "ANANEW";
+    for renamed in [false, true] {
+        let (work, root) = start(&format!("partner-{renamed}"));
+        fs::remove_dir_all(root.join(FAMILY)).unwrap();
+        put(
+            root.join(format!("{A}/exomiser/{A}_exomiser_top.tsv")),
+            &ranking(RANKED),
+        );
+        publish(&work, &root, A, |_| ());
+        let name = if renamed { NEW } else { A };
+        if renamed {
+            fs::rename(root.join(A), root.join(NEW)).unwrap();
+        }
+        let site = Site::start(&work, &root);
+        let couple = format!("/runs/{name}/couple/{A}_couple_carrier.tsv");
+        let ranked = format!("/runs/{name}/exomiser/{A}_exomiser_top.tsv");
+        let results = format!("/runs/{name}/results.json");
+        let open = |when: &str| {
+            for (p, gene) in [(&couple, COUPLE), (&results, COUPLE), (&ranked, RANKED)] {
+                assert!(site.get(p).contains(gene), "{when}: {renamed} {p}");
+            }
+        };
+        open("control");
+        let other = root.join("famverde");
+        family_of_two(&other, [B, C], "mismatch");
+        let file = site.get(&couple);
+        assert!(file.starts_with("HTTP/1.1 404 "), "{renamed}: {file}");
+        assert!(file.contains(FILE_HELD) && !file.contains(COUPLE));
+        for (path, text) in answers_of(&site, name) {
+            assert!(!text.contains(COUPLE), "{renamed} {path}: {text}");
+        }
+        for p in [&ranked, &results] {
+            assert!(site.get(p).contains(RANKED), "{renamed}: the ranking {p}");
+        }
+        family_of_two(&other, [B, C], "ok");
+        open("the check has passed");
+        drop(site);
+        let _ = fs::remove_dir_all(&work);
+    }
+}
+
+/// A couple of A's has left the family, so A's couple screen is held and A's
+/// ranking is not. An entry of A's saved index that names no section can be of
+/// the couple: no address of the site gives it, nor does the command. An index
+/// that is no JSON is not given at all.
+#[test]
+fn an_index_entry_without_a_section_goes_with_a_held_couple() {
+    const OLD: &str = "GENEOLD";
+    let plant = |file: &Path| {
+        let text = fs::read_to_string(file).unwrap();
+        let mut index: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for (i, item) in [
+            serde_json::json!({"title": "x"}),
+            serde_json::json!({"title": "x", "section": ""}),
+            serde_json::json!({"title": "x", "section": "of no report"}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            index["terms"][format!("{OLD}{i}")] = serde_json::json!([item]);
+        }
+        put(file, &index.to_string());
+    };
+    for published in [false, true] {
+        let (work, root) = start(&format!("index-{published}"));
+        let dir = root.join(A);
+        put(
+            dir.join(format!("exomiser/{A}_exomiser_top.tsv")),
+            &ranking(RANKED),
+        );
+        let name = format!("{A}_search_index.json");
+        let index = dir.join(&name);
+        if published {
+            publish(&work, &root, A, |stage| plant(&stage.join(&name)));
+        } else {
+            render(&root, A, &dir, &[]);
+            plant(&index);
+        }
+        let site = Site::start(&work, &root);
+        let address = format!("/runs/{A}/{name}");
+        let snapshot = format!("/runs/{A}/snapshot.json");
+        let hits = || {
+            (0..3)
+                .filter(|i| {
+                    commands(&root, A, &format!("{OLD}{i}"))
+                        .text
+                        .contains("A HIT")
+                })
+                .count()
+        };
+        let open = |when: &str| {
+            for p in [&address, &snapshot] {
+                assert!(site.get(p).contains(OLD), "{when}: {published} {p}");
+            }
+            assert_eq!(hits(), 3, "{when}: {published}");
+        };
+        open("control");
+        let left = root.join(FAMILY).join(format!("couple_{A}_XEN7.tsv"));
+        put(&left, "x");
+        for (path, text) in answers_of(&site, A) {
+            assert!(!text.contains(OLD), "{published} {path}: {text}");
+        }
+        assert_eq!(hits(), 0, "{published}");
+        // What is not held stays: A's own ranking, and all of C.
+        for p in [&address, &snapshot] {
+            assert!(site.get(p).contains(RANKED), "{published} {p}");
+        }
+        assert!(commands(&root, A, RANKED).text.contains("A HIT"));
+        let own = format!("/runs/{C}/{C}_search_index.json");
+        assert!(site.get(&own).contains(OWN));
+        if !published {
+            let whole = fs::read_to_string(&index).unwrap();
+            let query = || {
+                let args = ["report", "index", "query", "--index"];
+                let done = Command::new(OG)
+                    .args(args)
+                    .args([path(&index), &format!("{OLD}0")])
+                    .output()
+                    .unwrap();
+                (done.status.success(), done.stdout)
+            };
+            put(&index, &whole[..whole.len() - 1]);
+            let text = site.get(&address);
+            assert!(text.starts_with("HTTP/1.1 404 "), "{text}");
+            assert!(!text.contains(OLD) && !site.get(&snapshot).contains(OLD));
+            assert_eq!(query(), (false, Vec::new()));
+            put(&index, &whole);
+        }
+        fs::remove_file(&left).unwrap();
+        open("the couple's file is gone");
         drop(site);
         let _ = fs::remove_dir_all(&work);
     }
@@ -1188,6 +1397,20 @@ fn a_saved_summary_is_rendered_without_what_is_held_now() {
     assert!(!text.contains(RANKED) && text.contains(REFUSED), "{text}");
     let text = run(&["--sample-dir", path(&copy)]);
     assert!(text.contains(RANKED), "control: no family beside the copy");
+    // A folder of all results that is not there says nothing about a family.
+    for root in [work.join("none"), saved.clone()] {
+        let (txt, json) = (out.join("no.txt"), out.join("no.json"));
+        let done = Command::new(OG)
+            .args(["report", "render", "--summary", path(&saved)])
+            .args(["--sample-dir", path(&copy), "--results-root", path(&root)])
+            .args(["-o", path(&txt), "--json", path(&json)])
+            .output()
+            .unwrap();
+        assert_eq!(done.status.code(), Some(2), "{done:?}");
+        let says = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert!(says.contains("is not a readable folder"), "{says}");
+        assert!(!txt.exists() && !json.exists());
+    }
     assert!(
         fs::read_to_string(&saved).unwrap().contains(RANKED),
         "the source is not changed"

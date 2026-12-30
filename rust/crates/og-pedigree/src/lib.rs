@@ -120,7 +120,7 @@ pub fn text_lines(path: &str) -> Result<Vec<String>, Die> {
 }
 
 /// [`text_lines`] of an open file; `path` names it in an error.
-fn lines_of(file: impl BufRead, path: &str) -> Result<Vec<String>, Die> {
+pub(crate) fn lines_of(file: impl BufRead, path: &str) -> Result<Vec<String>, Die> {
     Lines::new(file, Utf8::Strict)
         .collect::<io::Result<Vec<String>>>()
         .map_err(|e| Die::io(path, &e))

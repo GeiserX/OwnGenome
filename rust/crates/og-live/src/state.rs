@@ -1054,7 +1054,7 @@ impl Live {
             && let Some(data) = search.get_mut("data")
             && *data != Value::Null
         {
-            self.family_of_index(&run.name, data, summary);
+            self.family_of_index(&run.name, &d, publication, data, summary);
             crate::snapshot::canonical_sidecar(data);
         }
         let stamp = match (file_stamp(&d.join("summary.json")), show_secondary) {
@@ -1078,14 +1078,18 @@ impl Live {
     /// Gives a saved search index of `name` the family results of `summary`,
     /// which is without what the relationship check holds: the index can be
     /// older than the check.
-    pub(crate) fn family_of_index(&self, name: &str, index: &mut Value, summary: Option<&Value>) {
+    pub(crate) fn family_of_index(
+        &self,
+        name: &str,
+        d: &Path,
+        publication: Option<&Publication>,
+        index: &mut Value,
+        summary: Option<&Value>,
+    ) {
         let gate = crate::family::refused_families(&self.root);
-        let held = [Some(name), summary.and_then(|s| get_str(s, "sample"))]
-            .into_iter()
-            .flatten()
-            .find_map(|n| gate.sample(n));
+        let held = self.family_held(name, d, publication, &gate);
         let spans = summary.map(crate::results::closable_of).unwrap_or_default();
-        og_render::index::with_family_of(index, summary, held.is_some(), &spans);
+        og_render::index::with_family_of(index, summary, held, &spans);
     }
 
     /// The names of the person whose results are in `d`: the folder's, and
@@ -1108,10 +1112,11 @@ impl Live {
             .collect()
     }
 
-    /// Whether the relationship check holds a ranking or a couple of `name`.
+    /// Whether the relationship check holds a ranking or a couple of `name`,
+    /// also one with a partner whom only their saved summary names.
     /// Their saved report then opens only when a line in it says that it has
     /// no family result: nothing else in a page says what it shows.
-    pub(crate) fn report_held(
+    pub(crate) fn family_held(
         &self,
         name: &str,
         d: &Path,
@@ -1137,7 +1142,7 @@ impl Live {
         publication: Option<&Publication>,
     ) -> Option<&'static str> {
         let gate = crate::family::refused_families(&self.root);
-        if self.report_held(name, d, publication, &gate)
+        if self.family_held(name, d, publication, &gate)
             && runs::report_page(name, d, publication)
                 .is_some_and(|page| !og_summary::collect::family_hold::is_marked(&page))
         {

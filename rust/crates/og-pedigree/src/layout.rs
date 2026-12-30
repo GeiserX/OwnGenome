@@ -108,7 +108,8 @@ fn lines(path: &Path) -> Result<Vec<String>, String> {
 }
 
 /// The people of `members.tsv`: a row with an empty name or a name already
-/// seen is skipped; a sex other than male or female is `unknown`.
+/// seen is skipped; a sex other than male or female is `unknown`. `NA` is no
+/// relative, unless a sample of the file has that name.
 pub(crate) fn read_members_tsv(path: &Path, text: &[String]) -> Result<People, String> {
     let head = header(text.first().map_or("", String::as_str));
     if !head.iter().any(|h| h == "sample") {
@@ -117,23 +118,25 @@ pub(crate) fn read_members_tsv(path: &Path, text: &[String]) -> Result<People, S
             path.display()
         ));
     }
+    let head = &head;
+    let rows = || {
+        let lines = text.iter().skip(1);
+        lines
+            .filter(|l| !strip(l, None).is_empty() && !l.starts_with('#'))
+            .map(move |l| record(head, l))
+            .filter(|r| !crate::missing(Some(r["sample"])))
+    };
+    let samples: HashSet<&str> = rows().map(|r| strip(r["sample"], None)).collect();
     let mut out = People::new();
-    for line in text.iter().skip(1) {
-        if strip(line, None).is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let r = record(&head, line);
+    for r in rows() {
         let s = strip(r["sample"], None);
-        if blank(Some(s)) || out.contains_key(s) {
+        if out.contains_key(s) {
             continue;
         }
         let name = |k: &str| {
-            let v = r.get(k).copied();
-            if blank(v) {
-                None
-            } else {
-                v.map(|v| strip(v, None).to_owned())
-            }
+            let v = strip(r.get(k).copied().unwrap_or(""), None);
+            let named = !blank(Some(v)) || (!crate::missing(Some(v)) && samples.contains(v));
+            named.then(|| v.to_owned())
         };
         out.insert(
             s.to_owned(),
@@ -151,9 +154,9 @@ pub(crate) fn read_members_tsv(path: &Path, text: &[String]) -> Result<People, S
 
 /// The people of a pedigree file, read by step 38's own rules; any problem
 /// with the file is an error naming them all.
-fn read_pedigree_tsv(path: &Path) -> Result<People, String> {
+fn read_pedigree_tsv(path: &Path, text: &[String]) -> Result<People, String> {
     let p = path.to_string_lossy();
-    let (rows, errors) = crate::read_pedigree(&p).map_err(|d| d.lines.join("; "))?;
+    let (rows, errors) = crate::parse_pedigree(&p, text);
     if !errors.is_empty() {
         return Err(errors.join("; "));
     }
@@ -198,14 +201,17 @@ pub fn load(path: &Path) -> Result<(People, PathBuf), String> {
             path.display()
         ));
     }
-    let text = lines(path)?;
+    Ok((people_of(path, &lines(path)?)?, path.to_path_buf()))
+}
+
+/// [`load`] of a file that is read already; `path` names it in an error.
+pub(crate) fn people_of(path: &Path, text: &[String]) -> Result<People, String> {
     let head = header(text.first().map_or("", String::as_str));
-    let people = if head.iter().any(|h| h == "sequenced") {
-        read_members_tsv(path, &text)?
+    if head.iter().any(|h| h == "sequenced") {
+        read_members_tsv(path, text)
     } else {
-        read_pedigree_tsv(path)?
-    };
-    Ok((people, path.to_path_buf()))
+        read_pedigree_tsv(path, text)
+    }
 }
 
 /// The pairs drawn joined: partners, and the two parents of a child, in

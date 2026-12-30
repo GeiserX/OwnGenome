@@ -278,6 +278,17 @@ fn render(
         );
         return 2;
     }
+    // One that is not there would have no family in it, and hold nothing.
+    if let Some(root) = a.results_root.as_deref()
+        && std::fs::read_dir(root).is_err()
+    {
+        let _ = writeln!(
+            err,
+            "og report render: --results-root '{root}' is not a readable folder; give the folder of \
+             all results"
+        );
+        return 2;
+    }
     let (path, body) = match &a.summary {
         Some(p) => (
             p.clone(),

@@ -81,23 +81,94 @@ struct Family {
     unnamed: bool,
     passed: bool,
     /// The `<a>_<b>` of each `couple_<a>_<b>` file. A name can hold a `_`
-    /// too, so both readings of such a file count.
+    /// too, so every reading of such a file counts.
     pairs: BTreeSet<String>,
-    /// Those of a passed folder that no two people of its check or of its
-    /// pedigree explain: the pair has left the family.
-    old: BTreeSet<String>,
+    /// The couples of a passed folder's files ([`couple_of_file`], else every
+    /// reading of the name) who are not both in its check or both in its
+    /// pedigree: they have left the family.
+    old: BTreeSet<(String, String)>,
+    /// What all this rests on, so that a run in the place of another one is a
+    /// change, also with the same people and the same answer.
+    files: Files,
 }
 
 impl Family {
     fn names(&self, person: &str) -> bool {
-        self.people.contains(person) || self.pairs.iter().any(|p| partner_in(p, person).is_some())
+        self.people.contains(person)
+            || self
+                .pairs
+                .iter()
+                .any(|p| partners_in(p, person).next().is_some())
     }
 }
 
-/// The other half of the pair `<a>_<b>` when `person` is one of the two.
-fn partner_in<'a>(pair: &'a str, person: &str) -> Option<&'a str> {
-    let first = pair.strip_prefix(person).and_then(|p| p.strip_prefix('_'));
-    first.or_else(|| pair.strip_suffix(person)?.strip_suffix('_'))
+/// Who the other one of the pair `<a>_<b>` can be when `person` is one of the two.
+fn partners_in<'a>(pair: &'a str, person: &str) -> impl Iterator<Item = &'a str> {
+    let second = pair.strip_prefix(person).and_then(|p| p.strip_prefix('_'));
+    let first = pair.strip_suffix(person).and_then(|p| p.strip_suffix('_'));
+    second.into_iter().chain(first).filter(|p| !p.is_empty())
+}
+
+/// Every way to read `<a>_<b>` as two names.
+fn readings(pair: &str) -> Vec<(String, String)> {
+    pair.match_indices('_')
+        .map(|(i, _)| (pair[..i].to_owned(), pair[i + 1..].to_owned()))
+        .filter(|(a, b)| !a.is_empty() && !b.is_empty())
+        .collect()
+}
+
+/// The two people of the file `name` (`couple_<a>_<b>.tsv` or `.md`) in
+/// `dir`. A name that reads in more than one way does not say it. Then the
+/// report's heading does, and so do the table's rows; a table without a row is
+/// of the report beside it. `None` when nothing says it.
+pub fn couple_of_file(dir: &Path, name: &str) -> Option<(String, String)> {
+    let base = name.strip_prefix("couple_")?;
+    let (pair, table) = match base.strip_suffix(".tsv") {
+        Some(pair) => (pair, true),
+        None => (base.strip_suffix(".md")?, false),
+    };
+    let mut ways = readings(pair);
+    if ways.len() < 2 {
+        return ways.pop();
+    }
+    let text = |end: &str| fs::read_to_string(dir.join(format!("couple_{pair}{end}"))).ok();
+    let mut said = BTreeSet::new();
+    if table {
+        said = table_couples(&text(".tsv")?)?;
+    }
+    if said.is_empty() {
+        let text = text(".md")?;
+        let heading = text
+            .lines()
+            .next()?
+            .strip_prefix("# Couple carrier screen: ")?;
+        let (a, b) = heading.split_once(" and ")?;
+        said.insert((a.to_owned(), b.to_owned()));
+    }
+    ways.retain(|(a, b)| {
+        said.contains(&(a.clone(), b.clone())) || said.contains(&(b.clone(), a.clone()))
+    });
+    // One table is of one couple.
+    if said.len() == 1 { ways.pop() } else { None }
+}
+
+/// The couples that the rows of a couple's table name; `None` when it is not
+/// such a table.
+pub fn table_couples(text: &str) -> Option<BTreeSet<(String, String)>> {
+    let mut lines = text.lines();
+    let head = header(lines.next()?);
+    if !["partner_a", "partner_b"]
+        .iter()
+        .all(|k| head.iter().any(|h| h == k))
+    {
+        return None;
+    }
+    let rows = lines.filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+    let named = rows.map(|l| {
+        let r = record(&head, l);
+        (r["partner_a"].to_owned(), r["partner_b"].to_owned())
+    });
+    Some(named.collect())
 }
 
 /// Which results under one results folder are held. It is read once, so all
@@ -105,8 +176,8 @@ fn partner_in<'a>(pair: &'a str, person: &str) -> Option<&'a str> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gate {
     root: PathBuf,
-    /// A folder cannot be read: any family can be in it.
-    closed: bool,
+    /// The folders that cannot be read: any family can be in one.
+    closed: Vec<PathBuf>,
     families: Vec<Family>,
 }
 
@@ -127,7 +198,7 @@ impl Gate {
         tell(root, &closed);
         Gate {
             root: root.to_owned(),
-            closed: !closed.is_empty(),
+            closed,
             families,
         }
     }
@@ -145,15 +216,14 @@ impl Gate {
 
     /// The one that holds everything, for files that keep changing.
     pub fn shut(&self) -> Gate {
-        Gate {
-            closed: true,
-            ..self.clone()
-        }
+        let mut gate = self.clone();
+        gate.closed.push(self.root.clone());
+        gate
     }
 
     /// Whether anything is held.
     pub fn holds_any(&self) -> bool {
-        self.closed
+        !self.closed.is_empty()
             || self
                 .families
                 .iter()
@@ -167,7 +237,7 @@ impl Gate {
 
     fn everyone(&self) -> Option<Why> {
         let unnamed = self.families.iter().filter(|f| f.unnamed);
-        let closed = self.closed.then_some(Why::NotFinished);
+        let closed = (!self.closed.is_empty()).then_some(Why::NotFinished);
         unnamed.filter_map(|f| f.held).chain(closed).min()
     }
 
@@ -184,7 +254,7 @@ impl Gate {
         let shared = self.families.iter().filter(|f| f.names(person));
         shared
             .flat_map(|f| {
-                let partners = f.pairs.iter().filter_map(|p| partner_in(p, person));
+                let partners = f.pairs.iter().flat_map(|p| partners_in(p, person));
                 f.people.iter().map(String::as_str).chain(partners)
             })
             .filter_map(|p| self.person(p))
@@ -196,9 +266,9 @@ impl Gate {
     /// no partner (`None`).
     pub fn couple(&self, a: &str, b: Option<&str>) -> Option<Why> {
         let old = |f: &Family| {
-            f.old.iter().any(|pair| match b {
-                Some(b) => partner_in(pair, a) == Some(b) || partner_in(pair, b) == Some(a),
-                None => partner_in(pair, a).is_some(),
+            f.old.iter().any(|(x, y)| match b {
+                Some(b) => (x == a && y == b) || (x == b && y == a),
+                None => x == a || y == a,
             })
         };
         let left = self.families.iter().any(old).then_some(Why::Left);
@@ -214,10 +284,9 @@ impl Gate {
 fn folders(root: &Path, closed: &mut Vec<PathBuf>) -> Vec<(String, PathBuf)> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(e) => {
-            if !absent(&e) {
-                closed.push(root.to_owned());
-            }
+        // Also one that is not there: that is no word that there is no family.
+        Err(_) => {
+            closed.push(root.to_owned());
             return Vec::new();
         }
     };
@@ -268,25 +337,24 @@ fn family(dir: &Path) -> io::Result<Option<Family>> {
         Err(e) if absent(&e) => return Ok(None),
         Err(e) => return Err(e),
     };
-    let mut pairs = BTreeSet::new();
+    let (mut pairs, mut couple_files) = (BTreeSet::new(), Vec::new());
     for entry in entries {
         let name = entry?.file_name();
-        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix("couple_")) else {
+        let Some(name) = name.to_str() else { continue };
+        let Some(rest) = name.strip_prefix("couple_") else {
             continue;
         };
         if let Some(pair) = rest.strip_suffix(".tsv").or(rest.strip_suffix(".md")) {
             pairs.insert(pair.to_owned());
+            couple_files.push((name.to_owned(), pair.to_owned()));
         }
     }
     let files = Files::of(dir)?;
     let answer = files.answer(dir);
     let members = files.members.bytes().and_then(members);
-    let pedigree = match files.pedigree {
-        Got::Absent => None,
-        _ => layout::load(&dir.join(PEDIGREE)).ok().map(|(p, _)| p),
-    };
+    let pedigree = files.pedigree.bytes().and_then(pedigree);
     let (mut checked, mut declared) = (names(members.as_ref()), names(pedigree.as_ref()));
-    // The layout reads `NA` as no name; a sample can have it.
+    // A list that is not whole names people too.
     checked.extend(named_in(&files.members, &["sample"]));
     declared.extend(named_in(&files.pedigree, &["sample"]));
     let mut people = &checked | &declared;
@@ -300,25 +368,30 @@ fn family(dir: &Path) -> io::Result<Option<Family>> {
     }
     let held = answer.held();
     let passed = matches!(answer, Answer::Passed | Answer::PassedUnmarked);
-    let together = |pair: &String, list: &BTreeSet<String>| {
-        list.iter()
-            .any(|a| partner_in(pair, a).is_some_and(|b| list.contains(b)))
-    };
-    let old = pairs
-        .iter()
-        .filter(|p| passed && !together(p, &checked) && !together(p, &declared))
-        .cloned()
-        .collect();
+    let mut old = BTreeSet::new();
+    if passed {
+        for (name, pair) in couple_files {
+            let couples = couple_of_file(dir, &name).map_or_else(|| readings(&pair), |c| vec![c]);
+            old.extend(couples.into_iter().filter(|(a, b)| {
+                ![&checked, &declared]
+                    .iter()
+                    .any(|list| list.contains(a) && list.contains(b))
+            }));
+        }
+    }
+    // A list without a person says as little as none.
+    let lists = |p: &Option<People>| p.as_ref().is_some_and(|p| !p.is_empty());
     if answer == Answer::NeverChecked && people.is_empty() {
         return Ok(None);
     }
     Ok(Some(Family {
         held,
-        unnamed: held.is_some() && members.is_none() && pedigree.is_none(),
+        unnamed: held.is_some() && !lists(&members) && !lists(&pedigree),
         passed,
         people,
         pairs,
         old,
+        files,
     }))
 }
 
@@ -351,6 +424,7 @@ fn named_in(got: &Got, columns: &[&str]) -> Vec<String> {
 
 /// A file of a family's folder, read once. A link is followed: Nextflow can
 /// publish links, and here a file only decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Got {
     Absent,
     /// There, and not to be read.
@@ -376,6 +450,7 @@ impl Got {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Files {
     members: Got,
     pedigree: Got,
@@ -482,6 +557,12 @@ fn members(bytes: &[u8]) -> Option<People> {
     layout::read_members_tsv(Path::new(MEMBERS), &lines).ok()
 }
 
+/// The people of a `pedigree.tsv`.
+fn pedigree(bytes: &[u8]) -> Option<People> {
+    let lines = crate::lines_of(bytes, PEDIGREE).ok()?;
+    layout::people_of(Path::new(PEDIGREE), &lines).ok()
+}
+
 /// The sequenced people of a whole `members.tsv`, by the writer's own cells:
 /// `NA` is a name there.
 struct Sequenced {
@@ -494,7 +575,7 @@ fn sequenced(bytes: &[u8]) -> Option<Sequenced> {
     let mut lines = text.lines();
     let head = header(lines.next()?);
     let has = |k: &str| head.iter().filter(|h| *h == k).count() == 1;
-    if !has("sample") || !has("sequenced") {
+    if !has("sample") || !has("sequenced") || !unique(&head) {
         return None;
     }
     let (mut seen, mut names) = (BTreeSet::new(), BTreeSet::new());
@@ -507,14 +588,23 @@ fn sequenced(bytes: &[u8]) -> Option<Sequenced> {
         {
             return None;
         }
-        if r["sequenced"] == "yes" {
-            names.insert(name.to_owned());
+        match r["sequenced"] {
+            "yes" => {
+                names.insert(name.to_owned());
+            }
+            "no" => {}
+            // A cell that is cut would leave this person out of the check.
+            _ => return None,
         }
     }
     Some(Sequenced {
         names,
         marked: has(run_mark::COLUMN),
     })
+}
+
+fn unique(head: &[String]) -> bool {
+    head.iter().collect::<BTreeSet<_>>().len() == head.len()
 }
 
 /// A whole table of the check.
@@ -537,7 +627,7 @@ fn table(got: &Got, people: &[&str]) -> Option<Table> {
     if !people.iter().all(|k| has(k))
         || !has("verdict")
         || !(marked || has("reason"))
-        || head.iter().collect::<BTreeSet<_>>().len() != head.len()
+        || !unique(&head)
     {
         return None;
     }
