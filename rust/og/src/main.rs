@@ -64,6 +64,7 @@ Pipeline helpers (the steps run these):
   og map svg [args]
   og setup install [FLAG] <genome_dir>
                        install OwnGenome's reference data and tools
+  og setup realign route DIR SAMPLE | og setup realign trimmed DIR RAW_PAIRS
   og setup ported FLAG | og setup flags [--long]
   og setup fetch URL DEST [KIND VALUE] | --source ID [--part P] | --get URL OUT
   og setup source ID [--part P] path|url|check|value|bytes
@@ -306,6 +307,12 @@ fn help(raw: &mut [String]) -> Option<ExitCode> {
         }
         return None;
     }
+    print!("{}", help_text(tool, verb)?);
+    Some(ExitCode::SUCCESS)
+}
+
+/// The usage lines of TOOL, or only those of its VERB when it has some.
+fn help_text(tool: &str, verb: Option<&str>) -> Option<String> {
     let usage = usage();
     let lines: Vec<(&str, Vec<&str>)> = usage
         .lines()
@@ -345,8 +352,7 @@ fn help(raw: &mut [String]) -> Option<ExitCode> {
         text.push('\n');
         text.push_str(&no_bam_note(TARGET));
     }
-    print!("{text}");
-    Some(ExitCode::SUCCESS)
+    Some(text)
 }
 
 /// argparse's way to refuse a command line: usage and the error on stderr, exit 2.
@@ -851,6 +857,15 @@ mod tests {
         ));
         // A build with BAM shows the usage as it is.
         assert_eq!(mark_bam(USAGE, true, "x86_64-unknown-linux-musl"), USAGE);
+    }
+
+    #[test]
+    fn setup_realign_help_shows_only_its_own_syntax() {
+        let text = help_text("setup", Some("realign")).unwrap();
+        assert_eq!(
+            text,
+            "usage: og setup realign route DIR SAMPLE | og setup realign trimmed DIR RAW_PAIRS\n"
+        );
     }
 
     #[test]

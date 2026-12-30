@@ -332,10 +332,7 @@ scripts/owngenome-lookup.sh	main	ot	if [ -s "$ANN30" ] && { [ ! -s "$ANN13" ] ||
 scripts/owngenome-view.sh	main	contract-read:04	SV_VCF=${SV_VCF:-$(first_file "${S}/manta/results/variants/diploidSV.vcf.gz" \
 scripts/owngenome-view.sh	main	contract-read:22	"${S}/sv_merged/${SAMPLE}_sv_consensus.vcf.gz" || true)}
 scripts/run-all.sh	arg	index-guard	[ ! -e "${f}.tbi" ] || SCORES+=("--${s#*:}" "$f" "--${s#*:}_index" "${f}.tbi")
-scripts/run-all.sh	arg	index-guard	elif [ -f "$B" ] && [ -f "${B}.bai" ]; then first=",,${B},${B}.bai,,"
-scripts/run-all.sh	arg	index-guard	elif [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,,,${V},${V}.tbi"; fi
 scripts/run-all.sh	arg	index-guard	f="${A}/${s%%:*}"; [ -e "${f}.tbi" ] || f=${f/.raw./.masked.}
-scripts/run-all.sh	arg	index-guard	if [ -f "$B" ] && [ -f "${B}.bai" ] && [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,${B},${B}.bai,${V},${V}.tbi"
 scripts/run-all.sh	arg	input-stamp	st=$(input_stamp "$f") || return 1
 scripts/run-all.sh	family_steps	contract-read:03	for f in "$G"/*/vcf/*.g.vcf.gz; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/vcf/${m}.g.vcf.gz" ] || [ ! -f "${f}.tbi" ] || [ ! -s "${f}.pair.tsv" ] || HG+=("$m"); done
 scripts/run-all.sh	family_steps	contract-read:06	for f in "$G"/*/clinvar/*_clinvar_hits.vcf; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/clinvar/${m}_clinvar_hits.vcf" ] || [ ! -f "$f" ] || HC+=("$m"); done
