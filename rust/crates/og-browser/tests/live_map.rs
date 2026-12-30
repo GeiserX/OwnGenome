@@ -332,10 +332,14 @@ impl Demo {
         self.b.call(method, loads(params).unwrap()).unwrap()
     }
 
+    /// A phone-sized page is laid out as on a phone: its scroll bar takes no width from the text.
     fn viewport(&mut self, w: u32, h: u32, scale: u32) {
+        let mobile = w < 900;
         self.call(
             "Emulation.setDeviceMetricsOverride",
-            &format!(r#"{{"width":{w},"height":{h},"deviceScaleFactor":{scale},"mobile":false}}"#),
+            &format!(
+                r#"{{"width":{w},"height":{h},"deviceScaleFactor":{scale},"mobile":{mobile}}}"#
+            ),
         );
     }
 
@@ -1371,10 +1375,11 @@ impl Demo {
         bad
     }
 
+    /// Against the page's own width: on a phone window.innerWidth grows with content that is too wide.
     fn too_wide(&mut self) -> String {
         st(&self.ev(
-            "document.documentElement.scrollWidth > window.innerWidth ? \
-                     document.documentElement.scrollWidth + ' > ' + window.innerWidth : ''",
+            "document.documentElement.scrollWidth > document.documentElement.clientWidth ? \
+                     document.documentElement.scrollWidth + ' > ' + document.documentElement.clientWidth : ''",
         ))
     }
 }
