@@ -51,6 +51,7 @@ Two more files, when present:
 - **When the step fails while it makes the reports,** nothing changes. All files of before stay, they still belong together, and the script ends with an error.
 - **When the step is cut short while it puts the new files in place,** for example by a power loss, a report can be missing. An old report never stays beside a new summary. Run either script again: it writes both reports.
 - **When a run of the same sample starts meanwhile,** the script saves nothing, says so and ends with an error. Run it again after that run.
+- **When the family's relationship check (step 38) starts or refuses the family meanwhile,** the script makes the reports again without the couple screen and the ranking of step 48, and saves those. [Whose results are hidden](multi-sample.md#outputs) says when that is.
 
 A `run-all.sh` run calls both scripts, so it reads the results twice. [The report step](hardware-requirements.md#the-report-step) has the measured time.
 

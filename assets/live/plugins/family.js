@@ -81,7 +81,7 @@
     f.couples.forEach(function (c) {
       var p = el('p', { 'data-couple': c.a + ' ' + c.b });
       if (c.held) {
-        p.textContent = c.a + ' and ' + c.b + ': not shown, because the relationship check refused this family.';
+        p.textContent = c.held_text || c.a + ' and ' + c.b + ': the carrier screen is not shown, because of the relationship check (step 38).';
       } else if (!c.screened) {
         p.textContent = c.a + ' and ' + c.b + ': not screened yet (step 39).';
       } else {

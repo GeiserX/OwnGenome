@@ -2316,6 +2316,9 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         } else {
             let mut root =
                 og_summary::callability::load_summary(&text).map_err(|e| e.to_string())?;
+            if args.summary != "-" {
+                og_summary::collect::family_hold::hold_file(args.summary.as_ref(), &mut root);
+            }
             if hide_secondary {
                 og_summary::collect::group_c::prune_saved_annotsv(&mut root);
             }

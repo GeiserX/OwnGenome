@@ -324,6 +324,10 @@ pub(super) fn collect_folder(input: &Input, folder: Folder) -> Result<Value, Str
         m.insert("scope".into(), scope);
     }
     let dir = Path::new(&input.sample_dir);
+    super::family_hold::hold_in(dir, &mut v);
+    let Value::Object(m) = &mut v else {
+        return Err("internal error: the summary is not an object".into());
+    };
     if let Some(r) = delta::read_recheck_where(&dir.join("recheck/state.json"), |path| {
         folder.index.allows(path)
     }) {

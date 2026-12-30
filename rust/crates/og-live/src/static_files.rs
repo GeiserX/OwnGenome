@@ -102,23 +102,18 @@ pub fn plugin_tags(assets: &Path) -> String {
 /// The page of run `name`: `family.html` for a family (when the assets have
 /// it), else `index.html`, filled in for the live site.
 pub fn run_page(assets: &Path, name: &str, family: bool) -> std::io::Result<String> {
-    run_page_with_report(assets, name, family, false)
+    run_page_with_report(assets, name, family, None)
 }
 
 pub(crate) fn run_page_with_report(
     assets: &Path,
     name: &str,
     family: bool,
-    report_pending: bool,
+    report_pending: Option<&str>,
 ) -> std::io::Result<String> {
-    let pending = if report_pending {
-        format!(
-            "<span class=\"note-stale\" role=\"status\" data-report-pending>{}</span>",
-            og_summary::secondary_findings::REPORT_PENDING
-        )
-    } else {
-        String::new()
-    };
+    let pending = report_pending.map_or_else(String::new, |why| {
+        format!("<span class=\"note-stale\" role=\"status\" data-report-pending>{why}</span>")
+    });
     let fam = assets.join("family.html");
     let page = if family && fam.is_file() {
         fs::read_to_string(fam)?
@@ -132,7 +127,11 @@ pub(crate) fn run_page_with_report(
         .replace("{{plugins}}", &plugin_tags(assets))
         .replace(
             "{{report_link_attrs}}",
-            if report_pending { " hidden" } else { "" },
+            if report_pending.is_some() {
+                " hidden"
+            } else {
+                ""
+            },
         )
         .replace("{{report_pending}}", &pending))
 }

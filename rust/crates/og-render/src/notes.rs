@@ -645,9 +645,10 @@ pub fn section_notes(sid: &str) -> &'static [&'static str] {
 /// earlier run, in whole or in part, unreadable or failed; `""` for the others. A note that says
 /// itself why the result is not shown (a refused family) gets no lead.
 pub fn stale_note(sec: &Section<'_>) -> Result<String, Malformed> {
+    use og_summary::collect::family_hold::is_note as is_family_note;
     let lead = match sec.state {
         State::Stale => "STALE: ",
-        State::Unreadable if matches!(sec.note, pycompat::json::Value::Str(n) if n.starts_with("not shown: ")) => {
+        State::Unreadable if matches!(sec.note, pycompat::json::Value::Str(n) if n.starts_with("not shown: ") || is_family_note(n)) => {
             ""
         }
         State::Unreadable => "could not be read: ",

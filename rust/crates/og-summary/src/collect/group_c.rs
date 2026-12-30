@@ -154,48 +154,13 @@ impl Ctx<'_> {
 
     /// A section without its file: not there, or set aside as `KIND.refused-family/NAME`
     /// because the relationship check refused the family (`family_results_aside` of
-    /// scripts/lib/family-check.sh). NAME is a pattern.
+    /// scripts/lib/family-check.sh). NAME is a pattern. A result that is still in its place
+    /// goes later, when a check holds it ([`super::family_hold`]).
     pub fn refused_family(&self, kind: &str, name: &str) -> Out {
         match self.find1(format!("{kind}.refused-family/{name}")) {
-            Some(_) => Err(super::REFUSED_FAMILY.to_owned()),
+            Some(_) => Err(super::family_hold::SET_ASIDE.to_owned()),
             None => Ok(None),
         }
-    }
-
-    /// The same for a result that is still in its place: the Nextflow pipeline
-    /// moves none, and step 39 run by hand after a refusal writes a new one.
-    /// An error when a family folder beside the sample's holds all `people`
-    /// and its check refused them. Another family that accepts them does not
-    /// change that; the live site has the same rule.
-    pub fn not_refused(&self, people: &[String]) -> Result<(), String> {
-        self.no_refused_family(|family| people.iter().all(|p| family.contains_key(p)))
-    }
-
-    /// The same for a couple table with no finding, which names no partner:
-    /// an error when the pedigree of a refused family gives the sample one.
-    pub fn partner_not_refused(&self) -> Result<(), String> {
-        self.no_refused_family(|family| og_pedigree::layout::has_partner(family, self.sample))
-    }
-
-    fn no_refused_family(
-        &self,
-        concerns: impl Fn(&og_pedigree::layout::People) -> bool,
-    ) -> Result<(), String> {
-        let folder = std::path::absolute(self.dir).ok();
-        let Some(folders) = folder
-            .as_deref()
-            .and_then(std::path::Path::parent)
-            .and_then(|root| std::fs::read_dir(root).ok())
-        else {
-            return Ok(());
-        };
-        let refused = |d: &std::path::Path| {
-            og_pedigree::run_mark::refused_people(d).is_some_and(|family| concerns(&family))
-        };
-        if folders.flatten().any(|e| refused(&e.path())) {
-            return Err(super::REFUSED_FAMILY.to_owned());
-        }
-        Ok(())
     }
 
     /// A table of the `bin/` folder ([`util::default_tables`]).

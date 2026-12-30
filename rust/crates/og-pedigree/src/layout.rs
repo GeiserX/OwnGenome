@@ -109,7 +109,7 @@ fn lines(path: &Path) -> Result<Vec<String>, String> {
 
 /// The people of `members.tsv`: a row with an empty name or a name already
 /// seen is skipped; a sex other than male or female is `unknown`.
-fn read_members_tsv(path: &Path, text: &[String]) -> Result<People, String> {
+pub(crate) fn read_members_tsv(path: &Path, text: &[String]) -> Result<People, String> {
     let head = header(text.first().map_or("", String::as_str));
     if !head.iter().any(|h| h == "sample") {
         return Err(format!(
@@ -206,14 +206,6 @@ pub fn load(path: &Path) -> Result<(People, PathBuf), String> {
         read_pedigree_tsv(path)?
     };
     Ok((people, path.to_path_buf()))
-}
-
-/// Whether the pedigree names a partner of `sample`, on either one's row.
-pub fn has_partner(people: &People, sample: &str) -> bool {
-    people.get(sample).is_some_and(|m| m.partner.is_some())
-        || people
-            .values()
-            .any(|m| m.partner.as_deref() == Some(sample))
 }
 
 /// The pairs drawn joined: partners, and the two parents of a child, in

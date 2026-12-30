@@ -23,7 +23,7 @@
     whose DNA shows another sex, or no 46,XX or 46,XY, gets no X-linked
     transmission line. Partners the pedigree declares related, or whom
     somalier measures third degree or closer (FAMILY_CHECK's
-    relationships.tsv, with the members.tsv of the same run), get a note: a
+    relationships.tsv, when its check is whole and passed), get a note: a
     shared ancestor raises the chance of a recessive condition this screen
     may not see. It writes couple_<a>_<b>.tsv and .md, published
     under the family's folder, <outdir>/<family>/ (--family_name, default family/), and one copy of the table per partner,
@@ -80,8 +80,8 @@ process COUPLE_CARRIER {
     val(ids)             // the family members' samplesheet ids, sorted
     val(sexes)           // each id's samplesheet sex ('' when the row gives none), in the same order
     path(outputs, stageAs: 'in/*')
-    path(relationships)  // FAMILY_CHECK's relationships.tsv, or []
-    path(members)        // the members.tsv of the same run (FAMILY_PREPARE), or []
+    path(check, stageAs: 'check/*')                 // FAMILY_CHECK's relationships.tsv and sex_check.tsv, or []
+    path(members, stageAs: 'check/members.tsv')     // the members.tsv of the same run (FAMILY_PREPARE), or []
     path(genes, stageAs: 'carrier_genes.tsv')
     path(exons)          // GENCODE exons BED, or [] without --gencode_exons
     path(benign_sv)      // AnnotSV's benign_Loss_SV_GRCh38.sorted.bed, or [] without --annotsv_annotations
@@ -111,8 +111,8 @@ process COUPLE_CARRIER {
     def sx = [ids, sexes].transpose().findAll { p -> p[1] }.collect { p -> "--declared-sex ${p[0]}=${p[1]}" }.join(' ')
     def ex = exons ? "--exons ${exons}" : ''
     def bn = benign_sv ? "--benign-sv ${benign_sv}" : ''
-    // The two files are of one run: without either, the report says not measured
-    def rel = relationships && members ? "--relationships ${relationships} --members ${members}" : ''
+    // Without them the report says not measured
+    def rel = check && members ? '--family-dir check' : ''
     """
     og couple screen --pedigree pedigree.tsv --genes carrier_genes.tsv --par-bed ${par_bed} \\
         ${args} ${ex} ${bn} ${sx} ${rel} --out-dir .
