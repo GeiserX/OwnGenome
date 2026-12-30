@@ -35,4 +35,116 @@ if [ "${1:-}" = run ] && [ "${FAKE_NEXTFLOW_RC:-0}" -eq 0 ] && [ -z "${FAKE_NEXT
           n = split("ALIGNMENT_PRECHECK,CRAM_TO_BAM,GVCF_PRECHECK", p, ","); for (i = 1; i <= n; i++) print p[i], 0, 0, 0, 0, 0 }' \
     "$(dirname "$0")/../../../assets/steps.tsv" > process_status.tsv
 fi
+# Opt in only for tests of the launcher's handoff. Ordinary placeholder
+# rows intentionally produce exactly the old log and table.
+if [[ ${1:-} == run && -n ${FAKE_ALIGNMENT_ROUTE:-} ]]; then
+  set -e
+  route=$FAKE_ALIGNMENT_ROUTE
+  run=${OWNGENOME_RUN_ID:?}
+  sample=$(awk -F, 'NR==2 {print $1}' samplesheet.csv)
+  out=${GENOME_DIR:?} work=$PWD/work
+  while (( $# )); do
+    case "$1" in --outdir) out=$2 ;; --outdir=*) out=${1#*=} ;; -w) work=$2 ;; esac
+    shift
+  done
+  key=- gen=- bam=- bai=- bh=- ih=- groups=0
+  tasks=(ALIGNMENT_PRECHECK)
+  case "$route" in
+    pending|bam) ;;
+    private|cram)
+      root=$work
+      sub=ab/012345678901234567890123456789
+      if [ "$route" = private ]; then
+        tasks+=(PRIVATE_BAI); bam=$sub/private/${sample}_sorted.bam
+      else
+        tasks+=(CRAM_TO_BAM); bam=$sub/${sample}_from_cram.bam
+      fi ;;
+    hit|miss)
+      root=$out/$sample
+      key=$(printf '%064d' 1) gen=g.12345678
+      bam=aligned/realigned/$key/$gen/${sample}_sorted.bam
+      tasks+=(VERIFY_REALIGN)
+      if [ "$route" = miss ]; then
+        groups=1
+        tasks+=(RECOVER_READS REALIGN_RG FINALIZE_REALIGN PUBLISH_REALIGN)
+      fi
+      # shellcheck source=../../../tests/fake-docker/variant-pair-fixture.bash
+      . "${REPO_ROOT:?}/tests/fake-docker/variant-pair-fixture.bash"
+      seed_fixture_pair "$out" "$sample" ;;
+    *) exit 2 ;;
+  esac
+  if [ "$bam" != - ]; then
+    bai=$bam.bai
+    mkdir -p "$root/${bam%/*}"
+    printf 'verified\n' > "$root/$bam"
+    printf 'index\n' > "$root/$bai"
+    bh=$(shasum -a 256 "$root/$bam" | cut -d' ' -f1)
+    ih=$(shasum -a 256 "$root/$bai" | cut -d' ' -f1)
+    if [[ $route == hit || $route == miss ]]; then
+      src_align=$(awk -F, 'NR==1 { for (i=1; i<=NF; i++) c[$i]=i; next } NR==2 { print (c["bam"] && $(c["bam"]) != "" ? $(c["bam"]) : (c["cram"] ? $(c["cram"]) : "")) }' samplesheet.csv)
+      src_sha=$([ -n "$src_align" ] && [ -f "$src_align" ] && shasum -a 256 "$src_align" | cut -d' ' -f1 || printf '%064d' 0)
+      {
+        printf 'v1\t%s\t%s\t%s\t%s\t%s\n' "$key" "$gen" "$bh" "$ih" "$src_sha"
+        for cf in "${sample}.vcf.gz" "${sample}.vcf.gz.tbi" "${sample}.g.vcf.gz" "${sample}.g.vcf.gz.tbi" "${sample}.g.vcf.gz.pair.tsv"; do
+          printf '%s\t%s\n' "$cf" "$(shasum -a 256 "$root/vcf/$cf" | cut -d' ' -f1)"
+        done
+      } > "$root/aligned/realigned/$key/.calls-$gen.tsv"
+      if [ -n "${FAKE_SWAP_CALLS_AFTER_RECEIPT:-}" ]; then
+        # Replace all five published call files with a different valid pair after the receipt was written.
+        {
+          fixture_vcf_header "$sample"
+          printf 'chr1\t3\t.\tC\tT\t.\tPASS\t.\tGT\t0/1\n'
+        } | gzip -nc > "$root/vcf/${sample}.vcf.gz"
+        {
+          fixture_vcf_header "$sample"
+          printf 'chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=1\tGT\t0/0\n'
+          printf 'chr1\t3\t.\tC\tT,<NON_REF>\t.\tPASS\t.\tGT\t0/1\n'
+        } | gzip -nc > "$root/vcf/${sample}.g.vcf.gz"
+        printf 'swapped VCF index for %s\n' "$sample" > "$root/vcf/${sample}.vcf.gz.tbi"
+        printf 'swapped gVCF index for %s\n' "$sample" > "$root/vcf/${sample}.g.vcf.gz.tbi"
+        record_fixture_pair "$root/vcf/${sample}.vcf.gz" "$root/vcf/${sample}.g.vcf.gz"
+      fi
+      if [ -n "${FAKE_TRUNCATE_RECEIPT:-}" ]; then
+        head -n 1 "$root/aligned/realigned/$key/.calls-$gen.tsv" > "$root/aligned/realigned/$key/.calls-$gen.tsv.trunc"
+        mv -f "$root/aligned/realigned/$key/.calls-$gen.tsv.trunc" "$root/aligned/realigned/$key/.calls-$gen.tsv"
+      fi
+      if [ -n "${FAKE_CORRUPT_RECEIPT_NUL:-}" ]; then
+        rf=$root/aligned/realigned/$key/.calls-$gen.tsv
+        { head -n 1 "$rf"; tail -n +2 "$rf" | { IFS= read -r l1; printf '%s\000%s\n' "${l1:0:${#l1}-4}" "${l1:${#l1}-4}"; cat; }; } > "$rf.nul"
+        mv -f "$rf.nul" "$rf"
+      fi
+      if [ -n "${FAKE_CORRUPT_RECEIPT_NOLF:-}" ]; then
+        rf=$root/aligned/realigned/$key/.calls-$gen.tsv
+        sz=$(wc -c < "$rf" | tr -d ' ')
+        head -c $((sz - 1)) "$rf" > "$rf.nolf"
+        mv -f "$rf.nolf" "$rf"
+      fi
+      if [ -n "${FAKE_MUTATE_CAPTURE_BED_MIDRUN:-}" ] && [ -f "$FAKE_MUTATE_CAPTURE_BED_MIDRUN" ]; then
+        printf 'chr1\t100\t999\n' > "$FAKE_MUTATE_CAPTURE_BED_MIDRUN"
+      fi
+      if [ -n "${FAKE_MUTATE_SOURCE_MIDRUN:-}" ] && [ -n "$src_align" ] && [ -f "$src_align" ]; then
+        orig_byte=$(dd if="$src_align" bs=1 skip=1100000 count=1 status=none | od -An -tu1 | tr -d ' \n')
+        if [ "${orig_byte:-0}" -eq 88 ]; then repl_byte=Y; else repl_byte=X; fi
+        printf '%s' "$repl_byte" | dd of="$src_align" bs=1 seek=1100000 count=1 conv=notrunc status=none
+      fi
+    fi
+  fi
+  case "${FAKE_ROUTE_ERROR:-}" in
+    stale) run=old ;;
+    corrupt) echo changed >> "$root/$bam" ;;
+    escape) bam=../vendor.bam bai=../vendor.bam.bai ;;
+    shard) groups=2 ;;
+  esac
+  printf 'run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups\n' > alignment-route.tsv
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$run" "$sample" "$route" "$key" "$gen" "$bam" "$bai" "$bh" "$ih" "$groups" >> alignment-route.tsv
+  if [ -f process_status.tsv ]; then
+    awk -F'\t' -v OFS='\t' -v tasks="${tasks[*]}" -v skip="${FAKE_ROUTE_ERROR:-}" '
+      BEGIN {n=split(tasks,t," "); for(i=1;i<=n;i++) done[t[i]]=1}
+      $1 in done || $1=="ALIGN_MINIMAP2" {next}
+      {print}
+      END {for(p in done) if(p!=skip) print p,1,0,0,0,0}' process_status.tsv > status.new
+    mv status.new process_status.tsv
+  fi
+  if [ "${FAKE_ROUTE_ERROR:-}" = missing ]; then rm alignment-route.tsv; fi
+fi
 exit "${FAKE_NEXTFLOW_RC:-0}"

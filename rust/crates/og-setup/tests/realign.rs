@@ -1,8 +1,10 @@
 use flate2::{Compression, write::GzEncoder};
 use og_io::scratch::ScratchDir;
-use og_setup::realign::{groups, inspect, trimmed};
+use og_setup::realign::{groups, inspect, route, trimmed};
 use std::fs;
 use std::io::Write;
+use std::path::Path;
+use std::process::Command;
 
 const HEADER: &str = "@RG\tID:a\tLB:one\n@RG\tID:b\tLB:one\n@RG\tID:c\tLB:two\n";
 fn read(name: &str, flag: u16, id: &str) -> String {
@@ -81,6 +83,96 @@ fn unpaired_or_ambiguous_groups_fail_without_logging_names() {
         Ok(())
     })
     .unwrap();
+}
+
+/// A stand-in for `samtools fastq`: it reads SAM and writes the pairs whose flag has
+/// no QC failure.
+const FASTQ: &str = r#"#!/bin/sh
+awk '/^@/ {next} int($2/512)%2 {next}
+  {print "@" $1 "\n" $10 "\n+\n" $11 > (int($2/64)%2 ? "R1" : "R2")}'
+for r in R1 R2; do touch $r; gzip -nc $r > $r.fq.gz; rm $r; done
+: > singleton.fq
+: > other.fq
+"#;
+
+/// `route` in a process of its own, because it finds samtools on `PATH`.
+#[test]
+fn route_child() {
+    let Ok(dir) = std::env::var("OG_TEST_ROUTE") else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    let sam = fs::read(dir.join("in.sam")).unwrap();
+    let mut rows = Vec::new();
+    let result = route(&sam[..], &dir.join("reads"), "S", &mut rows);
+    fs::write(dir.join("rows"), rows).unwrap();
+    fs::write(
+        dir.join("error"),
+        result.err().map(|e| e.to_string()).unwrap_or_default(),
+    )
+    .unwrap();
+}
+
+/// The rows without the digests, and the error, of `route` on `sam`.
+fn routed(dir: &Path, sam: &str) -> (Vec<Vec<String>>, String) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    let tool = dir.join("bin/samtools");
+    fs::write(&tool, FASTQ).unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = fs::remove_dir_all(dir.join("reads"));
+    fs::create_dir(dir.join("reads")).unwrap();
+    fs::write(dir.join("in.sam"), sam).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "route_child"])
+        .env("OG_TEST_ROUTE", dir)
+        .env("PATH", format!("{}:{path}", dir.join("bin").display()))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let rows = fs::read_to_string(dir.join("rows")).unwrap();
+    let rows = rows
+        .lines()
+        .map(|r| r.split('\t').take(10).map(str::to_owned).collect())
+        .collect();
+    (rows, fs::read_to_string(dir.join("error")).unwrap())
+}
+
+#[test]
+fn read_groups_without_retained_pairs_are_left_out_and_counted() {
+    let dir = ScratchDir::new("og-realign-route");
+    let pair = |name: &str, qc: u16, id: &str| read(name, 77 | qc, id) + &read(name, 141 | qc, id);
+    // The first group failed QC, the second has no read, the third is kept.
+    let mixed = format!(
+        "{HEADER}@RG\tID:d\tLB:two\tPU:Lane 2\n{}{}{}{}",
+        pair("w", 512, "a"),
+        pair("x", 0, "c"),
+        pair("y", 512, "c"),
+        pair("z", 0, "d"),
+    );
+    let (rows, error) = routed(&dir, &mixed);
+    assert_eq!(error, "");
+    let want = [
+        r"g00|1|@RG\tID:g00\tSM:S\tLB:two|1:c|6|4|1|0|0|g00/R1.fq.gz",
+        r"g01|1|@RG\tID:g01\tSM:S\tLB:two\tPU:Lane 2|1:d|2|0|1|0|0|g01/R1.fq.gz",
+    ];
+    assert_eq!(rows.iter().map(|r| r.join("|")).collect::<Vec<_>>(), want);
+    // P - Q = 2N holds for each row and P and Q add up to those of the source.
+    let mut left: Vec<_> = fs::read_dir(dir.join("reads"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["g00", "g01"]);
+    for header in [HEADER, "@RG\tID:a\n"] {
+        let (rows, error) = routed(&dir, &(header.to_owned() + &pair("w", 512, "a")));
+        assert!(rows.is_empty());
+        assert!(
+            error.contains("no read group has retained pairs (P=2, Q=2)"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
