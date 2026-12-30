@@ -96,7 +96,7 @@ refused() {  # refused NAME TEXT PEDIGREE [nextflow options]: the run stops with
   stub "$REPO" "$name" --pedigree "$ped" --outdir "$NAMES" "$@"
   RC=$?
   check "${name}: the run stops (exit ${RC})" test "$RC" -ne 0
-  check "${name}: it says why" grep -qF "$text" "${CASE_TMP}/${name}.log"
+  check "${name}: it says why" grep -qF -- "$text" "${CASE_TMP}/${name}.log"
   check_eq "${name}: before any task" "$(tasks "${CASE_TMP}/${name}/work" .)" 0
   for d in family .fa family_b; do
     check_eq "${name}: ${d}/ is as it was" "$(cat "${NAMES}/${d}/de_novo.tsv")$(find "${NAMES}/${d}" -name previous)" earlier
