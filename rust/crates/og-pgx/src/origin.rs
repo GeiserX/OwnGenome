@@ -179,3 +179,145 @@ fn walk(v: &Value, out: &mut Calls) {
         walk(v, out);
     }
 }
+
+/// Version tag of step 27's `{sample}_cpic.proof` record.
+pub const CPIC_PROOF_VERSION: &str = "undocumented-v1";
+/// Version tag of step 07's `{sample}.report.pair.tsv` record.
+pub const PHARMCAT_PAIR_VERSION: &str = "pharmcat-pair-v1";
+
+/// Full lowercase hex SHA-256 of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Verified metadata extracted from `{sample}_cpic.proof`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedCpicProof {
+    pub cyp2c19_review: bool,
+    pub recommendations_sha256: String,
+}
+
+/// Formats `{sample}_cpic.proof` from the exact bytes read and written by step 27.
+pub fn format_cpic_proof(
+    report: &[u8],
+    phenotypes: &[u8],
+    recommendations: &[u8],
+    comparison: Option<&[u8]>,
+    cyp2c19_review: bool,
+) -> String {
+    let comp = match comparison {
+        Some(bytes) => format!("{}\t{}", bytes.len(), sha256_hex(bytes)),
+        None => "0\tnone".to_owned(),
+    };
+    format!(
+        "version\t{CPIC_PROOF_VERSION}\nreport\t{}\t{}\nphenotypes\t{}\t{}\nrecommendations\t{}\t{}\ncomparison\t{comp}\ncyp2c19_review\t{}\n",
+        report.len(),
+        sha256_hex(report),
+        phenotypes.len(),
+        sha256_hex(phenotypes),
+        recommendations.len(),
+        sha256_hex(recommendations),
+        if cyp2c19_review { "true" } else { "false" },
+    )
+}
+
+/// Verifies `{sample}_cpic.proof` against the exact bytes of `report.json`,
+/// `phenotypes.tsv`, `cpic_recommendations.txt`, and optional comparison TSV.
+/// Rejects missing, malformed, wrong-version, duplicate, extra, or mismatched rows.
+pub fn verify_cpic_proof(
+    proof_bytes: &[u8],
+    report: &[u8],
+    phenotypes: &[u8],
+    recommendations: &[u8],
+    comparison: Option<&[u8]>,
+) -> Option<VerifiedCpicProof> {
+    let text = std::str::from_utf8(proof_bytes).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() != 6 {
+        return None;
+    }
+    let mut seen: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for line in lines {
+        let mut parts = line.split('\t');
+        let key = parts.next()?;
+        let rest: Vec<&str> = parts.collect();
+        if seen.insert(key, rest).is_some() {
+            return None;
+        }
+    }
+    if seen.get("version").map(Vec::as_slice) != Some(&[CPIC_PROOF_VERSION]) {
+        return None;
+    }
+    let check_file = |key: &str, bytes: &[u8]| -> Option<String> {
+        let row = seen.get(key)?;
+        if row.len() != 2 {
+            return None;
+        }
+        let sz = bytes.len().to_string();
+        let sha = sha256_hex(bytes);
+        (row[0] == sz && row[1] == sha).then_some(sha)
+    };
+    check_file("report", report)?;
+    check_file("phenotypes", phenotypes)?;
+    let recommendations_sha256 = check_file("recommendations", recommendations)?;
+    let comp_row = seen.get("comparison")?;
+    if comp_row.len() != 2 {
+        return None;
+    }
+    match comparison {
+        Some(bytes) => {
+            if comp_row[0] != bytes.len().to_string() || comp_row[1] != sha256_hex(bytes) {
+                return None;
+            }
+        }
+        None => {
+            if comp_row[0] != "0" || comp_row[1] != "none" {
+                return None;
+            }
+        }
+    }
+    let cyp2c19_review = match seen.get("cyp2c19_review").map(Vec::as_slice) {
+        Some(&["true"]) => true,
+        Some(&["false"]) => false,
+        _ => return None,
+    };
+    Some(VerifiedCpicProof {
+        cyp2c19_review,
+        recommendations_sha256,
+    })
+}
+
+/// Verifies step 07's `{sample}.report.pair.tsv` against the exact bytes of
+/// `{sample}.report.json` and `{sample}.report.html`, returning the HTML SHA-256.
+pub fn verify_pharmcat_pair(pair_bytes: &[u8], json: &[u8], html: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(pair_bytes).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() != 3 {
+        return None;
+    }
+    let mut seen: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for line in lines {
+        let mut parts = line.split('\t');
+        let key = parts.next()?;
+        let rest: Vec<&str> = parts.collect();
+        if seen.insert(key, rest).is_some() {
+            return None;
+        }
+    }
+    if seen.get("version").map(Vec::as_slice) != Some(&[PHARMCAT_PAIR_VERSION]) {
+        return None;
+    }
+    let check = |key: &str, bytes: &[u8]| -> Option<String> {
+        let row = seen.get(key)?;
+        if row.len() != 2 {
+            return None;
+        }
+        let sha = sha256_hex(bytes);
+        (row[0] == bytes.len().to_string() && row[1] == sha).then_some(sha)
+    };
+    check("json", json)?;
+    check("html", html)
+}

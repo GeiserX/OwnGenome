@@ -59,7 +59,7 @@ impl Snapshot {
         let mut addons = plugins::state_hooks_with(live, &d, || {
             ops::hook(Some(&d), &st, &events, &live.cfg.ops, &ctx).to_json()
         });
-        visible_addons(&mut addons, &d, &live.root, publication);
+        visible_addons(&mut addons, &run.name, &d, &live.root, publication);
         let mut state = live.state_json(
             run,
             publication,
@@ -133,13 +133,30 @@ pub(crate) fn published_addons(addons: &mut Value, publication: &Publication) {
     }
 }
 
-fn visible_addons(addons: &mut Value, d: &Path, root: &Path, publication: Option<&Publication>) {
+fn visible_addons(
+    addons: &mut Value,
+    name: &str,
+    d: &Path,
+    root: &Path,
+    publication: Option<&Publication>,
+) {
     if let Some(p) = publication {
         published_addons(addons, p);
     }
     let Value::Object(addons) = addons else {
         return;
     };
+    if let Some(p) = publication {
+        if crate::state::published_pgx_artifacts_stale(name, d, p) {
+            addons.insert("search".into(), Value::Object(Obj::new()));
+        } else if let Some(Value::Object(addon)) = addons.get_mut("search")
+            && let Some(data) = addon.get("data")
+            && !matches!(data, Value::Null)
+            && !og_summary::pgx_holds::search_index_allowed(data)
+        {
+            addon.clear();
+        }
+    }
     let show_secondary = crate::state::secondary_findings_enabled(d);
     for kind in ["charts", "search"] {
         if publication.is_none()
@@ -159,7 +176,12 @@ fn visible_addons(addons: &mut Value, d: &Path, root: &Path, publication: Option
                 None
             };
             let mut data = data.unwrap_or(Value::Null);
-            if !show_secondary && !og_summary::secondary_findings::annotsv_spans_filtered(&data) {
+            let blocked_secondary =
+                !show_secondary && !og_summary::secondary_findings::annotsv_spans_filtered(&data);
+            let blocked_pgx = kind == "search"
+                && !matches!(data, Value::Null)
+                && !og_summary::pgx_holds::search_index_allowed(&data);
+            if blocked_secondary || blocked_pgx {
                 addon.clear();
             } else {
                 canonical_sidecar(&mut data);

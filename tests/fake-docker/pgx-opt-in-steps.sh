@@ -471,9 +471,8 @@ touch -t 202601011100 "$VCF"
 touch -t 202601011203 "$BASH_JSON"
 touch -t 202601011204 "$summary"
 
-printf 'Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*2\tIntermediate Metabolizer\tnon-normal\n' > "$PHENO"
-printf 'CPIC recommendations\n' > "$REC"
-touch -t 202601011204 "$PHENO" "$REC"
+"${OG:-${REPO_ROOT}/bin/og}" pgx cpic-report --sample sample1 --report "$BASH_JSON" --outdir "$(dirname "$PHENO")" > /dev/null
+touch -t 202601011204 "$PHENO" "$REC" "${G}/sample1/cpic/sample1_cpic.proof"
 collect_pgx
 jq -e '.sections.cpic.data.genes[0].diplotype == "*1/*2"' "$PGX_SUMMARY" > /dev/null \
   || fail "summary did not read CPIC from after the selected PharmCAT report"

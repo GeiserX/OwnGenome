@@ -1,7 +1,7 @@
 Pharmacogenomic Drug Recommendations
 =====================================
 Sample: FALLBACKS
-Date: 2026-11-23
+Date: 2026-12-30
 Source: PharmCAT  report (fallbacks.json)
 
 Gene Results:
@@ -28,7 +28,7 @@ Affected Medications:
 
   NEWGENE -- Decreased Function:
     Diplotype: *1/*7
-    NOTE: NEWGENE has a non-normal phenotype but is not in the drug table; see the PharmCAT HTML report.
+    NOTE: NEWGENE has a non-normal phenotype but is not in the drug table; confirm with clinical testing and current CPIC guidelines.
     Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/
 
   CYP4F2 -- Decreased Function:

@@ -48,11 +48,7 @@
   [could not be read: S.report.json: Expecting value: line 1 column 21 (char 20)]
 ## CPIC Drug-Gene Recommendations
 ---
-  The PharmCAT report could not be parsed: see the CPIC report.
-  Genes with a non-normal phenotype: 0  More than one possible result: 0  Not called: 0  Called without a function phenotype (no drug guidance): 0
-  Drugs per gene: cpic/S_cpic_recommendations.txt
-  CPIC recommendations follow the phenotype PharmCAT called. They are guidance for prescribers, not a prescription. A gene that was not called has no recommendation here, and that is not the same as a typical response.
-
+  [could not be read: CPIC outputs lack a verified undocumented-variation proof matching the selected PharmCAT report. Run step 27 again.]
 ## pypgx Pharmacogenomics
 ---
   [could not be read: KeyError: 'Gene']
@@ -76,6 +72,7 @@
   - Carrier list (unreadable)
   - ACMG secondary findings (unreadable)
   - PharmCAT (unreadable)
+  - CPIC drug-gene recommendations (unreadable)
   - pypgx (unreadable)
   - SMN1/SMN2 copy number (Parascopy, short reads) (unreadable)
   - Paralog genes (Paraphase, PacBio HiFi)

@@ -1,0 +1,1 @@
+- Fixed pharmacogenomic reporting so PharmCAT calls flagged with undocumented variations (including silent reference replacement) are held as indeterminate across step 27, summary collection, rendered reports, facts export, search indexes, and the live server, with step-07 JSON/HTML pair proofs and step-27 `_cpic.proof` digest verification.

@@ -1,7 +1,7 @@
 Pharmacogenomic Drug Recommendations
 =====================================
 Sample: INDETERMINATE_MIXED
-Date: 2026-11-25
+Date: 2026-12-30
 Source: PharmCAT  report (indeterminate-mixed.json)
 
 Gene Results:
@@ -21,7 +21,7 @@ Called Genes Without a Function Phenotype:
   PharmCAT called these genes but its phenotype (n/a, a reference genotype,
   'no phenotype assigned', an uncertain result) names no changed function, so
   they are not counted as non-normal and get no drug list here. A variant allele
-  among them can still matter: see the PharmCAT HTML report.
+  among them can still matter: confirm with clinical testing.
 
 Uncallable Genes:
 ------------------------------------------------------------------------

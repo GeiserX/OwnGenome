@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-25 16:29 UTC",
+ "generated_utc": "2026-12-30 18:42 UTC",
  "run": {
   "status_file": false,
   "started_utc": null,
@@ -125,19 +125,11 @@
   "cpic": {
    "title": "CPIC drug-gene recommendations",
    "step": "27",
-   "state": "ok",
-   "source": "cpic/S_phenotypes.tsv",
-   "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
-   "data": {
-    "genes": [],
-    "non_normal": 0,
-    "ambiguous": 0,
-    "not_called": 0,
-    "unclassified": 0,
-    "parse_failed": true,
-    "warnings": []
-   }
+   "state": "unreadable",
+   "source": null,
+   "file_date": null,
+   "note": "CPIC outputs lack a verified undocumented-variation proof matching the selected PharmCAT report. Run step 27 again.",
+   "data": {}
   },
   "pypgx": {
    "title": "pypgx",
@@ -747,6 +739,7 @@
   "Carrier list (unreadable)",
   "ACMG secondary findings (unreadable)",
   "PharmCAT (unreadable)",
+  "CPIC drug-gene recommendations (unreadable)",
   "pypgx (unreadable)",
   "SMN1/SMN2 copy number (Parascopy, short reads) (unreadable)",
   "Paralog genes (Paraphase, PacBio HiFi) (unreadable)",

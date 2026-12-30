@@ -145,7 +145,7 @@ fn malignant_hyperthermia_genes(name: &str, calls: [(&str, &str); 2]) -> Value {
     let sections = format!(
         r#""clinvar":{{"state":"ok","data":{{"hits":[]}}}},
         "pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
-        "cpic":{{"state":"ok","data":{{"genes":[{}]}}}}"#,
+        "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"genes":[{}]}}}}"#,
         rows.join(",")
     );
     export(name, "female", &sections, &report, &PANELS)

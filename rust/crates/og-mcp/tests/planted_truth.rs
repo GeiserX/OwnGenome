@@ -158,7 +158,23 @@ fn folder(tag: &str, planted: &[(&str, String)]) -> Dir {
         "meta\tstarted_utc\t2020-01-01 00:00 UTC\nmeta\tcpsr_secondary_findings\ttrue\n",
     );
     for (name, text) in planted {
-        d.put(name, text);
+        if *name == CPIC {
+            let report = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+            let rec = "Synthetic CPIC recommendations.\n";
+            let proof = og_summary::pgx_holds::format_cpic_proof(
+                report.as_bytes(),
+                text.as_bytes(),
+                rec.as_bytes(),
+                None,
+                false,
+            );
+            d.put("pharmcat/S.report.json", report);
+            d.put(name, text);
+            d.put("cpic/S_cpic_recommendations.txt", rec);
+            d.put("cpic/S_cpic.proof", &proof);
+        } else {
+            d.put(name, text);
+        }
     }
     d
 }

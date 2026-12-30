@@ -82,7 +82,7 @@ pub fn fallback_lines(calls: &[GeneCall], data: &Value) -> Vec<String> {
             continue;
         };
         let status = c.status();
-        if !matches!(status, Status::NotCalled | Status::Ambiguous) || c.outside {
+        if !matches!(status, Status::NotCalled | Status::Ambiguous) || c.outside || c.undocumented {
             continue;
         }
         let what = if status == Status::NotCalled {
@@ -171,7 +171,10 @@ pub fn called_position_lines(c: &GeneCall, data: &Value) -> Vec<String> {
     let Some(sp) = SINGLE_POSITION.iter().find(|s| s.gene == c.gene) else {
         return Vec::new();
     };
-    if c.outside || !matches!(c.status(), Status::Unclassified | Status::Incomplete) {
+    if c.outside
+        || c.undocumented
+        || !matches!(c.status(), Status::Unclassified | Status::Incomplete)
+    {
         return Vec::new();
     }
     // Every row for the position, in every entry of the gene: a genotype
@@ -441,6 +444,8 @@ pub(crate) fn compare_with_core_hold(
             Some(p) => ("Not called".to_owned(), p.phenotype.clone()),
             None => ("Not called".to_owned(), String::new()),
         };
+        let raw_pg_called = pypgx_called(gene, &pg_dip);
+        let pc_undoc = c.is_some_and(|c| c.undocumented);
         let pc_core_unresolved = c.is_some_and(|c| c.phenotype == crate::report::CYP2C19_REVIEW);
         let pg_core_unresolved = gene == "CYP2C19"
             && (pg_phen == crate::report::CYP2C19_REVIEW
@@ -465,8 +470,11 @@ pub(crate) fn compare_with_core_hold(
         let (matched, called_by) = match (pc_ok, pg_ok) {
             (_, true) if pg_evidence_held => ("unresolved", "unresolved"),
             (true, true) if held_call.is_some() => ("unresolved", "unresolved"),
+            (false, _) if pc_undoc && pc_core_unresolved && raw_pg_called => {
+                ("unresolved", "unresolved")
+            }
             (false, false) => continue,
-            (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
+            (false, true) if pc_core_unresolved || pc_undoc => ("unresolved", "unresolved"),
             (false, true) => ("pypgx only", "pypgx only"),
             // pypgx's summary gives the gene no result that can be used:
             // its rows differ, its row holds a diplotype beside another
@@ -575,6 +583,17 @@ pub fn pypgx_warnings(
     related: &Related,
     held_back: &HashSet<String>,
 ) -> Vec<String> {
+    pypgx_warnings_with_noted(calls, pypgx, guidance, related, held_back, &HashSet::new())
+}
+
+pub fn pypgx_warnings_with_noted(
+    calls: &[GeneCall],
+    pypgx: &HashMap<String, PypgxCall>,
+    guidance: &GuidanceMap,
+    related: &Related,
+    held_back: &HashSet<String>,
+    already_noted: &HashSet<String>,
+) -> Vec<String> {
     // The comparison's own rule decides what a conflict is.
     let conflicts: HashMap<String, Comparison> = compare(calls, pypgx)
         .into_iter()
@@ -582,14 +601,20 @@ pub fn pypgx_warnings(
         .map(|r| (r.gene.clone(), r))
         .collect();
     let mut lines = Vec::new();
-    let mut noted_held: HashSet<String> = HashSet::new();
+    let mut noted_held: HashSet<String> = already_noted
+        .iter()
+        .map(|g| g.to_ascii_uppercase())
+        .collect();
     let held_note = |gene: &str, dip: &str| {
         format!(
             "  NOTE: PyPGx called {gene} {dip}, but its phenotype was held pending defining-site variant evidence; no guidance rests on this PyPGx call."
         )
     };
     for c in calls {
-        if held_back.contains(&c.gene) {
+        if held_back.contains(&c.gene)
+            || c.undocumented
+            || noted_held.contains(&c.gene.to_ascii_uppercase())
+        {
             continue;
         }
         // Handle a PyPGx evidence hold before the complete-call early exit so
@@ -896,7 +921,15 @@ pub fn stale_lines(
 /// has no result here.
 pub fn passed_not_in_report<'a>(rows: &'a [ConsensusRow], calls: &[GeneCall]) -> Vec<&'a str> {
     rows.iter()
-        .filter(|r| r.passed && !calls.iter().any(|c| c.gene == r.gene && c.outside))
+        .filter(|r| {
+            r.passed
+                && !calls.iter().any(|c| {
+                    c.gene == r.gene
+                        && (c.outside
+                            || (c.undocumented
+                                && c.source == crate::report::CallSource::Conflicting))
+                })
+        })
         .map(|r| r.gene.as_str())
         .collect()
 }
@@ -917,6 +950,17 @@ pub fn consensus_lines(
                 .any(|c| c.gene == *gene && c.outside && c.called)
             {
                 "PharmCAT reports it as an outside call"
+            } else if calls
+                .iter()
+                .any(|c| c.gene == *gene && c.outside && c.undocumented)
+            {
+                "PharmCAT reports it as an outside call, but this result is withheld due to undocumented variation"
+            } else if calls.iter().any(|c| {
+                c.gene == *gene
+                    && c.undocumented
+                    && c.source == crate::report::CallSource::Conflicting
+            }) {
+                "PharmCAT's report has conflicting call-source entries for this gene; the outside call could not be confirmed and the result is withheld"
             } else {
                 "PharmCAT's report does not list it as an outside call: rerun step 07"
             };
@@ -943,6 +987,16 @@ pub fn consensus_lines(
                         affected(gene, &names)
                     ));
                 }
+            } else if calls.iter().any(|c| {
+                c.gene == *gene
+                    && c.undocumented
+                    && c.source == crate::report::CallSource::Conflicting
+            }) {
+                let names = gene_drugs(gene, guidance, related);
+                lines.push(format!(
+                    "  WARNING: Step 36 passed {gene} {result} to PharmCAT, but PharmCAT's report has conflicting call-source entries for {gene}, so the outside call could not be confirmed and the result is withheld. Confirm with clinical testing. No drug guidance is given for {gene} here.{}",
+                    affected(gene, &names)
+                ));
             }
             continue;
         }
@@ -1618,6 +1672,8 @@ mod tests {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            undocumented: false,
+            undocumented_sites: Vec::new(),
         }
     }
 
@@ -1991,6 +2047,8 @@ mod tests {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            undocumented: false,
+            undocumented_sites: Vec::new(),
         };
         let mut pypgx = HashMap::new();
         pypgx.insert(
@@ -2215,6 +2273,8 @@ mod tests {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            undocumented: false,
+            undocumented_sites: Vec::new(),
         }];
         let rows = vec![ConsensusRow {
             gene: "CYP2D6".to_owned(),
@@ -2247,6 +2307,8 @@ mod tests {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            undocumented: false,
+            undocumented_sites: Vec::new(),
         };
         let row = |result: &str| ConsensusRow {
             gene: "CYP2D6".to_owned(),
@@ -2298,6 +2360,8 @@ mod tests {
                 note: None,
                 scores: Vec::new(),
                 unread,
+                undocumented: false,
+                undocumented_sites: Vec::new(),
             };
         let pg = |dip: &str| PypgxCall {
             diplotype: dip.to_owned(),

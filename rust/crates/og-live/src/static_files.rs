@@ -112,7 +112,10 @@ pub(crate) fn run_page_with_report(
     report_pending: Option<&str>,
 ) -> std::io::Result<String> {
     let pending = report_pending.map_or_else(String::new, |why| {
-        format!("<span class=\"note-stale\" role=\"status\" data-report-pending>{why}</span>")
+        format!(
+            "<span class=\"note-stale\" role=\"status\" data-report-pending>{}</span>",
+            esc(why)
+        )
     });
     let fam = assets.join("family.html");
     let page = if family && fam.is_file() {

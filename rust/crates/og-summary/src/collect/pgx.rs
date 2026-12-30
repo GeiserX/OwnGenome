@@ -116,6 +116,14 @@ fn rows_from_file(path: &str, file: &File) -> Result<Vec<DictRow>, String> {
     text::rows_from(text_reader(path, file)?).map_err(|e| e.note())
 }
 
+fn text_reader_bytes(path: &str, bytes: &[u8]) -> Result<Box<dyn io::BufRead>, String> {
+    og_io::reader(io::Cursor::new(bytes.to_vec())).map_err(|e| text_open_note(path, &e))
+}
+
+fn rows_from_bytes(path: &str, bytes: &[u8]) -> Result<Vec<DictRow>, String> {
+    text::rows_from(text_reader_bytes(path, bytes)?).map_err(|e| e.note())
+}
+
 pub(super) fn read_pharmcat_report(path: &str) -> Result<(Vec<u8>, PgxFileStamp), String> {
     let io_note =
         |e: &io::Error| format!("{}: {}", crate::basename(path), crate::os_error(e, path));
@@ -134,6 +142,15 @@ pub struct PharmCat {
     pub html_report: bool,
     /// What to say about the calls the report was made from (`og_pgx::origin`).
     pub origin: Option<&'static str>,
+    /// True when the selected report JSON passed strict layout-aware validation.
+    pub undocumented_checked: bool,
+    /// True when at least one gene in the report was flagged undocumented.
+    pub undocumented_held: bool,
+    /// Canonical genes flagged undocumented in the report (empty when none).
+    pub undocumented_genes: Vec<String>,
+    /// Verified SHA-256 of the paired same-invocation HTML report (only when
+    /// `undocumented_checked && !undocumented_held` and `.report.pair.tsv` matches).
+    pub html_report_sha256: Option<String>,
 }
 
 /// `json.load` of a file opened as text: universal newlines, and Python's
@@ -177,11 +194,22 @@ impl PharmCat {
             },
             _ => String::new(),
         };
-        let html = path.strip_suffix(".json").map(|p| format!("{p}.html"));
+        let validation = og_pgx::report::validate_pharmcat_report(&data);
+        let (undocumented_checked, undocumented_held, undocumented_genes) = match validation {
+            Ok(v) => {
+                let held = !v.undocumented_genes.is_empty();
+                (true, held, v.undocumented_genes)
+            }
+            Err(_) => (false, false, Vec::new()),
+        };
         Ok(PharmCat {
             version,
-            html_report: html.is_some_and(crate::is_file),
+            html_report: false,
             origin: None,
+            undocumented_checked,
+            undocumented_held,
+            undocumented_genes,
+            html_report_sha256: None,
         })
     }
 
@@ -192,6 +220,28 @@ impl PharmCat {
         ];
         if let Some(origin) = self.origin {
             fields.push(("origin", Value::Str(origin.to_owned())));
+        }
+        fields.push((
+            "undocumented_checked",
+            Value::Bool(self.undocumented_checked),
+        ));
+        if self.undocumented_checked {
+            fields.push(("undocumented_held", Value::Bool(self.undocumented_held)));
+            if !self.undocumented_genes.is_empty() {
+                fields.push((
+                    "undocumented_genes",
+                    Value::Array(
+                        self.undocumented_genes
+                            .iter()
+                            .cloned()
+                            .map(Value::Str)
+                            .collect(),
+                    ),
+                ));
+            }
+        }
+        if let Some(sha) = &self.html_report_sha256 {
+            fields.push(("html_report_sha256", Value::Str(sha.clone())));
         }
         obj(fields)
     }
@@ -212,7 +262,12 @@ pub struct Cpic {
     pub genes: Vec<CpicGene>,
     pub parse_failed: bool,
     pub warnings: Vec<String>,
+    pub undocumented_checked: bool,
+    pub undocumented_held: bool,
+    pub recommendations_sha256: Option<String>,
 }
+
+pub(super) type CpicExactRead = (Cpic, PgxFileStamp, Vec<u8>, Option<Vec<u8>>);
 
 impl Cpic {
     /// `sec_cpic`: the phenotype table and, beside it, the recommendation
@@ -235,12 +290,16 @@ impl Cpic {
         )
     }
 
+    /// Reads `phenotypes.tsv` and `cpic_recommendations.txt` once as exact bytes
+    /// through `index.open` so step-27 proof verification hashes the exact bytes
+    /// parsed. Returns `(cpic, stamp, pheno_bytes, rec_bytes_opt)`.
     pub(super) fn read_with_index(
         path: &str,
         s: &str,
         index: &FolderIndex,
         report_mtime: Option<i128>,
-    ) -> Result<(Cpic, PgxFileStamp), String> {
+    ) -> Result<CpicExactRead, String> {
+        use std::io::Read as _;
         let check = |stamp: PgxFileStamp| {
             if report_mtime.is_some_and(|report| stamp.mtime_ns() < report) {
                 Err(
@@ -251,29 +310,69 @@ impl Cpic {
                 Ok(())
             }
         };
-        let (rows, stamp) = read_stamped(
-            path,
-            |e| text_open_note(path, e),
-            |file, stamp| {
-                check(stamp)?;
-                rows_from_file(path, file)
-            },
-        )?;
+        let mut pfile = index.open(path)?;
+        let pmeta = pfile.metadata().map_err(|e| crate::os_error(&e, path))?;
+        let stamp = PgxFileStamp::from_metadata(&pmeta);
+        check(stamp)?;
+        let mut pheno_bytes = Vec::new();
+        pfile
+            .read_to_end(&mut pheno_bytes)
+            .map_err(|e| crate::os_error(&e, path))?;
+        let rows = rows_from_bytes(path, &pheno_bytes)?;
+
         let rec = Self::recommendations_path(path, s);
-        let lines = if index.is_file(&rec) {
-            let (lines, _) = read_stamped(
-                &rec,
-                |e| text_open_note(&rec, e),
-                |file, stamp| {
-                    check(stamp)?;
-                    text::lines_from(text_reader(&rec, file)?).map_err(|e| e.note())
-                },
-            )?;
-            lines
+        let (lines, rec_bytes) = if index.is_file(&rec) {
+            let mut rfile = index.open(&rec)?;
+            let rmeta = rfile.metadata().map_err(|e| crate::os_error(&e, &rec))?;
+            check(PgxFileStamp::from_metadata(&rmeta))?;
+            let mut bytes = Vec::new();
+            rfile
+                .read_to_end(&mut bytes)
+                .map_err(|e| crate::os_error(&e, &rec))?;
+            let lines = text::lines_from(text_reader_bytes(&rec, &bytes)?).map_err(|e| e.note())?;
+            (lines, Some(bytes))
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
-        Ok((Self::from_outputs(&rows, &lines), stamp))
+        Ok((
+            Self::from_outputs(&rows, &lines),
+            stamp,
+            pheno_bytes,
+            rec_bytes,
+        ))
+    }
+
+    /// Extracts the verified in-memory `UGT1A1` row for the repeat post pass
+    /// (`None` when unverified or absent).
+    pub(super) fn verified_ugt1a1(&self) -> Option<super::group_c::CpicUgt1a1> {
+        if !self.undocumented_checked {
+            return None;
+        }
+        let row = self
+            .genes
+            .iter()
+            .find(|g| matches!(&g.gene, Value::Str(name) if name.eq_ignore_ascii_case("UGT1A1")))?;
+        let diplotype = match &row.diplotype {
+            Value::Str(s) => s.clone(),
+            _ => String::new(),
+        };
+        let phenotype = match &row.phenotype {
+            Value::Str(s) => s.as_str(),
+            _ => "",
+        };
+        let status = match &row.status {
+            Value::Str(s) => s.clone(),
+            _ => String::new(),
+        };
+        let incomplete =
+            status == "incomplete" || phenotype.contains(" [incomplete: positions not read: ");
+        let undocumented = phenotype.starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX);
+        Some(super::group_c::CpicUgt1a1 {
+            diplotype,
+            status,
+            incomplete,
+            undocumented,
+        })
     }
 
     fn from_outputs(rows: &[DictRow], recommendations: &[String]) -> Cpic {
@@ -314,6 +413,9 @@ impl Cpic {
             genes,
             parse_failed,
             warnings,
+            undocumented_checked: false,
+            undocumented_held: false,
+            recommendations_sha256: None,
         }
     }
 
@@ -371,6 +473,13 @@ impl Cpic {
                 Value::Array(self.warnings.iter().cloned().map(Value::Str).collect()),
             ),
         ]);
+        if self.undocumented_checked {
+            pairs.push(("undocumented_checked", Value::Bool(true)));
+            pairs.push(("undocumented_held", Value::Bool(self.undocumented_held)));
+            if let Some(sha) = &self.recommendations_sha256 {
+                pairs.push(("recommendations_sha256", Value::Str(sha.clone())));
+            }
+        }
         obj(pairs)
     }
 }
@@ -394,7 +503,7 @@ pub struct Pypgx {
     pub gene_depth_check: Option<IndexMap<String, String>>,
     /// conflicts, one_tool_only, concordant.
     pub comparison: Option<[usize; 3]>,
-    unresolved_comparisons: usize,
+    pub(super) unresolved_comparisons: usize,
     /// gene, PharmCAT's and pypgx's diplotype of each conflict, and whether
     /// both phenotypes are normal without a copy-number change.
     pub conflict_genes: Vec<([String; 3], bool)>,
@@ -492,39 +601,42 @@ impl Pypgx {
         s: &str,
         index: &FolderIndex,
         report_mtime: Option<i128>,
-    ) -> Result<(Pypgx, PgxFileStamp), String> {
-        let (rows, stamp) = read_stamped(
+    ) -> Result<(Pypgx, PgxFileStamp, Option<Vec<u8>>), String> {
+        let (rows, pypgx_stamp) = read_stamped(
             path,
             |e| text_open_note(path, e),
             |file, _| rows_from_file(path, file),
         )?;
         let (mut data, _) = Self::from_rows(path, s, index, &rows)?;
         let comp = Self::comparison_path(path, s);
+        let mut comp_bytes: Option<Vec<u8>> = None;
         if let Some(report) = report_mtime
             && index.is_file(&comp)
         {
-            let minimum = report.max(stamp.mtime_ns());
+            use std::io::Read as _;
+            let minimum = report.max(pypgx_stamp.mtime_ns());
             // The comparison is optional. A stale or unreadable copy
             // cannot establish agreement and does not hide step 32 itself.
-            let rows = read_stamped(
-                &comp,
-                |e| text_open_note(&comp, e),
-                |file, stamp| {
-                    if stamp.mtime_ns() < minimum {
-                        return Ok(None);
-                    }
-                    rows_from_file(&comp, file).map(Some)
-                },
-            )
-            .ok()
-            .and_then(|(rows, _)| rows);
-            if let Some(rows) = rows
-                && fs::metadata(path).is_ok_and(|meta| PgxFileStamp::from_metadata(&meta) == stamp)
+            if let Ok(mut file) = index.open(&comp)
+                && let Ok(meta) = file.metadata()
             {
-                data.count_comparison(&rows);
+                let stamp = PgxFileStamp::from_metadata(&meta);
+                if stamp.mtime_ns() < minimum {
+                    // Comparison predates either the selected PharmCAT report or PyPGx.
+                } else {
+                    let mut bytes = Vec::new();
+                    if file.read_to_end(&mut bytes).is_ok()
+                        && let Ok(rows) = rows_from_bytes(&comp, &bytes)
+                        && fs::metadata(path)
+                            .is_ok_and(|meta| PgxFileStamp::from_metadata(&meta) == pypgx_stamp)
+                    {
+                        data.count_comparison(&rows);
+                        comp_bytes = Some(bytes);
+                    }
+                }
             }
         }
-        Ok((data, stamp))
+        Ok((data, pypgx_stamp, comp_bytes))
     }
 
     fn count_comparison(&mut self, rows: &[DictRow]) {

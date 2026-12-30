@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="owngenome-pgx-undocumented-guarded" content="true">
+<meta name="owngenome-pgx-undocumented-checked" content="true">
 <title>OwnGenome Report</title>
 <style>
   :root { --bg: #15171c; --card: #1e2128; --fg: #e3e5ea; --muted: #a3a9b4; --line: #2e333c; --head: #262a32;
@@ -169,7 +171,7 @@
     <li><a href="#ch-medicines">Medicines</a>
       <ol>
         <li><a href="#pharmcat"><span class="dot dot-missing" title="Not run"></span>PharmCAT</a></li>
-        <li><a href="#cpic"><span class="dot dot-ok" title="Complete"></span>CPIC recommendations</a></li>
+        <li><a href="#cpic"><span class="dot dot-failed" title="Failed"></span>CPIC recommendations</a></li>
         <li><a href="#cyp2d6"><span class="dot dot-missing" title="Not run"></span>pypgx, Cyrius and CYP2D6</a></li>
         <li><a href="#hla"><span class="dot dot-ok" title="Complete"></span>HLA typing</a></li>
         <li><a href="#locityper"><span class="dot dot-ok" title="Complete"></span>Locityper second opinion</a></li>
@@ -361,7 +363,7 @@
     <div class="stat"><span class="label">CFTR intron 9 (legacy IVS8) TG and poly-T tract</span><span class="value"><span class="badge badge-yellow">TG11/TG12 5T/7T</span></span></div>
     <p class="note">5T: 1 copy with the 5T poly-T tract, TG11 or TG12 on the 5T copy, not told by the counts (TG11-5T/TG12-7T or TG12-5T/TG11-7T). 5T lowers the splicing of exon 10 and is a variable-penetrance allele: with TG12 or TG13 on the same copy it more often causes CBAVD or another CFTR-related disorder when the other copy carries a CF-causing variant. One R117H copy and one 5T copy: phase unknown. R117H lies 17.6 kb from the tract, farther than a read pair spans, so whether they share a copy (in cis, a CF-causing allele of variable penetrance) or not (in trans) is not read; testing a parent tells them apart. (Deignan et al. 2020, PMID 32404922)</p>
     <div class="stat"><span class="label">UGT1A1 promoter TA repeat</span><span class="value"><span class="badge badge-gray">TA6/TA7</span></span></div>
-    <p class="note">TA6/TA7 (*1/*28 at the promoter, 7/8 TA units as ExpansionHunter counts them): 1 decreased-function allele (*28 and *37 are decreased function). The repeat does not read coding alleles such as *6, so it does not tell *1 from *6 on a TA6 copy. PharmCAT (step 7) called *1/*28: the same number of *28 and *37 copies. (Gammal et al. 2016, PMID 26417955)</p>
+    <p class="note">TA6/TA7 (*1/*28 at the promoter, 7/8 TA units as ExpansionHunter counts them): 1 decreased-function allele (*28 and *37 are decreased function). The repeat does not read coding alleles such as *6, so it does not tell *1 from *6 on a TA6 copy. Not compared with PharmCAT (step 27&#x27;s table is unreadable). (Gammal et al. 2016, PMID 26417955)</p>
     <div class="stat"><span class="label">SLC6A4 5-HTTLPR promoter length polymorphism</span><span class="value"><span class="badge badge-gray">not tested</span></span></div>
     <p class="note">not tested by any step. CPIC&#x27;s 2023 SSRI guideline (Bousman et al. 2023, PMID 37032427) found that the data on SLC6A4 do not support its use in antidepressant prescribing, so a result would carry no recommendation. (Bousman et al. 2023, PMID 37032427)</p>
     <p class="note">FMR1 motif count: interrupted: AGG</p>
@@ -529,27 +531,13 @@
     <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-gray">Not run</span></span></div>
   </div>
   </section>
-  <section class="sec full-width" id="cpic">
+  <section class="sec" id="cpic">
   <div class="card">
     <h2>CPIC Drug Recommendations</h2>
-    <p class="sec-meta">Step 27 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#cpic">link to this section</a></p>
-    <p class="caveat">CPIC recommendations follow the phenotype PharmCAT called. They are guidance for prescribers, not a prescription. A gene that was not called has no recommendation here, and that is not the same as a typical response.</p>
-    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-state">Complete</span></span></div>
-    <div class="stat"><span class="label">Genes with a non-normal phenotype</span><span class="value">1</span></div>
-    <div class="stat"><span class="label">Genes with more than one possible result</span><span class="value">0</span></div>
-    <div class="stat"><span class="label">Genes not called</span><span class="value">0</span></div>
-    <div class="stat"><span class="label">Genes called without a function phenotype (no drug guidance)</span><span class="value">0</span></div>
-    <div class="stat"><span class="label">Tip</span><span class="value"><span style="font-weight:normal;font-size:13px">Recommendations per gene: cpic/S_cpic_recommendations.txt</span></span></div>
+    <p class="sec-meta">Step 27 &middot; <span class="badge badge-red">Failed</span> &middot; <a class="anchor" href="#cpic">link to this section</a></p>
+    <div class="stale">could not be read: CPIC outputs lack a verified undocumented-variation proof matching the selected PharmCAT report. Run step 27 again.</div>
+    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-gray">Unreadable</span></span></div>
   </div>
-  <div class="card full-width">
-    <h2>Genes With a Non-Normal or Unresolved Phenotype (CPIC)</h2>
-    <div class="tscroll" role="region" aria-label="Genes With a Non-Normal or Unresolved Phenotype (CPIC)" tabindex="0"><table>
-      <tr><th>Gene</th><th>Diplotype</th><th>Phenotype</th></tr>
-<tr><td>UGT1A1</td><td>*1/*28</td><td>Intermediate</td></tr>
-    </table></div>
-    <p>Drugs for each gene: cpic/S_cpic_recommendations.txt</p>
-  </div>
-    <p class="files">Files of this step, beside this report: <a href="cpic/S_cpic_recommendations.txt">CPIC recommendations per gene (text)</a></p>
   </section>
   <section class="sec" id="cyp2d6">
   <div class="card">
@@ -858,6 +846,7 @@
       <li>Mosaic loss of chromosome Y or X</li>
       <li>ClinVar screen</li>
       <li>PharmCAT</li>
+      <li>CPIC drug-gene recommendations (unreadable)</li>
       <li>pypgx</li>
       <li>Cyrius (CYP2D6)</li>
       <li>Cancer predisposition (CPSR)</li>
@@ -955,7 +944,7 @@
       <li><strong>TAS2R38</strong>: <a href="#traits-panel">Traits panel</a></li>
       <li><strong>TET2</strong>: <a href="#chip">Clonal haematopoiesis (CHIP)</a></li>
       <li><strong>TP53</strong>: <a href="#chip">Clonal haematopoiesis (CHIP)</a></li>
-      <li><strong>UGT1A1</strong>: <a href="#cpic">CPIC drug-gene recommendations</a>, <a href="#expansions">Repeat expansions (ExpansionHunter)</a> (2)</li>
+      <li><strong>UGT1A1</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a> (2)</li>
       <li><strong>X</strong>: <a href="#traits-panel">Traits panel</a> (3)</li>
       <li><strong>X1</strong>: <a href="#paralogs">SMN1/SMN2 copy number (Parascopy, short reads)</a></li>
       <li><strong>ZZZ</strong>: <a href="#locityper">Locityper second opinion at hard loci</a></li>

@@ -84,8 +84,8 @@ def report_layout(meta) {
         case "\$n" in
             sample.vcf.gz) ;;
             ${id}_pass.vcf.gz|${id}_pass.vcf.gz.tbi|${id}_clinvar_hits.vcf|${id}_clinvar_cdna_check.tsv|${id}_clinvar_cdna_scan.tsv|${id}_clinvar_deep_intronic.tsv|${id}_clinvar_conflicting.tsv) place clinvar "\$f" ;;
-            ${id}.report.json|${id}.report.html)          place pharmcat "\$f" ;;
-            ${id}_phenotypes.tsv|${id}_cpic_recommendations.txt) place cpic "\$f" ;;
+            ${id}.report.json|${id}.report.html|${id}.report.pair.tsv) place pharmcat "\$f" ;;
+            ${id}_phenotypes.tsv|${id}_cpic_recommendations.txt|${id}_cpic.proof) place cpic "\$f" ;;
             ${id}_vep.vcf.gz|${id}_vep.vcf.gz.tbi)        place vep "\$f" ;;
             ${id}_clinical.vcf.gz|${id}_clinical_summary.tsv) place clinical "\$f" ;;
             ${id}.cpsr.grch38.html|${id}.cpsr.grch38.classification.tsv.gz|${id}_cpsr_cdna_check.tsv) place cpsr "\$f" ;;

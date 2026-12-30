@@ -850,13 +850,6 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         let publication = live.publication(d).ok().flatten();
         live.names_of(name, d, publication.as_ref())
     };
-    // Whether a couple or a ranking of the person is held.
-    let any_held = || {
-        d.is_some_and(|d| {
-            let publication = live.publication(d).ok().flatten();
-            live.family_held(name, d, publication.as_ref(), &gate)
-        })
-    };
     let kinds = match d {
         Some(d) if gate.holds_any() => family_file(d, &rel),
         _ => Vec::new(),
@@ -900,18 +893,27 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         }
     }
     let passed = !held && html && names().iter().any(|name| gate.passed(name));
-    if rest == "report.html" || (hide || held || passed) && html {
+    if rest == "report.html" || html {
+        let mut pending_msg: Option<&'static str> = None;
         let page = d.and_then(|d| {
             let publication = req.live.publication(d).ok()?;
             let publication = publication.as_ref();
             let page = runs::report_page(report_of.as_deref().unwrap_or(name), d, publication)?;
             if hide && !runs::opted_out_report_allowed(page.as_bytes(), publication) {
+                pending_msg = Some(og_summary::secondary_findings::REPORT_PENDING);
+                return None;
+            }
+            if !runs::pgx_page_allowed(name, d, &page, publication) {
+                pending_msg = Some(og_summary::pgx_holds::PGX_REPORT_PENDING);
                 return None;
             }
             Some(page.into_owned())
         });
-        if hide && page.is_none() {
-            return report_closed(req, name, og_summary::secondary_findings::REPORT_PENDING);
+        if page.is_none()
+            && let Some(msg) = pending_msg
+                .or_else(|| hide.then_some(og_summary::secondary_findings::REPORT_PENDING))
+        {
+            return report_closed(req, name, msg);
         }
         let Some(page) = page else {
             req.log("report", name, "-", 404);
@@ -949,12 +951,22 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
                 {
                     return req.deny(404, None);
                 }
+                if field == "search"
+                    && publication
+                        .as_ref()
+                        .is_some_and(|p| state::published_pgx_artifacts_stale(name, d, p))
+                {
+                    return req.deny(404, None);
+                }
                 if canonical && let Some(saved) = publication {
                     if let Some(data) = saved.value(field) {
                         if hide && !og_summary::secondary_findings::filtered(data) {
                             return req.deny(404, None);
                         }
                         if field == "search" {
+                            if !og_summary::pgx_holds::search_index_allowed(data) {
+                                return req.deny(404, None);
+                            }
                             let mut data = data.clone();
                             index_now(req.live, run, d, Some(&saved), &mut data);
                             return req.send_json(&data);
@@ -1026,30 +1038,53 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         req.log("file", name, &rel, 404);
         return req.deny(404, Some(family_hold::FILE_HELD));
     }
-    if hide
-        && (rel.ends_with("_search_index.json") || rel.ends_with("_charts.json"))
-        && !crate::search::filtered_json(&body)
-    {
+    let mut body = body;
+    let rel_lower = rel.to_lowercase();
+    if rel_lower.ends_with("_search_index.json") {
+        let Ok(saved) = pycompat::json::loads(&String::from_utf8_lossy(&body)) else {
+            req.log("file", name, &rel, 404);
+            return req.deny(404, None);
+        };
+        let allowed = (!hide || og_summary::secondary_findings::annotsv_spans_filtered(&saved))
+            && og_summary::pgx_holds::search_index_allowed(&saved);
+        if !allowed {
+            req.log("file", name, &rel, 404);
+            return req.deny(404, None);
+        }
+        let mut now = saved.clone();
+        index_now(req.live, run, d, publication.as_ref(), &mut now);
+        // An index that changes nothing keeps its own bytes.
+        if now != saved {
+            body = state::dumps_compact(&now).into_bytes();
+        }
+    } else if hide && rel_lower.ends_with("_charts.json") && !crate::search::filtered_json(&body) {
         req.log("file", name, &rel, 404);
         return req.deny(404, None);
     }
-    let mut body = body;
-    if rel.to_lowercase().ends_with("_search_index.json") {
-        let saved = pycompat::json::loads(&String::from_utf8_lossy(&body));
-        match saved {
-            Ok(saved) => {
-                let mut now = saved.clone();
-                index_now(req.live, run, d, publication.as_ref(), &mut now);
-                // An index that changes nothing keeps its own bytes.
-                if now != saved {
-                    body = state::dumps_compact(&now).into_bytes();
-                }
+    let final_rel = realpath(&p)
+        .strip_prefix(&top)
+        .ok()
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"));
+    let is_cpic = runs::is_cpic_recommendations_rel(&rel)
+        || final_rel
+            .as_deref()
+            .is_some_and(runs::is_cpic_recommendations_rel);
+    let is_pharmcat_html = runs::is_pharmcat_html_rel(&rel)
+        || final_rel.as_deref().is_some_and(runs::is_pharmcat_html_rel);
+    if is_cpic || is_pharmcat_html {
+        use sha2::Digest;
+        let digest = crate::auth::hex(&sha2::Sha256::digest(&body));
+        let summary = runs::summary_for_pgx_gate(d, publication.as_ref());
+        let expected = summary.as_deref().and_then(|s| {
+            if is_cpic {
+                og_summary::pgx_holds::cpic_recommendations_sha256(s)
+            } else {
+                og_summary::pgx_holds::pharmcat_html_sha256(s)
             }
-            Err(_) if any_held() => {
-                req.log("file", name, &rel, 404);
-                return req.deny(404, None);
-            }
-            Err(_) => {}
+        });
+        if expected != Some(digest.as_str()) {
+            req.log("file", name, &rel, 404);
+            return req.deny(404, None);
         }
     }
     let ext = sf::ext(&rel).to_lowercase();

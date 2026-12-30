@@ -27,6 +27,7 @@ pub mod collect;
 pub mod lpa;
 pub mod mito;
 pub mod pgx_disagreement;
+pub mod pgx_holds;
 pub mod prs;
 pub mod publication;
 pub mod qc;

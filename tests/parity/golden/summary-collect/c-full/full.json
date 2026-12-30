@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-29 20:32 UTC",
+ "generated_utc": "2026-12-30 18:42 UTC",
  "run": {
   "status_file": false,
   "started_utc": null,
@@ -1134,9 +1134,9 @@
        7,
        8
       ],
-      "pharmcat": "*1/*28",
-      "agreement": "agrees",
-      "reading": "TA6/TA7 (*1/*28 at the promoter, 7/8 TA units as ExpansionHunter counts them): 1 decreased-function allele (*28 and *37 are decreased function). The repeat does not read coding alleles such as *6, so it does not tell *1 from *6 on a TA6 copy. PharmCAT (step 7) called *1/*28: the same number of *28 and *37 copies."
+      "pharmcat": ".",
+      "agreement": "not_compared",
+      "reading": "TA6/TA7 (*1/*28 at the promoter, 7/8 TA units as ExpansionHunter counts them): 1 decreased-function allele (*28 and *37 are decreased function). The repeat does not read coding alleles such as *6, so it does not tell *1 from *6 on a TA6 copy. Not compared with PharmCAT (step 27's table is not run)."
      },
      {
       "locus": "SLC6A4",

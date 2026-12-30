@@ -46,12 +46,13 @@ for s in SXA SXB; do
 done
 unset REF_FASTA
 # The columns of step 42's traits table (og traits table), with one R117H row.
-mkdir -p "${G}/SXA/traits" "${G}/SXA/cpic"
+mkdir -p "${G}/SXA/traits" "${G}/SXA/pharmcat" "${G}/SXA/cpic"
 {
   printf 'rsid\tgene\tchrom\tpos\ttrait\tgenotype\tstatus\treading\tancestry\tnote\tpmids\n'
   printf 'rs78655421\tCFTR\tchr7\t117530975\tCFTR R117H\tG/G\tcalled\tNo R117H copy.\tno\t-\t32404922\n'
 } > "${G}/SXA/traits/SXA_traits.tsv"
-printf 'Gene\tDiplotype\tPhenotype\tStatus\nUGT1A1\t*1/*28\tIntermediate Metabolizer\tnon-normal\n' > "${G}/SXA/cpic/SXA_phenotypes.tsv"
+printf '{"pharmcatVersion":"3.4.0","genes":{"UGT1A1":{"geneSymbol":"UGT1A1","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*28","phenotypes":["Intermediate Metabolizer"]}]}}}\n' > "${G}/SXA/pharmcat/SXA.report.json"
+"${REPO}/bin/og" pgx cpic-report --sample SXA --report "${G}/SXA/pharmcat/SXA.report.json" --outdir "${G}/SXA/cpic" > /dev/null
 
 # --- the reports ------------------------------------------------------------------------------
 for s in SXA SXB; do

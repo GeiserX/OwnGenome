@@ -157,8 +157,15 @@ pub fn pharmcat_text(s: &Summary) -> Result<Vec<String>, Malformed> {
             or_none(sec.source)?,
             or_text(sec.get("version")?, "version unknown")?
         ));
-        if sec.get("html_report")?.is_some_and(truthy) {
+        if og_summary::pgx_holds::pharmcat_html_allowed(s.root())
+            && sec.get("html_report")?.is_some_and(truthy)
+        {
             w.push("  HTML report beside it (open in a browser for full details)".to_owned());
+        } else if sec.get("html_report")?.is_some_and(truthy) {
+            w.push(
+                "  PharmCAT HTML report withheld (undocumented variations held or pair not verified)."
+                    .to_owned(),
+            );
         }
         if let Some(origin) = sec.get("origin")?.filter(|v| truthy(v)) {
             w.push(format!("  {}", py(origin)?));
@@ -221,7 +228,10 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
         },
     )?;
     let mut files = Vec::new();
-    if ran_with_source(&sec) && sec.get("html_report")?.is_some_and(truthy) {
+    if ran_with_source(&sec)
+        && og_summary::pgx_holds::pharmcat_html_allowed(s.root())
+        && sec.get("html_report")?.is_some_and(truthy)
+    {
         let src = text_of(sec.source.expect("checked"), "sections.pharmcat.source")?;
         files.push((
             format!("{}.html", slice(&src, None, Some(-5))),
@@ -302,7 +312,14 @@ pub fn cpic_text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 shown_warning(s.root(), &py(warn)?)
             ));
         }
-        w.push(format!("  Drugs per gene: {}", cpic_file(s, &sec)?));
+        if og_summary::pgx_holds::cpic_undocumented_checked(s.root()) {
+            w.push(format!("  Drugs per gene: {}", cpic_file(s, &sec)?));
+        } else {
+            w.push(
+                "  Run step 27 and regenerate the summary to check PharmCAT results for undocumented variations before relying on CPIC recommendations."
+                    .to_owned(),
+            );
+        }
         w.push(format!("  {CPIC_NOTE}"));
         w.push(String::new());
     }
@@ -351,12 +368,22 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
             body.push(stat(CPIC_INCOMPLETE_LABEL, Inline::Text(py(incomplete)?)));
         }
     }
-    body.push(stat(
-        "Tip",
-        Inline::Quiet(format!(
-            "Recommendations per gene: cpic/{smp}_cpic_recommendations.txt"
-        )),
-    ));
+    if og_summary::pgx_holds::cpic_undocumented_checked(s.root()) {
+        body.push(stat(
+            "Tip",
+            Inline::Quiet(format!(
+                "Recommendations per gene: cpic/{smp}_cpic_recommendations.txt"
+            )),
+        ));
+    } else if sec.state.ran() {
+        body.push(stat(
+            "Tip",
+            Inline::Quiet(
+                "Run step 27 and regenerate the summary to check PharmCAT results for undocumented variations."
+                    .to_owned(),
+            ),
+        ));
+    }
     let mut cards = vec![html::card(
         &sec,
         Card {
@@ -398,9 +425,11 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     shown_warning(s.root(), &text_of(warning, "a CPIC warning")?)
                 )));
             }
-            body.push(Line::Para(format!(
-                "Drugs for each gene: cpic/{smp}_cpic_recommendations.txt"
-            )));
+            if og_summary::pgx_holds::cpic_undocumented_checked(s.root()) {
+                body.push(Line::Para(format!(
+                    "Drugs for each gene: cpic/{smp}_cpic_recommendations.txt"
+                )));
+            }
             let title = if has_gene_details {
                 "Genes With a Non-Normal or Unresolved Phenotype (CPIC)"
             } else {
@@ -418,7 +447,7 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
         }
     }
     let mut files = Vec::new();
-    if ran_with_source(&sec) {
+    if ran_with_source(&sec) && og_summary::pgx_holds::cpic_undocumented_checked(s.root()) {
         files.push((
             cpic_file(s, &sec)?,
             "CPIC recommendations per gene (text)".to_owned(),
@@ -953,7 +982,8 @@ mod tests {
         let summary = Summary::parse(
             r#"{
                 "sections": {
-                    "pharmcat": {"state": "ok", "data": {}},
+                    "pharmcat": {"state": "ok", "data": {"undocumented_checked": true}},
+                    "cpic": {"state": "ok", "data": {"undocumented_checked": true, "genes": [], "warnings": []}},
                     "pypgx": {"state": "ok", "data": {
                         "genes_called": 0, "genes_total": 1, "cyp2d6": "not called",
                         "comparison": {"conflicts": 0, "one_tool_only": 0, "unresolved": 1}
@@ -1046,7 +1076,8 @@ mod tests {
         let summary = Summary::parse(
             r#"{
                 "sections": {
-                    "pharmcat": {"state": "ok", "data": {}},
+                    "pharmcat": {"state": "ok", "data": {"undocumented_checked": true}},
+                    "cpic": {"state": "ok", "data": {"undocumented_checked": true, "genes": [], "warnings": []}},
                     "pypgx": {"state": "ok", "data": {
                         "genes_called": 2, "genes_total": 2, "cyp2d6": "*1/*1",
                         "comparison": {"conflicts": 2, "one_tool_only": 0, "concordant": 0,
@@ -1083,7 +1114,7 @@ mod tests {
             let summary = Summary::parse(&format!(
                 r#"{{"sample":"S","sections":{{
                     "cpic":{{"title":"CPIC","step":"27","state":"ok","source":"cpic/S_phenotypes.tsv",
-                        "data":{{"genes":[],"parse_failed":false,"non_normal":0,"not_called":0,"warnings":["{warning}"]}}}},
+                        "data":{{"undocumented_checked":true,"genes":[],"parse_failed":false,"non_normal":0,"not_called":0,"warnings":["{warning}"]}}}},
                     "pypgx":{{"state":"ok","data":{{"comparison":{{"conflict_genes":[{rows}]}}}}}}}}}}"#
             ))
             .unwrap();

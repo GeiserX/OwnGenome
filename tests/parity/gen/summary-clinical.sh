@@ -21,6 +21,7 @@ root=$(cd "${here}/../../.." && pwd)
 
 put() { mkdir -p "$(dirname "$1")"; printf '%b' "$2" > "$1"; }
 putgz() { mkdir -p "$(dirname "$1")"; printf '%b' "$2" | gzip -n -c > "$1"; }
+sha256f() { local h; if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum "$1"); else h=$(shasum -a 256 "$1"); fi; printf "%s" "${h%% *}"; }
 at() { touch -t "$1" "${@:2}"; }   # [[CC]YY]MMDDhhmm[.SS], in UTC
 
 T0=1577836800        # 2020-01-01 00:00:00 UTC, the start of the run
@@ -136,13 +137,26 @@ full() {
   mkdir -p "$d/vep"
   ln -s ../../cb_vep.vcf.gz "$d/vep/S_vep.vcf.gz"
   ln -s ../../cb_vep.vcf.gz.tbi "$d/vep/S_vep.vcf.gz.tbi"
-  put "$d/pharmcat/S.report.json" '{"pharmcatVersion": "3.4.0", "genes": {}}'
+  put "$d/pharmcat/S.report.json" '{"pharmcatVersion": "3.4.0", "genes": {"CYP2C19": {"geneSymbol": "CYP2C19", "callSource": "MATCHER", "sourceDiplotypes": [{"label": "*1/*1", "phenotypes": ["Normal Metabolizer"]}]}}}'
   put "$d/pharmcat/S.report.html" '<html></html>'
   put "$d/cpic/S_phenotypes.tsv" "$CPIC"
   put "$d/cpic/S_cpic_recommendations.txt" "$REC"
   put "$d/pypgx/S_pypgx_summary.tsv" "$PYPGX"
   put "$d/pypgx/S_cyp2d6_depth_check.tsv" "$DEPTH"
   put "$d/pypgx/S_pharmcat_comparison.tsv" "$COMP"
+  local j_len j_sha h_len h_sha p_len p_sha r_len r_sha c_len c_sha
+  j_len=$(wc -c < "$d/pharmcat/S.report.json" | tr -d ' ')
+  j_sha=$(sha256f "$d/pharmcat/S.report.json")
+  h_len=$(wc -c < "$d/pharmcat/S.report.html" | tr -d ' ')
+  h_sha=$(sha256f "$d/pharmcat/S.report.html")
+  p_len=$(wc -c < "$d/cpic/S_phenotypes.tsv" | tr -d ' ')
+  p_sha=$(sha256f "$d/cpic/S_phenotypes.tsv")
+  r_len=$(wc -c < "$d/cpic/S_cpic_recommendations.txt" | tr -d ' ')
+  r_sha=$(sha256f "$d/cpic/S_cpic_recommendations.txt")
+  c_len=$(wc -c < "$d/pypgx/S_pharmcat_comparison.tsv" | tr -d ' ')
+  c_sha=$(sha256f "$d/pypgx/S_pharmcat_comparison.tsv")
+  put "$d/pharmcat/S.report.pair.tsv" "version\tpharmcat-pair-v1\njson\t${j_len}\t${j_sha}\nhtml\t${h_len}\t${h_sha}\n"
+  put "$d/cpic/S_cpic.proof" "version\tundocumented-v1\nreport\t${j_len}\t${j_sha}\nphenotypes\t${p_len}\t${p_sha}\nrecommendations\t${r_len}\t${r_sha}\ncomparison\t${c_len}\t${c_sha}\ncyp2c19_review\tfalse\n"
   put "$d/cyrius/S_cyp2d6.tsv" "${CYRIUS_HEADER}S\t*2/*1\tPASS\n"
   put "$d/pgx_consensus/S_pgx_consensus.tsv" "$CONS"
   put "$d/cpsr/S.cpsr.grch38.html" '<html></html>'

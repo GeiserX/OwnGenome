@@ -1,16 +1,17 @@
 //! `og pgx cpic-report` and `og pgx step36-outside`.
 
-use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
+use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype_for, drug_lines};
 use crate::origin::{Origin, origin};
 use crate::pyio::{PyErr, basename, load_json};
 use crate::report::{
-    CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, cyp2c19_review_call, parse_genes,
-    parse_genes_with_core_hold, related_drugs, text,
+    CYP2C19_REVIEW, CYP2C19_REVIEW_WARNING, GeneCall, Parsed, cyp2c19_core_matches,
+    cyp2c19_review_call, parse_genes, parse_genes_with_core_hold, related_drugs, text,
 };
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, called_position_lines,
     compare_with_core_hold, consensus_lines, contraindication_lines, fallback_lines, hit_genes,
-    is_plp, passed_not_in_report, phenoconversion, pypgx_warnings, stale_lines, unconfirm_outside,
+    is_plp, passed_not_in_report, phenoconversion, pypgx_warnings_with_noted, stale_lines,
+    unconfirm_outside,
 };
 use crate::status::Status;
 use crate::tables::{
@@ -231,12 +232,31 @@ fn is_iso_date(d: &str) -> bool {
             .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
-/// Today's date in UTC, `YYYY-MM-DD` (the containers the step runs in keep
-/// UTC, which Python's `date.today()` read).
+/// Last second of year 9999 (`9999-12-31T23:59:59Z`), the upper bound for the
+/// four-digit `YYYY-MM-DD` date format checked by `is_iso_date`.
+const MAX_ISO_DATE_EPOCH_SECS: u64 = 253_402_300_799;
+
+/// Resolves the UTC timestamp used for `today_utc`: prefers a valid numeric
+/// `SOURCE_DATE_EPOCH` within the four-digit year range (matching `og-steps`
+/// consumer export and `scripts/ci/oracle-diff.sh`) and falls back to `now_secs`.
+fn resolve_utc_secs(epoch_env: Option<&str>, now_secs: u64) -> u64 {
+    epoch_env
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&secs| secs <= MAX_ISO_DATE_EPOCH_SECS)
+        .unwrap_or(now_secs)
+}
+
+/// Today's date in UTC, `YYYY-MM-DD` (honoring `SOURCE_DATE_EPOCH` when set so
+/// proof hashes of the recommendations text remain deterministic across dates).
 fn today_utc() -> String {
-    let secs = std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let env_val = std::env::var("SOURCE_DATE_EPOCH").ok();
+    utc_date_from_secs(resolve_utc_secs(env_val.as_deref(), now))
+}
+
+fn utc_date_from_secs(secs: u64) -> String {
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
     // Howard Hinnant's civil_from_days.
     let z = days + 719_468;
@@ -279,10 +299,12 @@ fn write_failure(a: &CpicArgs, date: &str, why: &str) -> io::Result<()> {
     let body = format!(
         "Pharmacogenomic Drug Recommendations\n=====================================\nSample: {}\nDate: {date}\n\n\
          !! PARSING FAILED -- RESULTS CANNOT BE TRUSTED !!\n{why}\n\
-         This is NOT a clean result. Read the PharmCAT HTML report directly,\n\
+         This is NOT a clean result. Confirm pharmacogenomic calls with clinical testing,\n\
          and report this as a pipeline bug (likely a PharmCAT output-format change).\n",
         a.sample
     );
+    let proof_path = dir.join(format!("{}_cpic.proof", a.sample));
+    let _ = std::fs::remove_file(&proof_path);
     write_atomic(
         dir.join(format!("{}_cpic_recommendations.txt", a.sample)),
         body.as_bytes(),
@@ -511,8 +533,8 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         eprintln!("ERROR: could not create {}: {e}", a.outdir);
         return 1;
     }
-    let data = match load_json(&a.report) {
-        Ok(d) => d,
+    let (report_bytes, data) = match crate::pyio::load_json_with_bytes(&a.report) {
+        Ok(pair) => pair,
         Err(e) => {
             let why = format!("Could not read {}: {}", a.report, e.msg);
             if let Err(w) = write_failure(a, &date, &why) {
@@ -578,9 +600,11 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     // with it for another gene (phenytoin under CYP2C9 needs HLA-B).
     let withdrawn: std::collections::BTreeSet<String> =
         stale.iter().map(|&i| calls[i].gene.clone()).collect();
+    crate::guidance::strip_blocked_unscoped_messages(&mut guidance, &calls);
     crate::guidance::withdraw_dependent(&mut guidance, &withdrawn);
+    let calls_snapshot = calls.clone();
     for c in &mut calls {
-        if let Some(p) = drug_level_phenotype(c, &guidance) {
+        if let Some(p) = drug_level_phenotype_for(c, &calls_snapshot, &guidance) {
             c.phenotype = p;
             c.note = Some(INDETERMINATE_NOTE);
         }
@@ -632,8 +656,16 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                         .is_some_and(|copies| cyp2c19_core_matches(&data, copies)) => {}
             Some(call) if zero_only && !call.called => {}
             Some(call) => {
+                let was_undoc = call.undocumented;
+                let undoc_sites = call.undocumented_sites.clone();
                 let source = std::mem::replace(call, cyp2c19_review_call());
-                if source.called && !source.ambiguous() {
+                if was_undoc {
+                    call.diplotype = "Unknown/Unknown".to_owned();
+                    call.labels = vec!["Unknown/Unknown".to_owned()];
+                    call.undocumented = true;
+                    call.undocumented_sites = undoc_sites;
+                    held_comparison_call = None;
+                } else if source.called && !source.ambiguous() {
                     held_comparison_call = Some(source);
                 }
             }
@@ -811,7 +843,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         lines.extend(
             [
                 "  The data cannot tell them apart (often positions missing from the VCF), so no",
-                "  drug guidance is given for them here. See the PharmCAT HTML report.",
+                "  drug guidance is given for them here. Confirm with clinical testing.",
                 "",
             ]
             .map(str::to_owned),
@@ -849,7 +881,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 "  when it is not (an exome misses many such positions). A gene marked",
                 "  incomplete gets no drug guidance here. A non-normal gene keeps its drug",
                 "  list above, but its true result can differ. Step 07's missing_pgx_var.vcf",
-                "  and the PharmCAT HTML report list the positions it could not read.",
+                "  lists the positions it could not read.",
                 "",
             ]
             .map(str::to_owned),
@@ -872,7 +904,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 "  PharmCAT called these genes but its phenotype (n/a, a reference genotype,",
                 "  'no phenotype assigned', an uncertain result) names no changed function, so",
                 "  they are not counted as non-normal and get no drug list here. A variant allele",
-                "  among them can still matter: see the PharmCAT HTML report.",
+                "  among them can still matter: confirm with clinical testing.",
                 "",
             ]
             .map(str::to_owned),
@@ -967,9 +999,16 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         });
     }
     if uncalled.iter().any(|c| c.phenotype == CYP2C19_REVIEW) {
-        lines.push(
-            "  WARNING: The available diplotype leaves CYP2C19 rs4244285-A evidence unexplained. This splice variant defines the current *2 core allele. Confirm CYP2C19 with a clinical test before making decisions about clopidogrel or other CYP2C19 medicines.".to_owned(),
-        );
+        lines.push(format!("  WARNING: {CYP2C19_REVIEW_WARNING}"));
+    }
+    let mut noted_undoc: HashSet<String> = HashSet::new();
+    for c in &uncalled {
+        if c.undocumented && noted_undoc.insert(c.gene.to_ascii_uppercase()) {
+            lines.push(format!(
+                "  NOTE: {}: PharmCAT result withheld due to undocumented variation ({}); confirm with clinical testing.",
+                c.gene, c.phenotype
+            ));
+        }
     }
     lines.push(String::new());
 
@@ -999,24 +1038,41 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             ));
             lines.push("  Run step 32 again, then this step.".to_owned());
         } else {
-            let warn = pypgx_warnings(&calls, &pypgx, &guidance, &related, &held_back);
+            let warn = pypgx_warnings_with_noted(
+                &calls,
+                &pypgx,
+                &guidance,
+                &related,
+                &held_back,
+                &noted_undoc,
+            );
             if warn.is_empty() {
-                let tail = if held_back
+                let has_undoc_pypgx = noted_undoc
                     .iter()
-                    .any(|g| crate::tables::pypgx_call(&pypgx, g).is_some())
-                {
-                    let mut held: Vec<&str> = held_back.iter().map(String::as_str).collect();
-                    held.sort_unstable();
-                    format!(
-                        " outside the ones step 36 held back ({}: see above).",
-                        held.join(", ")
-                    )
+                    .any(|g| crate::tables::pypgx_call(&pypgx, g).is_some());
+                if has_undoc_pypgx {
+                    lines.push(
+                        "  No additional comparison warnings beyond the withheld genes noted above."
+                            .to_owned(),
+                    );
                 } else {
-                    ".".to_owned()
-                };
-                lines.push(format!(
-                    "  No gene that PharmCAT could not call has a pypgx call{tail}"
-                ));
+                    let tail = if held_back
+                        .iter()
+                        .any(|g| crate::tables::pypgx_call(&pypgx, g).is_some())
+                    {
+                        let mut held: Vec<&str> = held_back.iter().map(String::as_str).collect();
+                        held.sort_unstable();
+                        format!(
+                            " outside the ones step 36 held back ({}: see above).",
+                            held.join(", ")
+                        )
+                    } else {
+                        ".".to_owned()
+                    };
+                    lines.push(format!(
+                        "  No gene that PharmCAT could not call has a pypgx call{tail}"
+                    ));
+                }
             } else {
                 lines.extend(warn);
             }
@@ -1054,6 +1110,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         return write_failed(&rec_path, &e);
     }
 
+    let mut comparison_bytes: Option<Vec<u8>> = None;
     if let (Some(_), Some(comparison)) = (&a.pypgx, &a.comparison) {
         let path = Path::new(comparison);
         if pypgx_error.is_some() {
@@ -1074,10 +1131,11 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 "PharmCAT_phenotype",
                 "pypgx_phenotype",
             ];
-            let body = tsv(std::iter::once(head).chain(rows.iter().map(|r| r.cells())));
-            if let Err(e) = write_atomic(path, &body) {
+            let comp_body = tsv(std::iter::once(head).chain(rows.iter().map(|r| r.cells())));
+            if let Err(e) = write_atomic(path, &comp_body) {
                 return write_failed(path, &e);
             }
+            comparison_bytes = Some(comp_body);
             let same = rows.iter().filter(|r| r.matched == "Yes").count();
             println!(
                 "Comparison written: {comparison} (concordant {same}, other {})",
@@ -1090,6 +1148,20 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     let pheno_path = dir.join(format!("{}_phenotypes.tsv", a.sample));
     if let Err(e) = write_atomic(&pheno_path, &table) {
         return write_failed(&pheno_path, &e);
+    }
+    let cyp2c19_review = calls
+        .iter()
+        .any(|c| c.gene == "CYP2C19" && !c.called && c.phenotype == CYP2C19_REVIEW);
+    let proof_body = crate::origin::format_cpic_proof(
+        &report_bytes,
+        &table,
+        body.as_bytes(),
+        comparison_bytes.as_deref(),
+        cyp2c19_review,
+    );
+    let proof_path = dir.join(format!("{}_cpic.proof", a.sample));
+    if let Err(e) = write_atomic(&proof_path, proof_body.as_bytes()) {
+        return write_failed(&proof_path, &e);
     }
 
     // The count of incomplete genes is printed only when there is one, so
@@ -1154,5 +1226,32 @@ mod tests {
         assert!(is_iso_date("2026-11-10"));
         assert!(!is_iso_date("2026-1-10"));
         assert!(is_iso_date(&today_utc()), "{}", today_utc());
+    }
+
+    #[test]
+    fn today_utc_honors_source_date_epoch_and_falls_back_cleanly() {
+        assert_eq!(
+            utc_date_from_secs(resolve_utc_secs(Some("1795608000"), 1_800_000_000)),
+            "2026-11-25"
+        );
+        assert_eq!(
+            utc_date_from_secs(resolve_utc_secs(Some("  1795608000\n"), 0)),
+            "2026-11-25"
+        );
+        assert_eq!(
+            utc_date_from_secs(resolve_utc_secs(Some("not-a-number"), 1_795_608_000)),
+            "2026-11-25"
+        );
+        assert_eq!(
+            utc_date_from_secs(resolve_utc_secs(None, 1_795_608_000)),
+            "2026-11-25"
+        );
+        let max_date = utc_date_from_secs(resolve_utc_secs(Some("253402300799"), 1_795_608_000));
+        assert_eq!(max_date, "9999-12-31");
+        assert!(is_iso_date(&max_date));
+        assert_eq!(
+            utc_date_from_secs(resolve_utc_secs(Some("253402300800"), 1_795_608_000)),
+            "2026-11-25"
+        );
     }
 }

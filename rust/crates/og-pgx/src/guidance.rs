@@ -158,9 +158,15 @@ pub struct Guidance {
     /// goes with which: an annotation for (A, X) and (B, Y) is not one for
     /// (A, Y).
     pub tuples: BTreeSet<Vec<(String, String)>>,
+    /// All original canonical genes named by the annotation (`genes ∪ implied`)
+    /// before unknown/undetermined dependencies are pruned.
+    pub participants: BTreeSet<String>,
     /// PharmCAT's caveats on the drug for this source (`messages` of the
     /// drug), as plain text; those PharmCAT ties to another gene are left out.
     pub messages: Vec<String>,
+    /// Scoped messages `(canonical_gene_or_empty, text)` retained for filtering
+    /// undocumented co-gene notes across consumers.
+    pub scoped_messages: Vec<(String, String)>,
 }
 
 /// Another gene a multi-gene annotation depends on, with the diplotype labels
@@ -381,11 +387,12 @@ fn add_annotation(
         .into_iter()
         .filter(|g| !genes.contains(&g.as_str()))
         .collect();
-    let mut dependencies: BTreeSet<String> = genes
+    let participants: BTreeSet<String> = genes
         .iter()
         .map(|g| (*g).to_owned())
         .chain(implied.iter().cloned())
         .collect();
+    let mut dependencies = participants.clone();
     // PharmCAT can list an undetermined diplotype for a gene that has no
     // implication for this recommendation (HLA-A in some carbamazepine rows).
     // A gene the annotation gives a phenotype stays a dependency: the
@@ -428,10 +435,16 @@ fn add_annotation(
             phenotype: phenotype_of(gene),
             co_genes,
             tuples: tuples.clone(),
+            participants: participants.clone(),
             messages: messages
                 .iter()
                 .filter(|(g, _)| g.is_empty() || g == gene)
                 .map(|(_, m)| m.clone())
+                .collect(),
+            scoped_messages: messages
+                .iter()
+                .filter(|(g, _)| g.is_empty() || g == gene)
+                .cloned()
                 .collect(),
         };
         let entries = out.entry((*gene).to_owned()).or_default();
@@ -1001,6 +1014,130 @@ pub fn varying_guidance_note(entry: &Guidance) -> String {
     )
 }
 
+/// Sorted canonical genes in `entry.participants` that were held for an
+/// undocumented PharmCAT variation.
+pub fn undocumented_participants(entry: &Guidance, calls: &[GeneCall]) -> Vec<String> {
+    let mut out: Vec<String> = entry
+        .participants
+        .iter()
+        .filter(|g| {
+            calls
+                .iter()
+                .any(|c| c.undocumented && c.gene.eq_ignore_ascii_case(g))
+        })
+        .cloned()
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Partition of a gene's annotations after filtering out any entry that depends
+/// on an undocumented-held gene and stripping unsafe/unscoped messages from
+/// blocked `(drug, source)` pairs.
+pub struct FilteredGuidance<'a> {
+    pub surviving: Vec<Guidance>,
+    pub held_by_undoc: Vec<(&'a Guidance, Vec<String>)>,
+    pub blocked_drug_sources: BTreeSet<(String, Source)>,
+}
+
+/// `(lowercase drug, source)` pairs where ANY annotation across the entire
+/// report involves an undocumented gene. Computed before pruning or selecting
+/// a gene so unscoped drug-level messages cannot leak through a separate clean
+/// annotation of the same `(drug, source)`.
+pub fn blocked_drug_sources<'a>(
+    all_entries: impl IntoIterator<Item = &'a Guidance>,
+    calls: &[GeneCall],
+) -> BTreeSet<(String, Source)> {
+    let mut blocked = BTreeSet::new();
+    for entry in all_entries {
+        if !undocumented_participants(entry, calls).is_empty() {
+            blocked.insert((lower(&entry.drug), entry.source.clone()));
+        }
+    }
+    blocked
+}
+
+/// Computes `(drug, source)` pairs implicated by any undocumented gene on the
+/// original guidance map before `withdraw_dependent` can drop an annotation,
+/// and strips unscoped drug-level messages for those pairs from both message
+/// representations on every remaining entry. Clean gene-scoped notes survive.
+pub fn strip_blocked_unscoped_messages(guidance: &mut GuidanceMap, calls: &[GeneCall]) {
+    let blocked = blocked_drug_sources(guidance.values().flatten(), calls);
+    if blocked.is_empty() {
+        return;
+    }
+    let undoc_genes: BTreeSet<String> = calls
+        .iter()
+        .filter(|c| c.undocumented)
+        .map(|c| c.gene.to_ascii_uppercase())
+        .collect();
+    for entries in guidance.values_mut() {
+        for entry in entries {
+            if blocked.contains(&(lower(&entry.drug), entry.source.clone())) {
+                entry.scoped_messages.retain(|(mg, _)| {
+                    !mg.is_empty() && !undoc_genes.contains(&mg.to_ascii_uppercase())
+                });
+                entry.messages = entry
+                    .scoped_messages
+                    .iter()
+                    .map(|(_, m)| m.clone())
+                    .collect();
+            }
+        }
+    }
+}
+
+/// Shared pre-filter used by both `og-pgx` and `og-facts` before grouping,
+/// `drug_level_phenotype`, `matching()`, `unscoped_conflict`, `others`,
+/// `varying`, and `drug_notes`.
+pub fn filter_undocumented<'a>(
+    entries: &'a [Guidance],
+    all_guidance: &GuidanceMap,
+    calls: &[GeneCall],
+) -> FilteredGuidance<'a> {
+    let undoc_genes: BTreeSet<String> = calls
+        .iter()
+        .filter(|c| c.undocumented)
+        .map(|c| c.gene.to_ascii_uppercase())
+        .collect();
+    let mut held_by_undoc = Vec::new();
+    let mut blocked_drug_sources = blocked_drug_sources(all_guidance.values().flatten(), calls);
+    for entry in entries {
+        let held = undocumented_participants(entry, calls);
+        if !held.is_empty() {
+            blocked_drug_sources.insert((lower(&entry.drug), entry.source.clone()));
+            held_by_undoc.push((entry, held));
+        }
+    }
+    let mut surviving = Vec::new();
+    for entry in entries {
+        if !undocumented_participants(entry, calls).is_empty() {
+            continue;
+        }
+        let mut clean = entry.clone();
+        let blocked = blocked_drug_sources.contains(&(lower(&entry.drug), entry.source.clone()));
+        clean.scoped_messages.retain(|(mg, _)| {
+            if mg.is_empty() {
+                !blocked
+            } else {
+                !undoc_genes.contains(&mg.to_ascii_uppercase())
+            }
+        });
+        clean.messages = clean
+            .scoped_messages
+            .iter()
+            .map(|(_, m)| m.clone())
+            .collect();
+        surviving.push(clean);
+    }
+    FilteredGuidance {
+        surviving,
+        held_by_undoc,
+        blocked_drug_sources,
+    }
+}
+
 /// PharmCAT's caveats on `drug` from every source of the gene's guidance,
 /// best source first, each once.
 pub fn drug_notes<'g>(all: &'g [Guidance], drug: &str) -> Vec<&'g str> {
@@ -1040,45 +1177,65 @@ pub fn drug_lines(
     // known: no recommendation and no drug list is given as the sample's.
     if call.partial() {
         return vec![format!(
-            "    Drug guidance: not given here. {} of {gene}, so no recommendation for a genotype is this sample's. See the PharmCAT HTML report.",
+            "    Drug guidance: not given here. {} of {gene}, so no recommendation for a genotype is this sample's. Confirm with clinical testing.",
             crate::report::ONE_ALLELE_UNNAMED
         )];
     }
     let all = guidance.get(gene).map_or(&[][..], Vec::as_slice);
-    let matched = matching(call, all);
-    if !matched.common.is_empty() || !matched.varying.is_empty() {
+    let filtered = filter_undocumented(all, guidance, calls);
+    let surviving = &filtered.surviving;
+    let matched = matching(call, surviving);
+    if !matched.common.is_empty()
+        || !matched.varying.is_empty()
+        || !filtered.held_by_undoc.is_empty()
+    {
         let entries = &matched.common;
         let mut lines = vec!["    Drugs with guidance in this PharmCAT report:".to_owned()];
-        // PharmCAT's caveats on a drug, from every source, each once per drug.
+        // PharmCAT's caveats on a drug, from surviving non-held rows only.
         let mut shown_messages: BTreeSet<(String, &str)> = BTreeSet::new();
         let mut shown_drugs = BTreeSet::new();
         let mut unscoped_drugs = BTreeSet::new();
         let mut held = BTreeSet::new();
         let mut has_recommendation = false;
+        // Undocumented co-gene holds are emitted BEFORE unscoped_conflict, with neutral
+        // wording and zero drug messages.
+        for (e, undoc_genes) in &filtered.held_by_undoc {
+            if e.source != Source::Cpic {
+                continue;
+            }
+            let line = format!(
+                "      - {} [CPIC]: Guidance withheld because {} has an undocumented PharmCAT variation.",
+                e.drug,
+                undoc_genes.join(", ")
+            );
+            if held.insert(line.clone()) {
+                lines.push(line);
+            }
+        }
         for (e, unresolved) in matched.common_rows(calls, &HashMap::new()) {
             if e.source != Source::Cpic {
                 continue;
             }
             shown_drugs.insert(e.drug.as_str());
-            if matched.unscoped_conflict(e) {
-                if unscoped_drugs.insert(e.drug.as_str()) {
-                    lines.push(format!(
-                        "      - {} [CPIC]: Matching rows differ and this report does not identify every population or indication. See the PharmCAT HTML report and the current CPIC guideline (https://www.clinpgx.org/cpic/guidelines).",
-                        e.drug
-                    ));
-                    lines.extend(message_lines(all, &e.drug, &mut shown_messages));
-                }
-                continue;
-            }
             if !unresolved.is_empty() {
                 let line = format!(
-                    "      - {} [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on {}. See the PharmCAT HTML report.",
+                    "      - {} [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on {}. Confirm with clinical testing.",
                     e.drug,
                     unresolved.join("; ")
                 );
                 if held.insert(line.clone()) {
                     lines.push(line);
-                    lines.extend(message_lines(all, &e.drug, &mut shown_messages));
+                    lines.extend(message_lines(surviving, &e.drug, &mut shown_messages));
+                }
+                continue;
+            }
+            if matched.unscoped_conflict(e) {
+                if unscoped_drugs.insert(e.drug.as_str()) {
+                    lines.push(format!(
+                        "      - {} [CPIC]: Matching rows differ and this report does not identify every population or indication. Confirm with the current CPIC guideline (https://www.clinpgx.org/cpic/guidelines).",
+                        e.drug
+                    ));
+                    lines.extend(message_lines(surviving, &e.drug, &mut shown_messages));
                 }
                 continue;
             }
@@ -1103,7 +1260,7 @@ pub fn drug_lines(
             if gene == "NAT2" && e.drug.eq_ignore_ascii_case("hydralazine") && !e.rec.is_empty() {
                 lines.push(HYDRALAZINE_SCOPE.to_owned());
             }
-            lines.extend(message_lines(all, &e.drug, &mut shown_messages));
+            lines.extend(message_lines(surviving, &e.drug, &mut shown_messages));
         }
         if has_recommendation {
             lines.push(RECOMMENDATION_CREDIT.to_owned());
@@ -1126,7 +1283,7 @@ pub fn drug_lines(
                 others.iter().copied().collect::<Vec<_>>().join(", ")
             ));
             for drug in others {
-                for note in message_lines(all, drug, &mut shown_messages) {
+                for note in message_lines(surviving, drug, &mut shown_messages) {
                     lines.push(note.replacen(
                         "PharmCAT note:",
                         &format!("PharmCAT note on {drug}:"),
@@ -1135,11 +1292,31 @@ pub fn drug_lines(
                 }
             }
         }
+        // Also report non-CPIC withheld rows when no surviving row covers the drug.
+        for (e, undoc_genes) in &filtered.held_by_undoc {
+            if e.source == Source::Cpic
+                || shown_drugs.contains(e.drug.as_str())
+                || entries
+                    .iter()
+                    .any(|s| s.source == e.source && s.drug.eq_ignore_ascii_case(&e.drug))
+            {
+                continue;
+            }
+            let line = format!(
+                "      - {} [{}]: Guidance withheld because {} has an undocumented PharmCAT variation.",
+                e.drug,
+                e.source.name(),
+                undoc_genes.join(", ")
+            );
+            if held.insert(line.clone()) {
+                lines.push(line);
+            }
+        }
         let mut varying_drugs = BTreeSet::new();
         for entry in &matched.varying {
             if varying_drugs.insert((&entry.source, entry.drug.as_str())) {
                 lines.push(format!("      - {}", varying_guidance_note(entry)));
-                lines.extend(message_lines(all, &entry.drug, &mut shown_messages));
+                lines.extend(message_lines(surviving, &entry.drug, &mut shown_messages));
             }
         }
         return lines;
@@ -1164,7 +1341,7 @@ pub fn drug_lines(
         return lines;
     }
     vec![format!(
-        "    NOTE: {gene} has a non-normal phenotype but is not in the drug table; see the PharmCAT HTML report."
+        "    NOTE: {gene} has a non-normal phenotype but is not in the drug table; confirm with clinical testing and current CPIC guidelines."
     )]
 }
 
@@ -1186,14 +1363,25 @@ pub const INDETERMINATE_NOTE: &str =
 /// also get the same guidance before this fallback infers their phenotype.
 /// A partial call has no genotype to infer a phenotype for.
 pub fn drug_level_phenotype(call: &GeneCall, guidance: &GuidanceMap) -> Option<String> {
+    drug_level_phenotype_for(call, &[], guidance)
+}
+
+pub fn drug_level_phenotype_for(
+    call: &GeneCall,
+    calls: &[GeneCall],
+    guidance: &GuidanceMap,
+) -> Option<String> {
     if !call.called
+        || call.undocumented
         || call.partial()
         || call.ambiguous()
         || lower(strip(&call.phenotype, None)) != "indeterminate"
     {
         return None;
     }
-    let entries = guidance.get(&call.gene).map_or(&[][..], Vec::as_slice);
+    let raw_entries = guidance.get(&call.gene).map_or(&[][..], Vec::as_slice);
+    let filtered = filter_undocumented(raw_entries, guidance, calls);
+    let entries = filtered.surviving.as_slice();
     let per_label: Vec<BTreeSet<_>> = call
         .labels
         .iter()
@@ -1412,8 +1600,10 @@ mod tests {
                 labels: BTreeSet::from(["*1/*1".to_owned()]),
                 phenotype: phenotype.into(),
             }],
+            participants: BTreeSet::from(["NUDT15".to_owned()]),
             tuples: BTreeSet::new(),
             messages: Vec::new(),
+            scoped_messages: Vec::new(),
         };
         let normal = "Normal Metabolizer";
         let call = |phenotype: &str| {
@@ -1670,8 +1860,10 @@ mod tests {
             labels: BTreeSet::from([label.to_owned()]),
             phenotype: "Rapid Metabolizer".to_owned(),
             co_genes: Vec::new(),
+            participants: BTreeSet::new(),
             tuples: BTreeSet::new(),
             messages: Vec::new(),
+            scoped_messages: Vec::new(),
         };
         let guidance = GuidanceMap::from([(
             "CYP2C19".to_owned(),
@@ -1713,8 +1905,10 @@ mod tests {
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
             phenotype: "Rapid Metabolizer".to_owned(),
             co_genes: Vec::new(),
+            participants: BTreeSet::new(),
             tuples: BTreeSet::new(),
             messages: Vec::new(),
+            scoped_messages: Vec::new(),
         };
         let entries = [
             row("voriconazole", Source::Cpic, &[], "shared CPIC guidance"),
@@ -1859,7 +2053,7 @@ mod tests {
         );
         let lines = cyp2c19_drug_lines("voriconazole", "*1/*17", &format!("{first},{second}"));
         assert_eq!(lines.len(), 2);
-        assert!(lines[1].contains("See the PharmCAT HTML report and the current CPIC guideline"));
+        assert!(lines[1].contains("Confirm with the current CPIC guideline"));
         assert!(!lines[1].contains("standard dose"));
     }
 

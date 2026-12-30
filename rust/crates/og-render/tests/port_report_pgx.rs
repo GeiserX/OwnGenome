@@ -1012,7 +1012,10 @@ fn the_cyp2d6_verdict_line_says_where_the_call_went_and_why() {
     let top = r#""cyp2d6": {"calls": {"PharmCAT": "*1/*4", "pypgx": "*1/*2", "Cyrius": null},
         "agree": false, "consensus": {"result": "*1/*4", "passed_to_pharmcat": false,
         "reason": "the callers disagree"}, "probable": null}"#;
-    let (txt, page) = reports(&synthetic_with("", top));
+    let (txt, page) = reports(&synthetic_with(
+        r#""cpic": {"state": "ok", "data": {"undocumented_checked": true, "genes": [], "warnings": []}}"#,
+        top,
+    ));
     assert!(
         txt.contains(
             "  PharmCAT (step 36's call)  *1/*4\n  pypgx                      *1/*2\n  Cyrius                     not run\n  \
