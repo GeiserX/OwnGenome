@@ -77,7 +77,7 @@
 
 ## Clinical Variant Filter
 ---
-  [In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)]
+  [In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in, not selected)]
   Clinical variants: 6
   Secondary-findings genes (ACMG SF v3.3, 84 genes): 0 ClinVar P/LP, 1 findings need review, 1 rare HIGH-impact predictions for review (listed apart: 1 weak call(s), 1 with neither genotype quality nor read depth), 6 listed separately for review
     BRCA1    chr17:43057100 C>T  unknown  ClinVar Pathogenic; reads not checked for spliced cDNA; ACMG lists BRCA1 for hereditary breast and ovarian cancer; result unclear; confirm with clinical testing
@@ -147,7 +147,7 @@
 
 ## Copy Number Variants (CNVpytor)
 ---
-  [STALE: from an earlier run (2019-06-01 12:30 UTC); step 18 was skipped (opt-in) in the run of 2020-01-01 00:00 UTC]
+  [STALE: from an earlier run (2019-06-01 12:30 UTC); step 18 was skipped (opt-in, not selected) in the run of 2020-01-01 00:00 UTC]
   Total CNVs: 2 (2 deletions, 0 duplications)
   Significant (e-val < 0.01): 2
   Significant after filters: 1 (left out: 1 on chrY of a declared female)
@@ -254,7 +254,7 @@
 
 ## Carrier List (this sample)
 ---
-  [In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)]
+  [In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in, not selected)]
   Carrier list (3292 genes): 0 finding(s), 8 requiring confirmation, 1 set aside
   MUTYH (MUTYH-related polyposis; AR): chr1:45331556 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
   HFE (Symptomatic form of HFE-related hemochromatosis; AR): chr6:26092913 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA

@@ -31,8 +31,8 @@
 
 use og_live::family::{
     Given, candidates_given, cli, families, family_page, family_state, hold_refused,
-    member_summary, read_tsv, refused_families, side_by_side, side_by_side_in, site_page,
-    step41_order, with_candidates,
+    member_summary, members_of, read_tsv, refused_families, served_files, side_by_side,
+    side_by_side_in, site_page, step41_order, with_candidates,
 };
 use og_pedigree::run_mark;
 use pycompat::json::{Dump, Value, dumps, loads};
@@ -78,10 +78,23 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+const PLAN_HEAD: &str = "family\tanalysis\tmembers\tdecision\treason\n";
+
 /// tests/fixtures/families_live as a GENOME_DIR, with a sample run in no family.
 fn genome() -> PathBuf {
     let root = tmp("genome");
     copy_tree(&repo().join("tests/fixtures/families_live"), &root);
+    // two rows as og family plan writes them
+    let all = "child_a, child_b, father_a, mother_a, gf_a, gm_a";
+    fs::write(
+        root.join("family_a/family_plan.tsv"),
+        format!(
+            "{PLAN_HEAD}family_a\tjoint_call\t{}\truns\tGLnexus joint call, somalier relationship check and the family report of {all}\n\
+             family_a\tcouple_carrier\tfather_a,mother_a\truns\tcarrier screen of father_a and mother_a\n",
+            all.replace(", ", ",")
+        ),
+    )
+    .unwrap();
     fs::create_dir_all(root.join("loner/logs")).unwrap();
     root
 }
@@ -639,11 +652,8 @@ fn a_members_file_with_no_rows_is_an_error() {
     )
     .unwrap();
     let s = state(&root, "family_empty");
-    assert!(
-        st(at(&s, &["error"])).starts_with("the pedigree could not be read: "),
-        "{}",
-        show(&s)
-    );
+    let fixed = "the pedigree could not be read: og live family files FOLDER says why";
+    assert_eq!(st(at(&s, &["error"])), fixed, "{}", show(&s));
     let fam = families(&root)
         .into_iter()
         .find(|f| st(at(f, &["name"])) == "family_empty")
@@ -1579,6 +1589,284 @@ fn trio() -> Trio {
         plan_text,
         secret,
     }
+}
+
+/// run-all.sh writes the plan again from the family file, and the page's
+/// people come from the last step 38: a sample that only the plan names is on
+/// no part of the page, and the page does not open the plan.
+#[test]
+fn a_plan_that_names_a_sample_the_page_does_not_list() {
+    let dir = tmp("newer-plan").join("DEMO-FAMILY");
+    copy_tree(&demo(), &dir);
+    let plan = dir.join("family_plan.tsv");
+    let text = fs::read_to_string(&plan).unwrap();
+    let read = |text: &str| {
+        fs::write(&plan, text).unwrap();
+        let page = family_page("DEMO-FAMILY", &dir).unwrap();
+        let served = served_files(&dir, &members_of(&dir).unwrap());
+        (page, served.iter().any(|f| f == "family_plan.tsv"))
+    };
+    let (page, served) = read(&text);
+    assert!(served, "a plan of the page's own people can be opened");
+    let whole = show(at(&page, &["state", "plan"]));
+    assert!(
+        whole.contains("carrier screen of DEMO-001 and DEMO-002"),
+        "{whole}"
+    );
+    let header = text.lines().next().unwrap();
+    let family = text.lines().nth(1).unwrap().split('\t').next().unwrap();
+    for row in [
+        // in the members column and in the reason
+        "joint_call\tDEMO-001,DEMO-009\twaiting\tDEMO-009 has no gVCF yet: run run-all.sh DEMO-009 first",
+        "trio_phasing\tDEMO-009\tskipped\tno child has both parents sequenced (DEMO-009 has one); phasing by inheritance needs a trio",
+        // in the reason alone
+        "joint_call\tDEMO-001,DEMO-002\truns\tGLnexus joint call, somalier relationship check and the family report of DEMO-001, DEMO-002; left out: DEMO-003 has no gVCF yet: run run-all.sh DEMO-003 first; DEMO-009 has no gVCF yet: run run-all.sh DEMO-009 first (run step 38 again after its run)",
+    ] {
+        fs::remove_file(dir.join("de_novo.tsv")).ok();
+        let (page, served) = read(&format!("{header}\n{family}\t{row}\n"));
+        assert!(!show(&page).contains("DEMO-009"), "{row}: {}", show(&page));
+        assert!(!served, "{row}: the page opens the plan");
+        let plan = show(at(&page, &["state", "plan"]));
+        assert!(plan.contains("run step 38 again"), "{row}: {plan}");
+    }
+    fs::write(&plan, &text).unwrap();
+    // step 39 writes pedigree.tsv too, before step 38 has written its members
+    let pedigree = dir.join("pedigree.tsv");
+    let own = "sample\tsex\tfather\tmother\tpartner\n\
+               DEMO-001\tmale\t.\t.\tDEMO-002\n\
+               DEMO-002\tfemale\t.\t.\tDEMO-001\n\
+               DEMO-003\tfemale\tDEMO-001\tDEMO-002\t.\n";
+    let opens = |text: &str| {
+        fs::write(&pedigree, text).unwrap();
+        served_files(&dir, &members_of(&dir).unwrap())
+            .iter()
+            .any(|f| f == "pedigree.tsv")
+    };
+    assert!(opens(own), "a pedigree of the page's own people");
+    assert!(opens(&format!("#{own}")), "a header that starts with #");
+    for other in [
+        format!("{own}DEMO-009\tfemale\t.\t.\t.\n"),
+        own.replace("DEMO-003\tfemale\tDEMO-001", "DEMO-003\tfemale\tDEMO-009"),
+        format!("{own}# DEMO-009\tfemale\t.\t.\t.\n"),
+        "not a pedigree of DEMO-009\n".to_owned(),
+        // a column of the user's own, also in a file that is read as members.tsv
+        "sample\tnote\nDEMO-001\tsister of DEMO-009\n".to_owned(),
+        "sample\tsequenced\tnote\nDEMO-001\tyes\tsister of DEMO-009\n".to_owned(),
+        // the reader keeps the last of two columns with one name
+        "sample\tpartner\tpartner\nDEMO-001\tDEMO-009\tDEMO-002\n".to_owned(),
+    ] {
+        assert!(!opens(&other), "{other}");
+    }
+    // a waiting sample that the page lists is still named
+    let own = "joint_call\tDEMO-001,DEMO-002\twaiting\tDEMO-003 has no gVCF yet: run run-all.sh DEMO-003 first";
+    let (page, served) = read(&format!("{header}\n{family}\t{own}\n"));
+    assert!(served && show(at(&page, &["state", "plan"])).contains("DEMO-003 has no gVCF yet"));
+}
+
+/// The page shows and opens a plan only in the form og family plan writes: a
+/// comment, a cell or a column of the user's own, or a reason in other words
+/// can hold anything.
+#[test]
+fn a_plan_in_another_form_is_not_shown() {
+    let dir = tmp("other-plan").join("DEMO-FAMILY");
+    copy_tree(&demo(), &dir);
+    let plan = dir.join("family_plan.tsv");
+    let own = fs::read_to_string(&plan).unwrap();
+    let read = |text: &str| {
+        fs::write(&plan, text).unwrap();
+        let page = show(&family_page("DEMO-FAMILY", &dir).unwrap());
+        let files = served_files(&dir, &members_of(&dir).unwrap());
+        (page, files.iter().any(|f| f == "family_plan.tsv"))
+    };
+    let (page, opens) = read(&own);
+    assert!(opens && page.contains("carrier screen of DEMO-001 and DEMO-002"));
+    let secret = "/srv/private/DEMO-009";
+    let mut wrong = Vec::new();
+    for (what, text) in [
+        ("a comment line", format!("{own}# {secret}\n")),
+        ("a comment before the header", format!("# {secret}\n{own}")),
+        ("an extra cell", format!("{}\t{secret}\n", own.trim_end())),
+        (
+            "an extra column",
+            own.replace("\treason\n", &format!("\treason\t{secret}\n")),
+        ),
+        ("one line", format!("{secret}\n")),
+        (
+            "a reason in other words",
+            own.replace("WhatsHap phases", &format!("{secret} phases")),
+        ),
+        (
+            "text after a reason",
+            own.replace("and DEMO-002\n", &format!("and DEMO-002 {secret}\n")),
+        ),
+        (
+            "another analysis",
+            own.replace("\ttrio_phasing\t", &format!("\t{secret}\t")),
+        ),
+        (
+            "another decision",
+            own.replace("\truns\tcarrier", &format!("\t{secret}\tcarrier")),
+        ),
+        (
+            "another family",
+            own.replacen("DEMO-FAMILY\t", &format!("{secret}\t"), 1),
+        ),
+    ] {
+        assert!(text.contains(secret), "{what}: the case changed nothing");
+        let (page, opens) = read(&text);
+        if page.contains(secret) {
+            wrong.push(format!("{what}: on the page"));
+        }
+        if opens {
+            wrong.push(format!("{what}: in the file the page opens"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// Every plan and members file that og family wrote for the recorded cases is
+/// shown word for word and can be opened.
+#[test]
+fn a_plan_of_og_family_is_shown_whole() {
+    let golden = repo().join("tests/parity/golden/family");
+    let mut plans = 0;
+    for case in fs::read_dir(&golden).unwrap() {
+        let case = case.unwrap().path();
+        for file in ["plan.tsv", "out/family_plan.tsv"] {
+            let Ok(text) = fs::read_to_string(case.join(file)) else {
+                continue;
+            };
+            let what = case.file_name().unwrap().to_str().unwrap().to_owned();
+            let rows: Vec<Vec<&str>> = text
+                .lines()
+                .skip(1)
+                .map(|l| l.split('\t').collect())
+                .collect();
+            let dir = tmp("own-plan").join(rows[0][0]);
+            fs::create_dir(&dir).unwrap();
+            let members = fs::read_to_string(case.join("out/members.tsv")).unwrap_or_else(|_| {
+                let named: std::collections::BTreeSet<&str> =
+                    rows.iter().flat_map(|r| r[2].split(',')).collect();
+                let mut m =
+                    "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n".to_owned();
+                for s in named.into_iter().filter(|s| *s != ".") {
+                    m.push_str(&format!("{s}\t\t\t\t\tyes\tyes\n"));
+                }
+                m
+            });
+            fs::write(dir.join("members.tsv"), members).unwrap();
+            fs::write(dir.join("family_plan.tsv"), &text).unwrap();
+            let state = family_state(rows[0][0], &dir).unwrap();
+            let shown: Vec<Vec<&str>> = list(at(&state, &["plan"]))
+                .iter()
+                .map(|r| {
+                    ["analysis", "members", "decision", "reason"]
+                        .map(|k| st(at(r, &[k])))
+                        .to_vec()
+                })
+                .collect();
+            let want: Vec<Vec<&str>> = rows.iter().map(|r| r[1..].to_vec()).collect();
+            assert_eq!(shown, want, "{what}");
+            let files = served_files(&dir, &members_of(&dir).unwrap());
+            for f in ["family_plan.tsv", "members.tsv"] {
+                assert!(files.iter().any(|x| x == f), "{what}: {f} cannot be opened");
+            }
+            plans += 1;
+        }
+    }
+    assert!(plans > 9, "{plans} plans read");
+}
+
+/// Nextflow writes one family into `family/`, whatever its own name is. The
+/// page has the plan's rows, but neither that name nor a link to the file.
+#[test]
+fn a_plan_with_another_family_name_keeps_its_rows() {
+    let dir = tmp("nextflow-family").join("family");
+    copy_tree(&demo(), &dir);
+    let plan = dir.join("family_plan.tsv");
+    let own = fs::read_to_string(&plan).unwrap();
+    let page = family_page("family", &dir).unwrap();
+    let rows = list(at(&page, &["state", "plan"]));
+    assert_eq!(rows.len(), 5);
+    assert_eq!(
+        st(at(&rows[4], &["reason"])),
+        "carrier screen of DEMO-001 and DEMO-002"
+    );
+    let text = show(&page);
+    assert!(!text.contains("DEMO-FAMILY"), "{text}");
+    assert!(!text.contains("family_plan.tsv"), "a dead link: {text}");
+    // control: a plan with the name that a pedigree without one gets
+    fs::write(&plan, own.replace("DEMO-FAMILY\t", "family\t")).unwrap();
+    let text = show(&family_page("family", &dir).unwrap());
+    assert!(text.contains("family_plan.tsv"), "{text}");
+}
+
+/// members.tsv can be opened only in the form og family prepare writes, and a
+/// relative with no row of their own closes the family.
+#[test]
+fn a_members_file_in_another_form_is_not_opened() {
+    let dir = tmp("other-members").join("DEMO-FAMILY");
+    copy_tree(&demo(), &dir);
+    let path = dir.join("members.tsv");
+    let own = fs::read_to_string(&path).unwrap();
+    let mut wrong = Vec::new();
+    let opens = |text: &str| {
+        fs::write(&path, text).unwrap();
+        served_files(&dir, &members_of(&dir).unwrap())
+            .iter()
+            .any(|f| f == "members.tsv")
+    };
+    let with = |run: &str| {
+        own.replace("\tsequenced\n", "\tsequenced\trun\n")
+            .replace("\tyes\n", &format!("\tyes\t{run}\n"))
+    };
+    assert!(opens(&own));
+    assert!(
+        opens(&with("20261224T101112Z-4242-31337")),
+        "a run of step 38"
+    );
+    assert!(
+        opens(&with("4f-0a1b2c3d4e5f60718293a4b5c6d7e8")),
+        "a run of Nextflow"
+    );
+    for text in [
+        format!("{own}# DEMO-009\n"),
+        format!("{own}DEMO-001\tmale\tDEMO-009\t\t\tyes\tyes\n"),
+        own.replace("\tyes\n", "\tyes\tsister of DEMO-009\n"),
+        own.replace("DEMO-001\tmale", "DEMO-001\tbrother of DEMO-009"),
+        own.replace("\tyes\tyes\n", "\tsee DEMO-009\tyes\n"),
+        with("DEMO-009"),
+    ] {
+        assert!(text.contains("DEMO-009"));
+        if opens(&text) {
+            wrong.push(text);
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+    let text = own.replace("DEMO-003\tmale\tDEMO-001", "DEMO-003\tmale\tDEMO-009");
+    assert_ne!(text, own);
+    fs::write(&path, text).unwrap();
+    assert!(members_of(&dir).is_err());
+    let page = show(&family_state("DEMO-FAMILY", &dir).unwrap());
+    assert!(!page.contains("DEMO-009"), "{page}");
+    assert!(page.contains("the pedigree could not be read"), "{page}");
+}
+
+/// Why the pedigree could not be read is for the terminal: the reader's words
+/// hold the folder's path and the names in the file.
+#[test]
+fn an_unreadable_pedigree_says_so_in_fixed_words() {
+    let dir = tmp("unreadable-pedigree").join("trio");
+    fs::create_dir_all(&dir).unwrap();
+    let rows = "sample\tsex\tfather\tmother\tpartner\n\
+                DEMO-009\tmale\t.\t.\t.\nDEMO-009\tfemale\t.\t.\t.\n";
+    fs::write(dir.join("pedigree.tsv"), rows).unwrap();
+    let why = members_of(&dir).unwrap_err();
+    assert!(why.contains("DEMO-009"), "control: {why}");
+    let page = show(&family_state("trio", &dir).unwrap());
+    assert!(page.contains("the pedigree could not be read"), "{page}");
+    assert!(!page.contains("DEMO-009"), "{page}");
+    assert!(!page.contains(dir.to_str().unwrap()), "{page}");
 }
 
 fn status(t: &Trio) -> (Value, Value) {

@@ -313,7 +313,10 @@ pub fn messages(events: &[Value], steps: &[Step], start: usize) -> Vec<(usize, V
                 );
                 p.insert(
                     "state".into(),
-                    get(ev, "state").cloned().unwrap_or(Value::Null),
+                    match get(ev, "state") {
+                        Some(Value::Str(state)) => Value::Str(files::shown_result(state)),
+                        _ => Value::Null,
+                    },
                 );
             }
             if event_is(ev, "pgp_run_finished") {
@@ -829,7 +832,8 @@ impl Live {
             None => files::read_run_status(&d.join("logs/run_status.tsv"))
                 .ok()
                 .flatten(),
-        };
+        }
+        .map(files::RunStatus::shown);
         let started = status.as_ref().and_then(|s| s.started());
         let scoped;
         let events = if let Some(p) = publication {
@@ -1349,6 +1353,28 @@ pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A state in an events file of an earlier version is sent in the fixed
+    /// words too; one that is not text is not sent.
+    #[test]
+    fn a_step_message_gives_its_state_in_fixed_words() {
+        let lines = [
+            r#"{"event": "pgp_step", "step": "39", "state": "skipped (waiting: Planted-Aunt has no gVCF)"}"#,
+            r#"{"event": "pgp_step", "step": "06", "state": "started"}"#,
+            r#"{"event": "pgp_step", "step": "06", "state": ["Planted-Aunt"]}"#,
+        ];
+        let sent = messages(&files::events_from_lines(lines), &[], 0);
+        let states: Vec<_> = sent.iter().map(|(_, p)| get(p, "state").cloned()).collect();
+        let text = |t: &str| Some(Value::Str(t.to_owned()));
+        assert_eq!(
+            states,
+            [
+                text("skipped (waiting for results from the family)"),
+                text("started"),
+                None
+            ]
+        );
+    }
 
     /// In the child process only (see the test below): installs og's panic
     /// hook, then reads a summary whose collector panics.

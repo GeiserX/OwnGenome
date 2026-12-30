@@ -1,4 +1,6 @@
 family	analysis	members	decision	reason
-DEMO-FAMILY	joint_call	DEMO-001,DEMO-002,DEMO-003	runs	three members have a gVCF
-DEMO-FAMILY	trio_phasing	DEMO-003	runs	both parents of DEMO-003 are sequenced
-DEMO-FAMILY	couple_carrier	DEMO-001,DEMO-002	runs	the pedigree marks them as partners
+DEMO-FAMILY	joint_call	DEMO-001,DEMO-002,DEMO-003	runs	GLnexus joint call, somalier relationship check and the family report of DEMO-001, DEMO-002, DEMO-003
+DEMO-FAMILY	trio_phasing	DEMO-003	runs	WhatsHap phases DEMO-003 by inheritance from both parents
+DEMO-FAMILY	inheritance_map	DEMO-003	runs	the allele each sequenced parent passed on, and the chromosome map, of DEMO-003
+DEMO-FAMILY	shared_segments	DEMO-001,DEMO-002,DEMO-003	runs	Beagle phases the joint call against step 26b's panel and hap-ibd lists the DNA each pair shares
+DEMO-FAMILY	couple_carrier	DEMO-001,DEMO-002	runs	carrier screen of DEMO-001 and DEMO-002

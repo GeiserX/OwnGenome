@@ -48,7 +48,7 @@ A lock that was taken on another computer or in another container says nothing h
 | `running` | A task of it has started, or some have finished and others are still to come |
 | `done` | Its tasks finished well, or `run-all.sh` recorded it `ok` |
 | `failed` | A task of it failed and was not retried with success, or `run-all.sh` recorded it failed |
-| `skipped` | `run-all.sh` did not start it; `reason` says why |
+| `skipped` | `run-all.sh` did not start it; `reason` says why. The live page and the reports give it in a few fixed words, for example `data not installed`; `og run state` and `run_status.tsv` give all of it |
 | `not finished` | The run ended before the step did |
 | `not planned` | No row and no task: a `nextflow run` without `run-all.sh` that has not shown this step, or a step that a run that ended well did not need, such as the read trimming in a run from a BAM |
 

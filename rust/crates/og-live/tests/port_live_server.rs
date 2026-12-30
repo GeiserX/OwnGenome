@@ -121,6 +121,54 @@ fn state_json_is_the_run_state_with_anchors_headlines_and_plugins() {
     assert_eq!(s(get_key(get_key(&v, "run"), "state")), "running");
 }
 
+/// The live page gives a skipped step's reason in the reports' fixed words.
+/// The run's own table, which the terminal reads, keeps the whole reason.
+#[test]
+fn state_json_gives_a_skipped_steps_reason_in_fixed_words() {
+    let (w, srv) = site("skip-reasons");
+    let folder = w.root().join(RUN);
+    let status = folder.join("logs/run_status.tsv");
+    let rows = fs::read_to_string(&status).unwrap();
+    write(
+        &status,
+        &format!(
+            "{rows}step\t30\tskipped (data not installed: planted-folder/scores.tsv.gz)\n\
+             step\t39\tskipped (waiting: planted-partner has no ClinVar hits yet)\n"
+        ),
+    );
+    let page = format!("/runs/{RUN}");
+    let v = get(srv.port(), &format!("{page}/state.json")).json();
+    let Value::Array(steps) = get_key(&v, "steps") else {
+        panic!("no steps: {v:?}")
+    };
+    let reason = |n: &str| {
+        let step = steps.iter().find(|x| s(get_key(x, "step")) == n).unwrap();
+        s(get_key(step, "reason")).to_owned()
+    };
+    assert_eq!(reason("30"), "data not installed");
+    assert_eq!(reason("39"), "waiting for results from the family");
+    for path in ["/", "/state.json", "/snapshot.json"] {
+        let r = get(srv.port(), &format!("{page}{path}"));
+        assert_eq!(r.status, 200, "{path}");
+        let body = String::from_utf8_lossy(&r.body).into_owned();
+        assert!(!body.contains("planted-"), "{path}: {body}");
+    }
+    let sources = Sources {
+        traces: &[],
+        events: None,
+        stale: false,
+    };
+    let catalogue = og_runlog::steps::read_steps(&repo().join("assets/steps.tsv")).unwrap();
+    let table = RunFiles::read(&folder, &sources)
+        .unwrap()
+        .state(RUN, &catalogue, state::now(), &jiff::tz::TimeZone::system())
+        .table();
+    assert!(
+        table.contains("(waiting: planted-partner has no ClinVar hits yet)"),
+        "{table}"
+    );
+}
+
 #[test]
 fn a_run_is_finished_while_pgp_run_finished_is_its_newest_message() {
     let w = Work::new("finished");
