@@ -168,8 +168,9 @@ pub const SINGLE_COPY_X: &[(i128, i128)] = &[
 
 /// chrX's single-copy part cut into five stretches, 0-based half-open:
 /// distal and proximal Xp, and proximal, mid, and distal Xq, so an
-/// interstitial change that leaves both ends intact reads as regional when at
-/// least one end stretch has a majority of intact blocks.
+/// interstitial change with an intact majority in an end stretch reads as
+/// regional when two readable ranges fall on opposite sides of the 10% floor
+/// (otherwise `extent_unresolved`).
 pub const X_BINS: [(&str, i128, i128); 5] = [
     ("distal Xp", 0, 25_000_000),
     ("proximal Xp", 25_000_000, 58_100_000),
