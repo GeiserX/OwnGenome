@@ -107,7 +107,7 @@ The default target for `--reference` is the GRCh38 no-ALT FASTA that `setup.sh` 
 
 Nextflow compares the full ordered sequence list with the target, including lengths and any available `M5` digests. The check also applies to exomes and rows with a VCF. A matching BAM must have coordinate order. Nextflow reads an indexed match directly and builds any missing BAM index in the work folder. For a matching CRAM, it checks the decoded BAM against the source.
 
-If the references differ, run Nextflow directly with `-profile docker`. The launcher stops on a mismatch. Use an empty call directory and omit the VCF and gVCF columns. To keep a vendor VCF, submit the VCF alone. A call pair cannot prove which alignment produced it.
+If the references differ, the run recovers the paired short reads and aligns them again. `run-all.sh` does this when it selects no VCF and the call directory is empty. For Nextflow started directly, use `-profile docker`, an empty call directory and no VCF or gVCF columns. Calls from another alignment stop the run in both cases. To keep a vendor VCF, submit the VCF alone. A call pair cannot prove which alignment produced it.
 
 Nextflow recovers complete short-read pairs, including unmapped mates. It checks counts before and after alignment. It uses minimap2 by default. Set `REALIGN_ALIGNER=bwamem2` in the environment to use BWA-MEM2. Recovery builds a private index if the installed index lacks a valid receipt. For long reads or incomplete pairs, supply a matching alignment or the original reads.
 
@@ -115,7 +115,7 @@ The original files stay in place. Each verified result has its own folder under 
 
 With `cram_archive`, the generation also holds an `archive/` folder. Each later archive run checks the recovered BAM, CRAM, index, flagstat and checksum against `archive.sha256`. If the receipt is missing or a digest differs, use a fresh results directory.
 
-CRAM decoding runs offline. For external bases, supply the original FASTA and its `.fai`. Only `--cram_refget` permits requests to EBI. The fetch task receives only missing sequence digests. It checks each response before the decoder uses it.
+CRAM decoding runs offline. For external bases, supply the original uncompressed FASTA and its `.fai`. Only `--cram_refget` permits requests to EBI. The fetch task receives only missing sequence digests. It checks each response before the decoder uses it.
 
 ### From reads
 

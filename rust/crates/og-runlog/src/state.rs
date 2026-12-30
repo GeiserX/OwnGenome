@@ -313,13 +313,13 @@ fn starts_past(p: &str, ps: &IndexMap<String, ProcessCounts>) -> bool {
     let ran = |p: &str| ps.get(p).is_some_and(ProcessCounts::ran);
     match p {
         "MINIMAP2_INDEX" => ran("ALIGN_MINIMAP2") || ran("ALIGNMENT_PRECHECK"),
-        // RunFiles checks every current alignment route before this exemption.
+        // With VERIFY_REALIGN in the table, check_alignment_route has compared the
+        // recorded route with the tasks, so no later step has to show that the
+        // alignment was used: an exome has no INDEXCOV, and its calling can fail. An
+        // older table has no such row: there, an index with no alignment is the sign.
         "ALIGN_MINIMAP2" => {
             ran("ALIGNMENT_PRECHECK")
-                && (ran("VERIFY_REALIGN")
-                    || ran("INDEXCOV")
-                    || ran("VCF_PRECHECK")
-                    || ran("CRAM_TO_BAM"))
+                && (ps.contains_key("VERIFY_REALIGN") || !ran("MINIMAP2_INDEX"))
         }
         "DEEPVARIANT" => ran("VCF_PRECHECK"),
         _ => false,
@@ -796,6 +796,29 @@ pub fn last_heard(sample_dir: &Path, extra: &[&Path]) -> Option<f64> {
     )
 }
 
+/// Compare the table `all`, read from `pt_path`, with the alignment route that the
+/// same run recorded beside it. A route that is missing, or that the tasks do not
+/// bear out, leaves the check of the alignment unfinished. The table of a pipeline
+/// without routes has no `VERIFY_REALIGN` and stays as it is.
+pub fn check_alignment_route(pt_path: &Path, all: &mut IndexMap<String, ProcessCounts>) {
+    if !all.contains_key("VERIFY_REALIGN")
+        || !["ALIGNMENT_PRECHECK", "ALIGN_MINIMAP2", "VERIFY_REALIGN"]
+            .iter()
+            .any(|&p| all.get(p).is_some_and(ProcessCounts::ran))
+    {
+        return;
+    }
+    let read = |name| std::fs::read_to_string(pt_path.with_file_name(name)).ok();
+    let valid = read("alignment-route.tsv")
+        .zip(read("process_input.tsv"))
+        .is_some_and(|(rows, source)| files::alignment_complete(&rows, &source, all));
+    if !valid {
+        all.entry("ALIGNMENT_PRECHECK".to_owned())
+            .or_default()
+            .unfinished += 1;
+    }
+}
+
 /// What [`RunFiles::read`] reads beyond the sample folder.
 pub struct Sources<'a> {
     /// Trace files; empty means the run's own under `../pipeline_info`.
@@ -840,23 +863,8 @@ impl RunFiles {
         {
             process_status = None;
         }
-        if let Some(all) = process_status.as_mut()
-            && all.contains_key("VERIFY_REALIGN")
-            && ["ALIGNMENT_PRECHECK", "ALIGN_MINIMAP2", "VERIFY_REALIGN"]
-                .iter()
-                .any(|&p| all.get(p).is_some_and(ProcessCounts::ran))
-        {
-            let route = pt_path.with_file_name("alignment-route.tsv");
-            let input = pt_path.with_file_name("process_input.tsv");
-            let valid = std::fs::read_to_string(route)
-                .ok()
-                .zip(std::fs::read_to_string(input).ok())
-                .is_some_and(|(rows, source)| files::alignment_complete(&rows, &source, all));
-            if !valid {
-                all.entry("ALIGNMENT_PRECHECK".to_owned())
-                    .or_default()
-                    .unfinished += 1;
-            }
+        if let Some(all) = process_status.as_mut() {
+            check_alignment_route(&pt_path, all);
         }
         Ok(RunFiles {
             status,
@@ -1644,6 +1652,92 @@ mod tests {
             .map(|s| (s.step.as_str(), need.contains(s.step.as_str())))
             .collect();
         assert_eq!(now, NEEDS_READS);
+    }
+
+    /// An exome from an indexed BAM that matches: no task aligned, `INDEXCOV` does
+    /// not run, and calling failed. The recorded route alone says that step 02 is done.
+    #[test]
+    fn a_recorded_route_excuses_the_aligner_whatever_later_steps_did() {
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        let d = std::env::temp_dir().join(format!("og-route-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("nextflow")).unwrap();
+        let mut table = "process\tsucceeded\tcached\tfailed\tignored\tunfinished\n".to_owned();
+        // Steps can share a process, and the table has one row for each.
+        let all: std::collections::BTreeSet<_> = steps.iter().flat_map(|s| &s.processes).collect();
+        for p in all {
+            let (ran, failed) = (p == "ALIGNMENT_PRECHECK", p == "DEEPVARIANT");
+            table += &format!("{p}\t{}\t0\t{}\t0\t0\n", u8::from(ran), u8::from(failed));
+        }
+        std::fs::write(d.join("nextflow/process_status.tsv"), table).unwrap();
+        std::fs::write(
+            d.join("nextflow/process_input.tsv"),
+            "sample\tinput\tgvcf\nS1\tbam\tno\n",
+        )
+        .unwrap();
+        for (route, want) in [
+            (Some("bam"), StepState::Done),
+            (Some("pending"), StepState::NotFinished),
+            (Some("private"), StepState::NotFinished),
+            (None, StepState::NotFinished),
+        ] {
+            let path = d.join("nextflow/alignment-route.tsv");
+            let _ = std::fs::remove_file(&path);
+            if let Some(r) = route {
+                let row = format!("run\tS1\t{r}\t-\t-\t-\t-\t-\t-\t0\n");
+                let head = "run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups\n";
+                std::fs::write(&path, head.to_owned() + &row).unwrap();
+            }
+            let src = Sources {
+                traces: &[],
+                events: None,
+                stale: false,
+            };
+            let run = RunFiles::read(&d, &src).unwrap();
+            let st = run.state("S1", &steps, 0.0, &TimeZone::UTC);
+            let of = |id| st.steps.iter().find(|o| o.step.step == id).unwrap().state;
+            assert_eq!(of("02"), want, "{route:?}");
+            assert_eq!(of("03"), StepState::Failed);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The same exome in a table written before the recovery processes existed. It has
+    /// no route, and step 02 stays done unless an index was built with no alignment.
+    #[test]
+    fn a_table_without_recovery_rows_excuses_the_aligner_of_an_exome_bam() {
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        let step = steps.iter().find(|s| s.step == "02").unwrap();
+        let count = |succeeded| ProcessCounts {
+            succeeded,
+            ..ProcessCounts::default()
+        };
+        for (indexed, want) in [(0, StepState::Done), (1, StepState::NotFinished)] {
+            let mut all: IndexMap<String, ProcessCounts> = steps
+                .iter()
+                .flat_map(|s| &s.processes)
+                .filter(|p| !RECOVERY.contains(&p.as_str()))
+                .map(|p| (p.clone(), count(0)))
+                .collect();
+            all.insert("ALIGNMENT_PRECHECK".to_owned(), count(1));
+            all.insert("MINIMAP2_INDEX".to_owned(), count(indexed));
+            all.get_mut("DEEPVARIANT").unwrap().failed = 1;
+            let rows: Vec<(&str, &ProcessCounts)> = step
+                .processes
+                .iter()
+                .filter_map(|p| all.get(p).map(|r| (p.as_str(), r)))
+                .collect();
+            let got = state_from_process_status(step, &rows, &all);
+            assert_eq!(got, want, "index tasks: {indexed}");
+        }
     }
 
     /// A direct run from the samples of `process_input.tsv`: a step is not planned

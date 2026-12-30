@@ -254,11 +254,11 @@ if command -v nextflow >/dev/null; then
   # Give the Illumina control two reads in separate 16 KiB index bins.
   # This lets indexcov finish so the sample reaches the platform check.
   NF_SHORT="${NF_FIXTURE}/illumina.bam"
-  if ! read -r short_chrom short_length < <(
-    awk '$1 ~ /^(chr)?[0-9]+$/ && $2 >= 16385 { print $1, $2; exit }' "${GENOME_DIR}/${NF_REF}.fai"
+  if ! read -r short_chrom < <(
+    awk '$1 ~ /^(chr)?[0-9]+$/ && $2 >= 16385 { print $1; exit }' "${GENOME_DIR}/${NF_REF}.fai"
   ) || ! {
     printf '@HD\tVN:1.6\tSO:coordinate\n'
-    printf '@SQ\tSN:%s\tLN:%s\n' "$short_chrom" "$short_length"
+    awk -v OFS='\t' '{ print "@SQ", "SN:" $1, "LN:" $2 }' "${GENOME_DIR}/${NF_REF}.fai"
     printf '@RG\tID:short\tSM:HG002ill\tPL:ILLUMINA\n'
     for position in 1 16385; do
       printf 'short-%s\t0\t%s\t%s\t60\t1M\t*\t0\t0\tN\tI\tRG:Z:short\n' "$position" "$short_chrom" "$position"
