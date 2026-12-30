@@ -154,6 +154,10 @@ pub const SWITCHES: &[&str] = &[
     "SKIP_TRIM",
     "INTERVALS",
     "ALIGN_DIR",
+    "CRAM_REF",
+    "CRAM_REFGET",
+    "REALIGN_TRIM",
+    "REALIGN_ALIGNER",
     "TOOLS",
     "KIR",
     "HLA_QC",
@@ -212,10 +216,18 @@ fn known(switches: &str) -> Vec<&str> {
 
 /// Switches newer than some run logs, whose default an older run had
 /// without naming them in `meta switches`: `INPUT` (automatic input
-/// selection) and `DV_GPU` (DeepVariant on the CPU). A replay drops them
+/// selection), `DV_GPU` (`DeepVariant` on the CPU) and the four of the read
+/// recovery (none). A replay drops them
 /// whatever the log names, so the replaying shell cannot turn them on for a
 /// run that never had them.
-const NEWER_SWITCHES: &[&str] = &["INPUT", "DV_GPU"];
+const NEWER_SWITCHES: &[&str] = &[
+    "INPUT",
+    "DV_GPU",
+    "CRAM_REF",
+    "CRAM_REFGET",
+    "REALIGN_TRIM",
+    "REALIGN_ALIGNER",
+];
 
 /// The variables a replay drops from its environment before it sets the
 /// recorded command's own assignments: every switch the run read

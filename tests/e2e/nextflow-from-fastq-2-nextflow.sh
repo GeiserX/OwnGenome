@@ -204,6 +204,8 @@ check_eq "control: the check sees the CPSR card, which never runs here, as Not r
 # index stays untouched and its sibling CRAM must survive the archive task.
 REAL="nf-realign"
 mkdir -p "$G/$REAL" "$CASE_TMP/recovery"
+cp "$G/$BAM" "$G/$REAL/match.bam"
+cp "$G/$BAM.bai" "$G/$REAL/match.bam.bai"
 sam view -H --no-PG "$BAM" | awk '!added && !/^@HD|^@SQ/ {print "@SQ\tSN:unused_alt\tLN:200"; added=1} {print}' > "$G/$REAL/header"
 sam reheader -P "$REAL/header" "$BAM" > "$G/$REAL/vendor.bam"
 sam index "$REAL/vendor.bam"
@@ -214,7 +216,7 @@ vendor_identity() {
 before=$(vendor_identity)
 cat > "$CASE_TMP/recovery/input.csv" << EOF
 sample,sex,bam,bam_index
-match,male,$G/$BAM,$G/$BAM.bai
+match,male,$G/$REAL/match.bam,$G/$REAL/match.bam.bai
 recover,male,$G/$REAL/vendor.bam,$G/$REAL/vendor.bam.bai
 EOF
 dest="$G/$REAL/results"

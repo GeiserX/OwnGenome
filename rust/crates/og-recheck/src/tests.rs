@@ -1805,13 +1805,34 @@ fn a_replay_of_an_older_run_drops_the_switches_it_could_not_name() {
     // exported DV_GPU=1 or INPUT in the replaying shell must not reach
     // run-all.sh, or a CPU run would replay on the GPU.
     let old = crate::rerun::dropped_env("GENOME_DIR TOOLS NXF_VER");
-    for name in ["GENOME_DIR", "TOOLS", "NXF_VER", "INPUT", "DV_GPU"] {
+    for name in [
+        "GENOME_DIR",
+        "TOOLS",
+        "NXF_VER",
+        "INPUT",
+        "DV_GPU",
+        "CRAM_REF",
+        "CRAM_REFGET",
+        "REALIGN_TRIM",
+        "REALIGN_ALIGNER",
+    ] {
         assert!(old.contains(&name), "{name} not dropped: {old:?}");
     }
     // A newer log names them; each is dropped once, and names outside
     // SWITCHES never are.
     let new = crate::rerun::dropped_env("TOOLS DV_GPU INPUT PATH");
-    assert_eq!(new, ["TOOLS", "DV_GPU", "INPUT"]);
+    assert_eq!(
+        new,
+        [
+            "TOOLS",
+            "DV_GPU",
+            "INPUT",
+            "CRAM_REF",
+            "CRAM_REFGET",
+            "REALIGN_TRIM",
+            "REALIGN_ALIGNER"
+        ]
+    );
 }
 
 #[test]

@@ -925,6 +925,33 @@ case "$f" in "$g"/*) grep '^#' "$f" ;; *) exit 1 ;; esac
     (String::from_utf8(out).unwrap(), failures)
 }
 
+#[test]
+fn selected_cram_can_be_unindexed_but_an_orphan_index_fails() {
+    let tmp = scratch("cram-layout");
+    let g = tmp.join("genome");
+    let dir = g.join("s1/vendor");
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("s1_sorted.cram");
+    let settings = [("ALIGN_DIR", "vendor"), ("INPUT", "cram")];
+    std::fs::write(&input, b"fixture").unwrap();
+    let (out, failures) = sample_section(&g, "s1", &settings);
+    assert_eq!(failures, 0, "{out}");
+    assert!(
+        out.contains("private indexed BAM") && out.contains("Path B (CRAM"),
+        "{out}"
+    );
+    std::fs::write(dir.join("s1_sorted.cram.crai"), b"index").unwrap();
+    let (out, failures) = sample_section(&g, "s1", &settings);
+    assert_eq!(failures, 0, "{out}");
+    assert!(out.contains("CRAM index (.crai) present"), "{out}");
+    std::fs::remove_file(input).unwrap();
+    let (out, failures) = sample_section(&g, "s1", &settings);
+    assert!(
+        failures > 0 && out.contains("Index without alignment"),
+        "{out}"
+    );
+}
+
 /// A synthetic one-sample VCF header with chr1 of LENGTH.
 fn vcf_with_chr1(length: &str) -> String {
     format!(

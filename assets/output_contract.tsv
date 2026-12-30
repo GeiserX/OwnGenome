@@ -463,6 +463,10 @@ switch	THREADS	-	-	-	-	stable	-	-
 switch	SKIP_TRIM	-	-	-	-	stable	-	-
 switch	INTERVALS	-	-	-	-	stable	-	-
 switch	ALIGN_DIR	-	-	-	-	stable	-	-
+switch	REALIGN_TRIM	-	-	-	-	experimental	-	-
+switch	REALIGN_ALIGNER	-	-	-	-	experimental	-	-
+switch	CRAM_REFGET	-	-	-	-	experimental	-	-
+switch	CRAM_REF	-	-	-	-	experimental	-	-
 switch	TOOLS	-	-	-	-	stable	-	-
 switch	KIR	-	-	-	-	experimental	-	-
 switch	HLA_QC	-	-	-	-	experimental	-	-

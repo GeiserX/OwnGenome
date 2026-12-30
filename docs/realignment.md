@@ -2,11 +2,11 @@
 
 The pipeline aligns to NCBI's **GRCh38 no-ALT analysis set** (`reference/GRCh38_no_alt_analysis_set.fasta`, 195 sequences). Versions before it used the Broad `hg38` FASTA (`reference/Homo_sapiens_assembly38.fasta`, 3,366 sequences with ALT, HLA and decoy contigs). A BAM aligned to the old file, or to any other GRCh38 file such as a vendor's, does not match the new one, and every result made from that BAM has to be made again.
 
-This page says why, what to redo, what to keep, how to do it one sample at a time on your own machine, and how to check that a BAM is on the new reference. `validate-setup.sh` refuses a BAM from another reference, so a run cannot mix the two by accident.
+This page says why, what to redo, what to keep, how to do it one sample at a time on your own machine, and how to check that a BAM is on the new reference. `validate-setup.sh` warns about a BAM from another reference. The run then aligns its paired short reads again, and stops if the calls beside the BAM belong to another alignment, so it cannot mix the two by accident.
 
 ## Recover paired reads in standalone step 03
 
-Use this route to call variants from one sample. Setup and `run-all.sh` still require a matching alignment.
+Use this route to call variants from one sample. `run-all.sh` and Nextflow [recover the same reads](nextflow.md#vendor-alignments) for a whole run.
 
 Put `S_sorted.bam` or `S_sorted.cram` in `$GENOME_DIR/S/aligned/` for sample `S`. Keep any `.bam.bai` or `.cram.crai` beside it. Set `ALIGN_DIR` to use another input folder. Choose `INPUT=bam` or `INPUT=cram` when both exist.
 
@@ -166,7 +166,7 @@ sam view -H "$BAM" | grep -c -E 'SN:(chr[^[:space:]]*_alt|HLA-)'   # 0
 sam view -H "$BAM" | grep '^@PG' | grep -o 'GRCh38_no_alt_analysis_set[^ ]*'   # the minimap2 line names GRCh38_no_alt_analysis_set.sr.mmi
 ```
 
-`validate-setup.sh` is the one that matters: it compares the BAM's sequence names and lengths with the reference's `.fai`, in order, and on a BAM from another reference fails with `this BAM was aligned to a different reference: realign (docs/realignment.md)` and the first sequence that differs. When the BAM's `@SQ` lines also carry `M5`, the MD5 of each sequence's bases (Picard, GATK and many vendors write it; minimap2 and bwa-mem2 do not), it compares each one with the reference's `.dict`: a BAM aligned to other bases under the same names and lengths fails with `this BAM was aligned to a FASTA with other bases than REF_FASTA` and the first sequence whose MD5 differs. It also checks that the BAM is coordinate-sorted and passes `samtools quickcheck`. `run-all.sh` runs it before any step.
+`validate-setup.sh` is the one that matters: it compares the BAM's sequence names and lengths with the reference's `.fai`, in order, and on a BAM from another reference warns with `BAM needs automatic realignment if paired short reads can be recovered` and the first sequence that differs. When the BAM's `@SQ` lines also carry `M5`, the MD5 of each sequence's bases (Picard, GATK and many vendors write it; minimap2 and bwa-mem2 do not), it compares each one with the reference's `.dict`: a BAM aligned to other bases under the same names and lengths gets the same warning, with the first sequence whose MD5 differs. With a VCF selected beside such a BAM, setup fails. It also checks that the BAM is coordinate-sorted and passes `samtools quickcheck`. `run-all.sh` runs it before any step.
 
 The VCF made from the new BAM names no ALT contig either:
 
@@ -201,7 +201,7 @@ Step 02 builds its own minimap2 index for it the first time, `GRCh38_no_alt_anal
 
 Both references have the same `@SQ` names and lengths. To distinguish them, `validate-setup.sh` checks the reference argument in each aligner's `@PG` command. Minimap2 names its index (`..._maskedGRC.sr.mmi`). BWA-MEM2 names the FASTA (`..._maskedGRC.fasta`). A name like `x_maskedGRC` in a read group, option or input filename has no effect.
 
-Setup rejects a BAM if the reference argument indicates the opposite mask. If the header lacks the aligner's command, setup warns for a masked target and skips this check for a default target. Nextflow stops at `ALIGNMENT_PRECHECK` on a mismatch. Standalone step 03 can recover short reads when `scripts/lib/input-validation.sh` detects the opposite mask.
+If the reference argument indicates the opposite mask, setup warns and names the difference; `run-all.sh`, Nextflow and standalone step 03 then recover the paired short reads and align them to the selected reference. Calls from another alignment stop the run. If the header lacks the aligner's command, setup warns for a masked target and skips this check for a default target; when sequence names and lengths match and neither `M5` digests nor a usable aligner command establish a mismatch, that warning is inconclusive and an indexed BAM can still be used directly.
 
 Keep `_maskedGRC` in the filenames that setup and step 02 assign. [Reference setup](00-reference-setup.md#grch38-reference-genome) rejects a masked FASTA without that marker or a default FASTA with it.
 
