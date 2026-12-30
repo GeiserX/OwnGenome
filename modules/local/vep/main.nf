@@ -129,9 +129,11 @@ process VEP_CLINVAR_NORM {
     task.ext.when == null || task.ext.when
 
     script:
+    // Preserve the P/LP-subset marker in the normalized filename so og lookup
+    // still recognizes the subset while keeping full-ClinVar inputs distinct.
+    // Said here and not in the script: a script that holds the word og is keyed
+    // on bin/og, and VEP would run again at every release.
     """
-    # Preserve the P/LP-subset marker in the normalized filename so og lookup
-    # still recognizes the subset while keeping full-ClinVar inputs distinct.
     case "${clinvar}" in
         *clinvar_pathogenic*) OUT=clinvar_pathogenic_vep.norm.vcf.gz ;;
         *)                    OUT=clinvar_vep.norm.vcf.gz ;;

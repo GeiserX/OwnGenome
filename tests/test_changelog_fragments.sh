@@ -268,6 +268,12 @@ g commit -q -m 'feat: crate code'
 expect 1 "check: crate source (not its tests/) is user-facing" check "$BASE"
 cause "rust/crates/og-x/src/lib.rs"
 
+start e2
+put bin/og $'#!/bin/sh\n# og release: 0.8.2\necho changed'
+g commit -q -m 'fix: the starter script'
+expect 1 "check: bin/og needs a fragment outside a release" check "$BASE"
+cause "bin/og"
+
 start f
 put docs/x.md 'typo fixed'
 g commit -q -m $'docs: fix a typo\n\nChangelog: none'
