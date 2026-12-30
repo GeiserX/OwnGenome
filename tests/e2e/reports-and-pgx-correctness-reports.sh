@@ -119,7 +119,7 @@ run_step 24-html-report.sh "$SAMPLE"
 check_step_exit 24-html-report.sh
 grep -A3 '^## Variant Prioritization (slivar)' "$TXT"
 check "text: step 31's old result is marked stale" \
-  grep -q 'STALE: from an earlier run.*step 31 was skipped (needs VEP, step 13 failed)' "$TXT"
+  has 'STALE: from an earlier run.*step 31 was skipped \(needs VEP\)' "$(grep -A3 '^## Variant Prioritization (slivar)' "$TXT")"
 check "HTML: step 31's old result is marked stale" grep -q '<div class="stale">STALE: from an earlier run.*step 31 was skipped' "$HTML"
 check "text: step 06 (ok in that run) is not stale" lacks 'STALE' "$(grep -A3 '^## ClinVar Pathogenic Screen' "$TXT")"
 
