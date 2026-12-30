@@ -1892,6 +1892,10 @@ fn the_blood_group_and_couple_cards() {
             &format!("{fam}/relationships.tsv"),
             &format!("sample_a\tsample_b\tverdict\trun\nP1\tP2\t{verdict}\t{mark}\n"),
         );
+        put(
+            &format!("{fam}/sex_check.tsv"),
+            &format!("sample\tverdict\trun\nP1\tok\t{mark}\nP2\tok\t{mark}\n"),
+        );
         let (txt, html) = reports(&summary_of("P2", &d));
         for r in [&txt, &html] {
             assert_eq!(

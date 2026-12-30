@@ -2,6 +2,9 @@
 # Step 38 with parents who are related: a correct family goes on with a
 # warning, a wrong sample far from the expected number stops the step, and the
 # warning says in family_report.md what the check cannot rule out.
+# The last part runs the step again on a family of two partners, refused before or
+# passed before: while it runs, and after its joint call failed or the run was
+# killed, their couple screen is held. Only a check that ends and passes shows it.
 # og family runs for real. somalier's tables are written here: the numbers are
 # what its formula gives on simulated genotypes, no real person's data.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -30,7 +33,13 @@ if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
   exit
 fi
 case "${*:2}" in
-  glnexus_cli*) printf 'BCF\n'; exit 0 ;;
+  glnexus_cli*)
+    case "${GLNEXUS_DOES:-}" in
+      fail) exit 1 ;;
+      wait) : > "${CASE_WORK}/joint-call"
+        for _ in $(seq 600); do [ ! -e "${CASE_WORK}/joint-call-go" ] || break; sleep 0.1; done ;;
+    esac
+    printf 'BCF\n'; exit 0 ;;
   "bcftools view -Oz -o /genome/family/family.new.vcf.gz "*)
     # The joint call: a header with the two members, and the BGZF end-of-file block.
     { { printf '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n'
@@ -120,3 +129,65 @@ stops one-sample-twice        siblings      1.000 0       # the father's sample 
 stops father-as-child         cousins       0.500 0       # the grandfather's own son as his grandchild
 # What relatedness cannot see: the child's brother as the child, a warning only
 goes_on brother-as-child      cousins       0.337 640
+
+# --- the step runs again ------------------------------------------------------------------
+# partners RELATEDNESS IBS0: two partners, with somalier's numbers for them
+partners() {
+  MEMBER_A=fa MEMBER_B=gf
+  printf 'sample\tsex\tfather\tmother\tpartner\nfa\tfemale\t.\t.\tgf\ngf\tmale\t.\t.\tfa\n' > "${CASE_WORK}/partners.tsv"
+  printf '#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\nfa\tgf\t%s\t%s\t5000\t17000\n' "$1" "$2" > "${SOMALIER_TABLES}/family.pairs.tsv"
+  { printf '#family_id\tsample_id\tgt_depth_mean\tp_middling_ab\tX_n\tX_het\tX_hom_alt\tY_n\tY_depth_mean\n'
+    printf 'family\tfa\t30\t0.01\t350\t150\t200\t40\t0.1\nfamily\tgf\t30\t0.01\t350\t0\t200\t40\t15\n'; } > "${SOMALIER_TABLES}/family.samples.tsv"
+}
+again() { run_expect "$1" "$2" "${SCRIPTS}/38-family.sh" family "${CASE_WORK}/partners.tsv"; }
+# screen WANT WHEN: the couple screen of the two on the family's page: held or shown
+screen() {
+  local got
+  got=$("${REPO_ROOT}/bin/og" live family state "$F" | python3 -c 'import json, sys; print("held" if json.load(sys.stdin)["couples"][0]["held"] else "shown")') || got=error
+  [ "$got" = "$1" ] || fail "$2: the couple screen is ${got}, not $1"
+}
+refuse() { partners 0.500 0; again 1 "$1"; screen held "$1"; }
+
+rm -rf "$F"
+mkdir -p "$F"
+partners -0.003 1936
+again 0 partners-pass
+screen shown partners-pass
+refuse partners-refused
+[ -f "${F}/relationships.tsv" ] || fail "the refused check left no relationships.tsv"
+
+GLNEXUS_DOES=fail again 1 joint-call-fails
+[ ! -e "${F}/relationships.tsv" ] && [ -e "${F}/members.tsv" ] || fail "the failed run left another folder than this case is about: $(ls "$F")"
+screen held "after a joint call that failed"
+GLNEXUS_DOES=fail again 1 joint-call-fails-twice
+screen held "after a second one that failed"
+
+# The pipeline moves the check's tables alone, and publishes the new members.tsv later.
+refuse pipeline-refused
+mkdir -p "${F}/previous/29990101T000000Z"
+mv "${F}"/{relationships,sex_check}.tsv "${F}/family_report.md" "${F}/previous/29990101T000000Z/"
+screen held "a pipeline run that did not end"
+printf '\n' >> "${F}/members.tsv"
+screen held "a pipeline run that did not end, with its new members"
+rm -rf "${F}/previous"
+
+refuse killed-refused
+rm -f "${CASE_WORK}/joint-call"
+GLNEXUS_DOES="wait" "${SCRIPTS}/38-family.sh" family "${CASE_WORK}/partners.tsv" > "${CASE_WORK}/killed.out" 2>&1 &
+step_pid=$!
+for _ in $(seq 600); do [ ! -e "${CASE_WORK}/joint-call" ] || break; sleep 0.2; done
+[ -e "${CASE_WORK}/joint-call" ] || fail "the step did not get to its joint call: $(cat "${CASE_WORK}/killed.out")"
+screen held "while the step runs"
+kill -KILL "$step_pid"
+wait "$step_pid" 2>/dev/null || true
+: > "${CASE_WORK}/joint-call-go"
+screen held "after the step was killed"
+
+# The way out: a run that ends, with a check that passes.
+partners -0.003 1936
+again 0 partners-pass-again
+screen shown "after a new check that passed"
+GLNEXUS_DOES=fail again 1 joint-call-fails-after-a-pass
+screen held "after a joint call that failed, with an earlier check that passed"
+again 0 partners-pass-once-more
+screen shown "after a check that ended"

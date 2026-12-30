@@ -12,8 +12,10 @@ const HEADER: &str = "gene\tinheritance\tlists\tcondition\tresult\toffspring_ris
 
 /// B's live results, from B's copy of the couple table.
 fn live(name: &str, table: &str) -> Value {
-    let root = std::env::temp_dir().join(format!("og-live-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let top = std::env::temp_dir().join(format!("og-live-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&top);
+    // A results folder of its own: the folders beside a sample decide on its family results.
+    let root = top.join("B");
     let file = root.join("couple/B_couple_carrier.tsv");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, table).unwrap();
@@ -28,7 +30,7 @@ fn live(name: &str, table: &str) -> Value {
     })
     .unwrap();
     let live = og_live::results::build("B", &summary, None).unwrap();
-    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&top);
     live
 }
 
@@ -167,8 +169,10 @@ fn the_live_couple_card_gives_the_partner_gap_of_an_unresolved_fxn_row() {
 
 /// The couple headline of B's summary, from B's copy of the couple table.
 fn couple_headline(name: &str, table: &str) -> String {
-    let root = std::env::temp_dir().join(format!("og-live-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let top = std::env::temp_dir().join(format!("og-live-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&top);
+    // A results folder of its own: the folders beside a sample decide on its family results.
+    let root = top.join("B");
     let file = root.join("couple/B_couple_carrier.tsv");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, table).unwrap();
@@ -182,7 +186,7 @@ fn couple_headline(name: &str, table: &str) -> String {
         tables: repo.join("bin").display().to_string(),
     })
     .unwrap();
-    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&top);
     let summary =
         og_render::model::Summary::parse(&dumps(&value, &Dump::default()).unwrap()).unwrap();
     let section = field(field(&value, "sections").unwrap(), "couple").unwrap();
