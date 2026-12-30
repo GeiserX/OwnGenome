@@ -35,6 +35,7 @@ case "$1" in
   view) cat "${file}.header" ;;
   head) : ;;
   faidx) cp "$4.fai" "$3" ;;
+  dict) printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\tM5:%032d\n' 1 ;;
   quickcheck) [ ! -e "${file}.cut" ] || { echo "${file} was missing EOF block when one should be present." >&2; exit 16; } ;;
   *) echo "fake samtools: unexpected $*" >&2; exit 2 ;;
 esac
@@ -94,6 +95,7 @@ check_verdict() {
   check route "" classify
   if [ "$expected" = error ]; then
     if [ "$RC" -eq 0 ]; then fail "classify accepted a broken header: $OUT"; fi
+    [[ $OUT == *"${3:-}"* ]] || fail "expected the message '$3', got $OUT"
   elif [ "$RC" -ne 0 ] || [[ $OUT != "$expected"* ]]; then fail "expected $expected, got $OUT"; fi
 }
 sq=$'@SQ\tSN:chr1\tLN:248956422\n'
@@ -104,7 +106,9 @@ check_verdict $'recover\tFirst difference: sequence 1' $'@SQ\tSN:1\tLN:248956422
 check_verdict $'recover\tFirst difference: sequence 1' $'@SQ\tSN:chr1\tLN:7\n'
 check_verdict error "$hd$sq$sq"
 check_verdict error "$hd"$'@SQ\tSN:chr1\tLN:0\n'
-check_verdict error "$hd"$'@SQ\tSN:chr1\tLN:2\tM5:invalid\n'
+check_verdict match "${hd}${sq%?}"$'\tM5:00000000000000000000000000000001\n@PG\tID:markdup\n'
+check_verdict $'recover\tFirst difference: sequence chr1 has M5' "${hd}${sq%?}"$'\tM5:00000000000000000000000000000002\n'
+check_verdict error "${hd}${sq%?}"$'\tM5:invalid\n' 'malformed @SQ'
 check_verdict error "$hd$sq"$'@RG\tID:a\tSM:one\n@RG\tID:b\tSM:two\n'
 check_verdict error "$hd$sq"$'@RG\tID:a\tLB:x\n@RG\tID:a\tLB:y\n'
 check_verdict error $'@SQ\tSN:chr1\tLN:7\n@RG\tID:a\tPL:ONT\n'

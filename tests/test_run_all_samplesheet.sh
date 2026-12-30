@@ -149,5 +149,19 @@ for c in "s7 vcf a run from a VCF alone" "s3 vcf a run from the BAM and the VCF"
   else FAILS=$((FAILS + 1)); echo "FAIL ${what}: run input '${got}', want '${want}'"; tail -n 20 "${WORK}/${smp}.out" | sed 's/^/  | /'; fi
 done
 
+# Read old rows by header, even when the two CRAM columns precede sex.
+S=$G/s8 C=$G/s8/aligned/s8_sorted.cram
+touchf "$C" "$C.crai"
+mkdir -p "$S/nextflow"
+printf 'sample,cram,crai,sex\ns8,%s,%s,male\n' "$C" "$C.crai" > "$S/nextflow/samplesheet.csv"
+run s8
+expect s8 "indexed CRAM retains the source and appends only its columns" \
+  "$(printf '%s,cram,crai\ns8,,,,,,,male,%s,%s' "$HEADER" "$C" "$C.crai")"
+touchf "$S/aligned/s8_sorted.bam" "$S/aligned/s8_sorted.bam.bai"
+ended s8
+run s8
+expect s8 "a finished CRAM run yields to an indexed BAM" \
+  "$(printf '%s\ns8,,,%s,%s,,,male' "$HEADER" "$S/aligned/s8_sorted.bam" "$S/aligned/s8_sorted.bam.bai")"
+
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} case(s) failed"; exit 1; }
 echo "run-all.sh starts from the most processed input and keeps a samplesheet that still names it."
