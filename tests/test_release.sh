@@ -78,7 +78,10 @@ cp "${T}/bin/og" "${T}/og.keep"
 old_line() { printf '#!/bin/sh\n# og release: 0.8.2\n'; }
 no_line() { printf '#!/bin/sh\n'; }
 two_lines() { cat "${T}/og.keep"; echo '# og release: 1.0.0'; }
-for c in "old_line|says '# og release: 0.8.2', and manifest.version is 1.0.0" "no_line|has no '# og release:' line" "two_lines|more than one '# og release:' line"; do
+empty_line() { printf '#!/bin/sh\n# og release: \n'; }
+second_empty() { cat "${T}/og.keep"; echo '# og release: '; }
+for c in "old_line|says '# og release: 0.8.2', and manifest.version is 1.0.0" "no_line|has no '# og release:' line" "two_lines|more than one '# og release:' line" \
+  "empty_line|says '# og release: ', and manifest.version is 1.0.0" "second_empty|more than one '# og release:' line"; do
   "${c%%|*}" > "${T}/bin/og"
   expect 1 "declared refuses bin/og with ${c%%|*}" --repo "$T" declared
   cause "${c#*|}"
@@ -86,9 +89,12 @@ for c in "old_line|says '# og release: 0.8.2', and manifest.version is 1.0.0" "n
   expect 1 "tag refuses bin/og with ${c%%|*}" --repo "$T" tag v1.0.0
   cause "${c#*|}"
 done
-cp "${T}/og.keep" "${T}/bin/og" && rm "${T}/og.keep"
+g rm -q bin/og && g commit -qm "chore: no bin/og" && g tag -f v1.0.0 >/dev/null
+expect 1 "tag refuses a tree without bin/og" --repo "$T" tag v1.0.0
+cause "v1.0.0 has no bin/og"
+mkdir -p "${T}/bin" && cp "${T}/og.keep" "${T}/bin/og" && rm "${T}/og.keep"
 expect 0 "declared passes when bin/og names manifest.version" --repo "$T" declared
-g commit -qm "chore: bin/og names 1.0.0" bin/og && g tag -f v1.0.0 >/dev/null
+g add bin/og && g commit -qm "chore: bin/og names 1.0.0" && g tag -f v1.0.0 >/dev/null
 expect 0 "tag passes when bin/og names manifest.version" --repo "$T" tag v1.0.0
 g tag -a -m "OwnGenome 1.1.0" v1.1.0
 expect 1 "an annotated v1.1.0 tag on a commit that declares 1.0.0 is refused" --repo "$T" tag v1.1.0
