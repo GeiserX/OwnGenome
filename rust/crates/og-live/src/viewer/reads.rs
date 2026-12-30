@@ -3,32 +3,39 @@
 //! A `.bai`, `.crai` or `.csi` beside the reads may be stale: igv.js then
 //! seeks to the wrong places and reads silently go missing from the view.
 //!
-//! One build per version of the reads file. A version is the file's
-//! `Key`: device, inode, size, mtime and ctime. Every write moves the
-//! ctime, and no user can set it, so an in-place rewrite of the same size
-//! with its mtime put back is a new version too. The build runs in the
-//! background, one at a time in a process, on a file whose last change is
-//! at least `SETTLED` old when the build starts. It reads the file
-//! through a pipe, so the viewer knows how far it is. The index goes to
-//! the per-user cache folder ([`cache_dir`], mode 0700), under a name made
-//! from the path and the key, and it is kept there across restarts. The
-//! folder keeps at most [`CACHE_CAP`] bytes: the least recently used
-//! indexes go first.
+//! Built per version of the reads file (once while kept in the cache; cache
+//! eviction, a removed temporary file or two processes starting together can
+//! trigger another build). A version is the file's `Key`: device, inode,
+//! size, mtime and ctime. Every normal write or rename moves the ctime, and
+//! no user can set it, so a rewrite of the same size with its mtime put back
+//! is a new version too; a same-size rewrite through a writable memory map
+//! leaves metadata unchanged and is not detected. Builds run in the
+//! background on one worker thread with an unbounded queue, once a file's
+//! last change is at least `SETTLED` old (or `SETTLED` after the job was
+//! queued, on a monotonic clock, when the ctime is in the future). The
+//! builder reads the file through a pipe, so the viewer knows how far it is.
+//! The index goes to the per-user cache folder ([`cache_dir`], mode 0700),
+//! under a name made from the path and the key, and it is kept there across
+//! restarts. The folder keeps at most [`CACHE_CAP`] bytes (least recently
+//! used indexes go first; a single index larger than [`CACHE_CAP`] is kept
+//! alone).
 //!
 //! While the build runs, the reads track is left out of the config with a
 //! note that says how far it is, and every other track works.
 
 use super::{Key, SETTLED, file_name, key};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The most bytes of indexes the cache folder keeps (1 GiB). An index of a
 /// 30x whole-genome BAM is about 10 MB, of a CRAM about 2 MB.
@@ -51,6 +58,8 @@ pub const NO_CACHE: &str = "the viewer has no private cache folder for the reads
 pub const NOT_PRIVATE: &str = "the viewer's cache folder for the reads index belongs to another \
      account";
 pub const NOT_WRITTEN: &str = "the reads index could not be written to the viewer's cache folder";
+pub const NOT_STARTED: &str =
+    "the reads index builder could not start right now: reload the page to try again";
 
 /// Why a request for the reads index waits: the 503 text.
 pub const PREPARING: &str = "the reads index is still being prepared: reload the page in a moment";
@@ -77,25 +86,72 @@ fn open_confined(path: &Path, roots: &[PathBuf]) -> io::Result<(File, fs::Metada
     }
 }
 
+/// Opens a cache entry at `path` without following symlinks and verifies it
+/// is a regular file owned by this effective user.
+pub(super) fn open_cache_entry(path: &Path, write: bool) -> io::Result<(File, fs::Metadata)> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(write)
+        .custom_flags(flags)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "cache entry is not a regular file",
+        ));
+    }
+    if meta.uid() != rustix::process::geteuid().as_raw() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "cache entry belongs to another account",
+        ));
+    }
+    fcntl_setfl(&file, fcntl_getfl(&file)? - OFlags::NONBLOCK)?;
+    Ok((file, meta))
+}
+
 /// A build of one version of one reads file.
 struct Job {
     reads: PathBuf,
     roots: Vec<PathBuf>,
     key: Key,
+    ready_at: Instant,
     done: AtomicU64,
     refused: Mutex<Option<&'static str>>,
+}
+
+struct WorkItem {
+    job: Arc<Job>,
+    dir: PathBuf,
+    out: PathBuf,
+}
+
+struct WorkerState {
+    running: bool,
+    queue: VecDeque<WorkItem>,
 }
 
 /// The builds that run, wait to run, or were refused, by reads file and
 /// version. A build that ends with an index leaves the list: the file in
 /// the cache folder says it is done.
 static JOBS: Mutex<Vec<Arc<Job>>> = Mutex::new(Vec::new());
-/// Held while one build runs.
-static BUILDING: Mutex<()> = Mutex::new(());
+/// The single worker thread's state and unbounded job queue.
+/// Lock order when both locks are taken: `JOBS`, then `WORKER.0`.
+static WORKER: (Mutex<WorkerState>, Condvar) = (
+    Mutex::new(WorkerState {
+        running: false,
+        queue: VecDeque::new(),
+    }),
+    Condvar::new(),
+);
 /// The cache folder [`set_cache_dir`] set, if any.
 static CACHE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// How many builds of each reads file ran to the end in this process.
 static BUILT: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+/// Per-process sequence counter for temporary file names.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// The `.bai` files compared with a built index: (the `.bai`, its key, the
 /// built index) and whether they differ ([`stale_sidecar`]).
 type Compared = ((PathBuf, Key, PathBuf), bool);
@@ -216,6 +272,11 @@ pub fn index_builds(reads: &Path) -> u64 {
     built.iter().find(|(p, _)| p == reads).map_or(0, |b| b.1)
 }
 
+/// Monotonic deadline at which `k` is considered settled for building.
+fn settle_deadline(k: &Key) -> Instant {
+    Instant::now() + SETTLED.saturating_sub(k.ctime_age())
+}
+
 /// The key of `reads` as it is now, and what the viewer can send for that
 /// version. Starts its build when there is no index for it yet.
 pub(super) fn state(reads: &Path) -> io::Result<(Key, State)> {
@@ -231,24 +292,18 @@ pub(super) fn state_within(reads: &Path, roots: &[&Path]) -> io::Result<(Key, St
         Err(why) => return Ok((k, State::Refused(why))),
     };
     let out = dir.join(entry(reads, &k));
-    let ready = |out: PathBuf| {
-        // The modification time orders the cache for eviction.
-        let _ = File::options()
-            .write(true)
-            .open(&out)
-            .and_then(|f| f.set_modified(SystemTime::now()));
-        Ok((k, State::Ready(out)))
-    };
-    if out.is_file() {
-        return ready(out);
+    if let Ok((f, _)) = open_cache_entry(&out, true) {
+        let _ = f.set_modified(SystemTime::now());
+        return Ok((k, State::Ready(out)));
     }
     #[cfg(test)]
     tests::after_cache_check(reads, &out);
     let mut jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
     // A build that ended since the check above left the list and the index.
-    if out.is_file() {
+    if let Ok((f, _)) = open_cache_entry(&out, true) {
         drop(jobs);
-        return ready(out);
+        let _ = f.set_modified(SystemTime::now());
+        return Ok((k, State::Ready(out)));
     }
     if let Some(s) = job_state(&jobs, reads, &k) {
         return Ok((k, s));
@@ -260,13 +315,88 @@ pub(super) fn state_within(reads: &Path, roots: &[&Path]) -> io::Result<(Key, St
         reads: reads.to_owned(),
         roots: roots_vec,
         key: k,
+        ready_at: settle_deadline(&k),
         done: AtomicU64::new(0),
         refused: Mutex::new(None),
     });
     jobs.push(Arc::clone(&job));
-    drop(jobs);
-    thread::spawn(move || run(&job, &dir, &out));
+    let mut worker = WORKER.0.lock().unwrap_or_else(PoisonError::into_inner);
+    worker.queue.push_back(WorkItem {
+        job: Arc::clone(&job),
+        dir,
+        out,
+    });
+    if !worker.running {
+        if spawn_worker().is_err() {
+            worker.queue.pop_back();
+            jobs.retain(|j| !Arc::ptr_eq(j, &job));
+            return Ok((k, State::Refused(NOT_STARTED)));
+        }
+        worker.running = true;
+    } else {
+        WORKER.1.notify_one();
+    }
     Ok((k, State::Preparing(0)))
+}
+
+fn spawn_worker() -> io::Result<()> {
+    #[cfg(test)]
+    if tests::take_fail_spawn() {
+        return Err(io::Error::other("injected worker spawn failure"));
+    }
+    thread::Builder::new()
+        .name("og-reads-index".into())
+        .spawn(worker_loop)
+        .map(|_| ())
+}
+
+/// Resets `WORKER.0.running = false` if `worker_loop` ever exits abnormally.
+struct WorkerExit;
+
+impl Drop for WorkerExit {
+    fn drop(&mut self) {
+        let mut worker = WORKER.0.lock().unwrap_or_else(PoisonError::into_inner);
+        worker.running = false;
+    }
+}
+
+/// Runs queued reads index builds one at a time on a single worker thread.
+/// Catches panics per build so one fault never stops the remaining queue,
+/// and exits cleanly once the queue is empty.
+fn worker_loop() {
+    let _exit = WorkerExit;
+    loop {
+        let item = {
+            let mut worker = WORKER.0.lock().unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if worker.queue.is_empty() {
+                    worker.running = false;
+                    return;
+                }
+                let now = Instant::now();
+                if let Some(pos) = worker.queue.iter().position(|w| w.job.ready_at <= now) {
+                    break worker.queue.remove(pos).expect("index in bounds");
+                }
+                let earliest = worker
+                    .queue
+                    .iter()
+                    .map(|w| w.job.ready_at)
+                    .min()
+                    .expect("queue is non-empty");
+                let wait = earliest
+                    .saturating_duration_since(now)
+                    .min(Duration::from_millis(250));
+                worker = WORKER
+                    .1
+                    .wait_timeout(worker, wait)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(&item.job, &item.dir, &item.out);
+        }));
+    }
 }
 
 /// What the build of version `k` of `reads` in `jobs` says, if there is one.
@@ -284,7 +414,7 @@ fn job_state(jobs: &[Arc<Job>], reads: &Path, k: &Key) -> Option<State> {
 /// [`state`] without a build: for a request of the index itself. With no
 /// index and no build of this version, the answer is
 /// `Preparing(0)`: the page's next config request starts the build.
-/// [`peek`], confining the open of `reads` inside `roots` when non-empty.
+/// Confines the open of `reads` inside `roots` when non-empty.
 pub(super) fn peek_within(reads: &Path, roots: &[&Path]) -> io::Result<(Key, State)> {
     let roots_vec: Vec<PathBuf> = roots.iter().map(|r| r.to_path_buf()).collect();
     let k = key(&open_confined(reads, &roots_vec)?.1);
@@ -293,11 +423,11 @@ pub(super) fn peek_within(reads: &Path, roots: &[&Path]) -> io::Result<(Key, Sta
         Err(why) => return Ok((k, State::Refused(why))),
     };
     let out = dir.join(entry(reads, &k));
-    if out.is_file() {
+    if open_cache_entry(&out, false).is_ok() {
         return Ok((k, State::Ready(out)));
     }
     let jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
-    if out.is_file() {
+    if open_cache_entry(&out, false).is_ok() {
         return Ok((k, State::Ready(out)));
     }
     Ok((
@@ -343,12 +473,11 @@ impl Drop for Leave<'_> {
 fn run(job: &Arc<Job>, dir: &Path, out: &Path) {
     let mut leave = Leave { job, refused: None };
     let still = || open_confined(&job.reads, &job.roots).is_ok_and(|(_, m)| key(&m) == job.key);
-    if !settle(&job.key, still) {
+    if !settle(job.ready_at, still) {
         return;
     }
-    let _one = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
-    // Another worker built this version while this one waited.
-    if out.is_file() {
+    // Another process or worker built this version while this one waited.
+    if open_cache_entry(out, false).is_ok() {
         return;
     }
     #[cfg(test)]
@@ -358,15 +487,13 @@ fn run(job: &Arc<Job>, dir: &Path, out: &Path) {
     }
 }
 
-/// Waits until the last change of the version `k` is [`SETTLED`] old
-/// ([`Key::age`], which counts a change time in the future from when the
-/// key was first seen, so the wait ends at most [`SETTLED`] after that).
-/// False as soon as `still` says the file is no longer that version.
-fn settle(k: &Key, still: impl Fn() -> bool) -> bool {
+/// Waits until the monotonic deadline `ready_at` has elapsed, returning false
+/// as soon as `still` says the file is no longer that version.
+fn settle(ready_at: Instant, still: impl Fn() -> bool) -> bool {
     loop {
-        let wait = SETTLED.saturating_sub(k.age());
+        let wait = ready_at.saturating_duration_since(Instant::now());
         if wait.is_zero() {
-            return true;
+            return still();
         }
         thread::sleep(wait.min(Duration::from_millis(250)));
         if !still() {
@@ -410,6 +537,43 @@ fn has_end(f: &File, size: u64, cram: bool) -> bool {
         && tail == want
 }
 
+/// Creates a unique, private (`0600`) temporary file exclusively inside `dir`
+/// for one build attempt of `out`. Two processes sharing a PID and cache
+/// folder never collide on the same temporary path.
+fn create_unique_tmp(dir: &Path, out: &Path) -> io::Result<PathBuf> {
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    let pid = std::process::id();
+    for _ in 0..16 {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let mut rand = [0u8; 8];
+        if let Ok(mut u) = File::open("/dev/urandom")
+            && u.read_exact(&mut rand).is_ok()
+        {
+        } else {
+            let t = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64);
+            rand = (t ^ seq.rotate_left(17)).to_le_bytes();
+        }
+        let hex: String = rand.iter().map(|b| format!("{b:02x}")).collect();
+        let tmp = dir.join(format!(".{name}.{pid}.{seq}.{hex}.tmp"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+        {
+            Ok(_) => return Ok(tmp),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate unique temporary index path",
+    ))
+}
+
 /// One build of `job`'s version, whose last change is [`SETTLED`], from
 /// the file opened here: check its end, then let htslib index the bytes
 /// this thread feeds it through a pipe. The index is kept only when every
@@ -430,14 +594,9 @@ fn build(job: &Job, dir: &Path, out: &Path) -> Ended {
     let Ok((rx, mut tx)) = io::pipe() else {
         return Ended::Refused(NOT_WRITTEN);
     };
-    let tmp = dir.join(format!(
-        ".{}.{}.tmp",
-        out.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id()
-    ));
-    if File::create(&tmp).is_err() {
+    let Ok(tmp) = create_unique_tmp(dir, out) else {
         return Ended::Refused(NOT_WRITTEN);
-    }
+    };
     let stopped = AtomicBool::new(false);
     let stop = &stopped;
     let fed = thread::scope(|s| {
@@ -482,6 +641,8 @@ fn build(job: &Job, dir: &Path, out: &Path) -> Ended {
     let ended = match fed {
         (_, _) if !same => Ended::Changed,
         (true, Some(n)) if n == size => {
+            #[cfg(test)]
+            tests::before_publish(reads, &tmp);
             let kept = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
                 .and_then(|()| fs::rename(&tmp, out));
             match kept {
@@ -520,19 +681,22 @@ fn evict(dir: &Path, keep: &Path, cap: u64) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        let Ok(m) = e.metadata() else { continue };
+        let path = e.path();
+        let Ok(m) = fs::symlink_metadata(&path) else {
+            continue;
+        };
         let Ok(mt) = m.modified() else { continue };
         if name.starts_with('.') && name.ends_with(".tmp") {
             if now
                 .duration_since(mt)
                 .is_ok_and(|age| age >= Duration::from_secs(3600))
             {
-                let _ = fs::remove_file(e.path());
+                let _ = fs::remove_file(&path);
             }
             continue;
         }
-        if is_entry(&name) {
-            all.push((mt, m.len(), e.path()));
+        if m.is_file() && is_entry(&name) {
+            all.push((mt, m.len(), path));
         }
     }
     let mut total: u64 = all.iter().map(|e| e.1).sum();
@@ -628,8 +792,9 @@ const SIDECAR_LIMIT: u64 = 256 << 20;
 /// `<stem>.bai`) when its counts differ from those of the index the viewer
 /// built, `built` ([`counts_differ`]): it may be stale. Never for a CRAM.
 /// Each version of a `.bai` is compared once.
-/// [`stale_sidecar`], confining the open of any `.bai` sidecar inside `roots`
-/// when non-empty so a symlink out of the run folder is never opened.
+/// Confines the open of any `.bai` sidecar inside `roots` when non-empty so
+/// a symlink out of the run folder is never opened, and opens `built` via
+/// [`open_cache_entry`] so a cache symlink is never followed.
 pub(crate) fn stale_sidecar_within(reads: &Path, built: &Path, roots: &[&Path]) -> Option<String> {
     if is_cram(reads) {
         return None;
@@ -657,9 +822,14 @@ pub(crate) fn stale_sidecar_within(reads: &Path, built: &Path, roots: &[&Path]) 
         None => {
             // The files are read with no lock held.
             let mut theirs = Vec::new();
+            let mut ours = Vec::new();
             let d = m.len() <= SIDECAR_LIMIT
                 && f.take(SIDECAR_LIMIT).read_to_end(&mut theirs).is_ok()
-                && fs::read(built).is_ok_and(|ours| counts_differ(&ours, &theirs));
+                && open_cache_entry(built, false).is_ok_and(|(bf, bm)| {
+                    bm.len() <= SIDECAR_LIMIT
+                        && bf.take(SIDECAR_LIMIT).read_to_end(&mut ours).is_ok()
+                        && counts_differ(&ours, &theirs)
+                });
             let mut compared = COMPARED.lock().unwrap_or_else(PoisonError::into_inner);
             if !compared.iter().any(|c| c.0 == id) {
                 if compared.len() >= 16 {
@@ -676,15 +846,44 @@ pub(crate) fn stale_sidecar_within(reads: &Path, built: &Path, roots: &[&Path]) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Instant, UNIX_EPOCH};
+    use std::os::unix::fs::symlink;
+    use std::sync::mpsc;
 
+    /// Serializes tests that install global worker/spawn hooks.
+    static WORKER_TEST_LOCK: Mutex<()> = Mutex::new(());
     /// The reads whose next build panics before it reads a byte ([`run`]).
     static PANIC_AT: Mutex<Option<PathBuf>> = Mutex::new(None);
     /// The reads whose index [`state`] finds built between its check of the
     /// cache folder and its look at the builds: the index is written then.
     static BUILT_BETWEEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// The reads whose next build removes its `.tmp` just before publish.
+    static REMOVE_TMP_ONCE: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// Injects a one-shot worker thread spawn failure.
+    static FAIL_SPAWN: AtomicBool = AtomicBool::new(false);
+    /// Pauses the build of one specific path until released by a test.
+    type BlockHook = (PathBuf, mpsc::Sender<()>, Arc<(Mutex<bool>, Condvar)>);
+    static BLOCK_BUILD: Mutex<Option<BlockHook>> = Mutex::new(None);
+
+    pub(super) fn take_fail_spawn() -> bool {
+        FAIL_SPAWN.swap(false, Ordering::SeqCst)
+    }
 
     pub(super) fn before_build(reads: &Path) {
+        let block = {
+            let mut b = BLOCK_BUILD.lock().unwrap_or_else(PoisonError::into_inner);
+            if b.as_ref().is_some_and(|(p, _, _)| p == reads) {
+                b.take()
+            } else {
+                None
+            }
+        };
+        if let Some((_, entered, gate)) = block {
+            let _ = entered.send(());
+            let mut open = gate.0.lock().unwrap_or_else(PoisonError::into_inner);
+            while !*open {
+                open = gate.1.wait(open).unwrap_or_else(PoisonError::into_inner);
+            }
+        }
         let mut p = PANIC_AT.lock().unwrap_or_else(PoisonError::into_inner);
         if p.as_deref() == Some(reads) {
             *p = None;
@@ -701,6 +900,16 @@ mod tests {
         }
     }
 
+    pub(super) fn before_publish(reads: &Path, tmp: &Path) {
+        let mut p = REMOVE_TMP_ONCE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if p.as_deref() == Some(reads) {
+            *p = None;
+            let _ = fs::remove_file(tmp);
+        }
+    }
+
     /// This process's cache folder for the tests, and a folder for reads.
     fn folders(name: &str) -> (PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!("og-live-reads-{}", std::process::id()));
@@ -711,11 +920,34 @@ mod tests {
         (cache_dir().unwrap(), reads)
     }
 
+    fn write_tiny_bam(path: &Path) {
+        let mut seed = 11;
+        let seq = og_browser::synthetic::sequence(&mut seed, 200);
+        let contigs = vec![("chr1".to_owned(), seq.clone())];
+        let reads = vec![(0usize, 10i64, seq[10..40].to_owned())];
+        og_browser::synthetic::write_bam(path, &contigs, &reads);
+    }
+
     fn has_job(reads: &Path) -> bool {
         JOBS.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .any(|j| j.reads == reads)
+    }
+
+    fn wait_worker_idle() {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let idle = {
+                let w = WORKER.0.lock().unwrap_or_else(PoisonError::into_inner);
+                !w.running && w.queue.is_empty()
+            };
+            if idle {
+                return;
+            }
+            assert!(Instant::now() < deadline, "worker did not drain");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
@@ -729,8 +961,9 @@ mod tests {
             .enumerate()
             .map(|(i, ctime)| {
                 let k = Key([0x5e77, i as i64, 1, 0, 0, ctime, 0]);
-                let (tx, rx) = std::sync::mpsc::channel();
-                thread::spawn(move || tx.send(settle(&k, || true)));
+                let deadline = settle_deadline(&k);
+                let (tx, rx) = mpsc::channel();
+                thread::spawn(move || tx.send(settle(deadline, || true)));
                 (ctime, rx)
             })
             .collect();
@@ -745,12 +978,44 @@ mod tests {
     }
 
     #[test]
+    fn future_dated_reads_settle_even_past_seen_table_limit() {
+        let future = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+            + 86_400;
+        // More than the 256-entry VCF SEEN table: every reads key gets its own
+        // monotonic deadline and never resets when other keys are checked.
+        let keys: Vec<Key> = (0..300i64)
+            .map(|i| Key([0x9999, i, 10, 0, 0, future, 0]))
+            .collect();
+        let t = Instant::now();
+        let deadlines: Vec<Instant> = keys.iter().map(settle_deadline).collect();
+        // Flood VCF's shared SEEN table with unrelated keys too.
+        for k in &keys {
+            let _ = k.age();
+        }
+        assert!(settle(deadlines[0], || true));
+        assert!(Instant::now() >= deadlines[0]);
+        assert!(t.elapsed() >= SETTLED && t.elapsed() < Duration::from_secs(10));
+        // All remaining deadlines already elapsed alongside deadline[0].
+        assert!(settle(deadlines[299], || true));
+    }
+
+    #[test]
     fn a_build_that_panics_leaves_no_job_behind() {
+        let _lock = WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let (_, dir) = folders("panic");
         let reads = dir.join("S.bam");
+        let other = dir.join("S_after_panic.bam");
         fs::write(&reads, b"not a BAM").unwrap();
+        write_tiny_bam(&other);
         *PANIC_AT.lock().unwrap() = Some(reads.clone());
         assert_eq!(state(&reads).unwrap().1, State::Preparing(0));
+        // Queue a valid BAM behind the panicking build: the worker must catch
+        // the panic and still finish this second job.
+        assert_eq!(state(&other).unwrap().1, State::Preparing(0));
         let t = Instant::now();
         while has_job(&reads) {
             assert!(
@@ -759,7 +1024,21 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(50));
         }
-        // The next request starts a new build, which ends.
+        let t = Instant::now();
+        loop {
+            match state(&other).unwrap().1 {
+                State::Ready(p) => {
+                    assert!(open_cache_entry(&p, false).is_ok());
+                    break;
+                }
+                s => assert!(
+                    t.elapsed() < Duration::from_secs(20),
+                    "worker died after panic; queued BAM stuck in {s:?}"
+                ),
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        // The next request for the panicking file starts a new build, which ends.
         let t = Instant::now();
         loop {
             match state(&reads).unwrap().1 {
@@ -767,6 +1046,236 @@ mod tests {
                 s => assert!(t.elapsed() < Duration::from_secs(20), "{s:?}"),
             }
             thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn many_queued_runs_behind_a_slow_build_all_become_ready() {
+        let _lock = WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        wait_worker_idle();
+        let (_, dir) = folders("many-queued");
+        let bams: Vec<PathBuf> = (0..20)
+            .map(|i| {
+                let p = dir.join(format!("run-{i:02}.bam"));
+                write_tiny_bam(&p);
+                p
+            })
+            .collect();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        *BLOCK_BUILD.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((bams[0].clone(), entered_tx, Arc::clone(&gate)));
+
+        // Start the first run and wait until the worker is blocked inside it.
+        assert_eq!(state(&bams[0]).unwrap().1, State::Preparing(0));
+        entered_rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("first build never reached block hook");
+
+        // Queue 19 more runs behind the slow build: none may be refused.
+        for p in &bams[1..] {
+            assert_eq!(
+                state(p).unwrap().1,
+                State::Preparing(0),
+                "queued run {} was not Preparing",
+                p.display()
+            );
+        }
+        // Release the slow first build.
+        {
+            let mut open = gate.0.lock().unwrap_or_else(PoisonError::into_inner);
+            *open = true;
+            gate.1.notify_all();
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        for p in &bams {
+            loop {
+                match state(p).unwrap().1 {
+                    State::Ready(idx) => {
+                        assert!(open_cache_entry(&idx, false).is_ok());
+                        break;
+                    }
+                    State::Preparing(_) => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "queued run {} did not finish",
+                            p.display()
+                        );
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    State::Refused(why) => {
+                        panic!("queued run {} unexpectedly refused: {why}", p.display());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spawn_failure_refuses_and_next_request_retries() {
+        let _lock = WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        wait_worker_idle();
+        let (_, dir) = folders("spawn-fail");
+        let bam = dir.join("S.bam");
+        write_tiny_bam(&bam);
+
+        FAIL_SPAWN.store(true, Ordering::SeqCst);
+        assert_eq!(state(&bam).unwrap().1, State::Refused(NOT_STARTED));
+        assert!(!has_job(&bam), "failed spawn left a stuck job behind");
+
+        // The next request retries and builds the real index.
+        assert_eq!(state(&bam).unwrap().1, State::Preparing(0));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match state(&bam).unwrap().1 {
+                State::Ready(idx) => {
+                    assert!(open_cache_entry(&idx, false).is_ok());
+                    break;
+                }
+                State::Preparing(_) => {
+                    assert!(Instant::now() < deadline, "retry after spawn failure stuck");
+                    thread::sleep(Duration::from_millis(50));
+                }
+                State::Refused(why) => panic!("retry refused: {why}"),
+            }
+        }
+    }
+
+    #[test]
+    fn cache_entry_symlink_is_refused_and_never_touched_or_served() {
+        let _lock = WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (cache, dir) = folders("cache-symlink");
+        let bam = dir.join("S.bam");
+        write_tiny_bam(&bam);
+        let k = key(&File::open(&bam).unwrap().metadata().unwrap());
+        let out = cache.join(entry(&bam, &k));
+        let _ = fs::remove_file(&out);
+
+        let outside = dir.join("outside-secret.bai");
+        let mut stale_bytes = Vec::new();
+        stale_bytes.extend_from_slice(b"BAI\x01");
+        stale_bytes.extend_from_slice(&1u32.to_le_bytes());
+        stale_bytes.extend_from_slice(&1u32.to_le_bytes());
+        stale_bytes.extend_from_slice(&PSEUDO_BIN.to_le_bytes());
+        stale_bytes.extend_from_slice(&2u32.to_le_bytes());
+        stale_bytes.extend_from_slice(&0u64.to_le_bytes());
+        stale_bytes.extend_from_slice(&0u64.to_le_bytes());
+        stale_bytes.extend_from_slice(&999u64.to_le_bytes());
+        stale_bytes.extend_from_slice(&0u64.to_le_bytes());
+        stale_bytes.extend_from_slice(&0u32.to_le_bytes());
+        fs::write(&outside, &stale_bytes).unwrap();
+        let old_time = SystemTime::now() - Duration::from_secs(7200);
+        File::options()
+            .write(true)
+            .open(&outside)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+        let before_mtime = fs::metadata(&outside).unwrap().modified().unwrap();
+
+        symlink(&outside, &out).unwrap();
+        // A symlink at the cache entry must never open, compare, or count as Ready.
+        assert!(open_cache_entry(&out, false).is_err());
+        assert!(open_cache_entry(&out, true).is_err());
+        assert!(matches!(
+            peek_within(&bam, &[]).unwrap().1,
+            State::Preparing(0)
+        ));
+        let side = dir.join("S.bam.bai");
+        fs::write(&side, &stale_bytes).unwrap();
+        assert_eq!(stale_sidecar_within(&bam, &out, &[]), None);
+
+        // state() refuses the symlink as a cache hit, does not touch outside's
+        // mtime, and builds a real index that atomically replaces the symlink.
+        assert_eq!(state(&bam).unwrap().1, State::Preparing(0));
+        assert_eq!(
+            fs::metadata(&outside).unwrap().modified().unwrap(),
+            before_mtime,
+            "cache symlink touched outside target mtime"
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match state(&bam).unwrap().1 {
+                State::Ready(idx) => {
+                    assert_eq!(idx, out);
+                    assert!(
+                        !fs::symlink_metadata(&out).unwrap().file_type().is_symlink(),
+                        "cache entry is still a symlink"
+                    );
+                    assert!(open_cache_entry(&out, false).is_ok());
+                    break;
+                }
+                State::Preparing(_) => {
+                    assert!(Instant::now() < deadline, "build did not replace symlink");
+                    thread::sleep(Duration::from_millis(50));
+                }
+                State::Refused(why) => panic!("unexpected refusal: {why}"),
+            }
+        }
+        assert_eq!(
+            fs::read(&outside).unwrap(),
+            stale_bytes,
+            "outside target was modified"
+        );
+    }
+
+    #[test]
+    fn create_unique_tmp_gives_distinct_exclusive_files() {
+        let (_, dir) = folders("unique-tmp");
+        let out = dir.join("0123456789abcdef0123456789abcdef.bai");
+        let a = create_unique_tmp(&dir, &out).unwrap();
+        let b = create_unique_tmp(&dir, &out).unwrap();
+        assert_ne!(a, b, "two attempts shared a temporary file");
+        for p in [&a, &b] {
+            let m = fs::symlink_metadata(p).unwrap();
+            assert!(m.is_file());
+            assert_eq!(m.mode() & 0o777, 0o600);
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn removed_tmp_before_publish_allows_next_request_to_build_ready() {
+        let _lock = WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (_, dir) = folders("tmp-removed-retry");
+        let bam = dir.join("S.bam");
+        write_tiny_bam(&bam);
+
+        *REMOVE_TMP_ONCE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(bam.clone());
+        assert_eq!(state(&bam).unwrap().1, State::Preparing(0));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while has_job(&bam) {
+            assert!(
+                Instant::now() < deadline,
+                "first build did not leave JOBS after missing .tmp"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        // Must not be refused; next state() starts a fresh build that reaches Ready.
+        assert_eq!(state(&bam).unwrap().1, State::Preparing(0));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match state(&bam).unwrap().1 {
+                State::Ready(idx) => {
+                    assert!(open_cache_entry(&idx, false).is_ok());
+                    break;
+                }
+                State::Preparing(_) => {
+                    assert!(Instant::now() < deadline, "retry after removed .tmp stuck");
+                    thread::sleep(Duration::from_millis(50));
+                }
+                State::Refused(why) => panic!("removed .tmp refused permanently: {why}"),
+            }
         }
     }
 
@@ -793,6 +1302,7 @@ mod tests {
             reads: reads.clone(),
             roots: Vec::new(),
             key: k,
+            ready_at: Instant::now(),
             done: AtomicU64::new(0),
             refused: Mutex::new(None),
         });
