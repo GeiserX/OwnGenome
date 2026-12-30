@@ -1,0 +1,1 @@
+- Standalone step 03 can recover paired short reads from a BAM or CRAM that uses a different reference. It keeps the original files and checks the read counts before calling variants.
