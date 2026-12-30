@@ -5,7 +5,6 @@
 file	function	pattern	site
 main.nf	workflow	exists	&& !file("${params.locityper_data}/DONE").exists()) {
 main.nf	workflow	exists	ch_ancestry_sites = Channel.value(ancestry_sites && ancestry_sites.exists() ? ancestry_sites : [])
-main.nf	workflow	exists	ch_input_dict = Channel.value(input_dict_path != params.reference && input_dict.exists() ? input_dict : [])
 main.nf	workflow	exists	def saved = sf_choice == null && preference.exists() ? preference.text.trim() : null
 main.nf	workflow	exists	if (!file(params.medications).exists()) {
 main.nf	workflow	exists	if (!proof.exists()) {

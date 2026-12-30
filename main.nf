@@ -35,6 +35,10 @@ include { FAMILY       } from './workflows/family'
 include { ALIGNMENT_PRECHECK; GVCF_PRECHECK } from './modules/local/input_validation/main'
 include { VCF_PRECHECK } from './modules/local/vcf_precheck/main'
 include { region_list } from './modules/local/deepvariant/main'
+include { PRIVATE_BAI; PROBE_CRAM_REF; FETCH_CRAM_REF } from './modules/local/realign/main'
+include { RECOVER_READS; REALIGN_INDEX; BWA_REALIGN_INDEX } from './modules/local/realign/main'
+include { REALIGN_FASTP; BWA_REALIGN_SAM; REALIGN_RG } from './modules/local/realign/main'
+include { FINALIZE_REALIGN; VERIFY_REALIGN; PUBLISH_REALIGN } from './modules/local/realign/main'
 include { CRAM_TO_BAM  } from './modules/local/cram_archive/main'
 include { CRAM_ARCHIVE } from './modules/local/cram_archive/main'
 include { TRAITS_SITES } from './modules/local/traits/main'
@@ -129,6 +133,177 @@ def family_name_error(name) {
     }
     name.startsWith('.') ? "names the family's folder, and a name that starts with '.' hides it: remove the dot, " +
         "for example '${name.replaceFirst(/^[.-]+/, '') ?: 'family'}'." : null
+}
+
+// Keep launch state out of the task inputs. Only small receipts and manifests
+// cross this boundary. The verifier reads the actual files in its container.
+def route_record(ctx) {
+    if (ctx.preview) { return }
+    def header = 'run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups\n'
+    def text = ctx.plans.collect { id, plan ->
+        [ctx.run, id, plan.route, plan.key ?: '-', plan.gen ?: '-', plan.bam ?: '-', plan.bai ?: '-',
+         plan.bam_sha ?: '-', plan.bai_sha ?: '-', plan.groups ?: 0].join('\t') + '\n'
+    }.join('')
+    def tmp = java.nio.file.Files.createTempFile(ctx.receipt.parent, '.alignment-', '.part')
+    tmp.text = header + text
+    java.nio.file.Files.move(tmp, ctx.receipt, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+}
+
+def manifest_digest(path) {
+    if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) || path.size() > 4096) {
+        throw new IllegalStateException('Missing or invalid recovery manifest')
+    }
+    java.security.MessageDigest.getInstance('SHA-256').digest(path.bytes).encodeHex().toString()
+}
+
+def private_path(path) {
+    def dir = path.toAbsolutePath().normalize()
+    def cursor = dir.root
+    dir.iterator().each { part ->
+        cursor = cursor.resolve(part)
+        if (java.nio.file.Files.isSymbolicLink(cursor)) {
+            throw new IllegalStateException("Linked recovery path: ${cursor}")
+        }
+    }
+    java.nio.file.Files.createDirectories(dir)
+    dir
+}
+
+def require_empty_calls(sample) {
+    def calls = sample.resolve('vcf')
+    if (java.nio.file.Files.isSymbolicLink(calls) ||
+        (java.nio.file.Files.isDirectory(calls) && java.nio.file.Files.list(calls).withCloseable { stream -> stream.findAny().isPresent() })) {
+        throw new IllegalStateException("Recovery requires an empty call directory at ${calls}")
+    }
+}
+
+def recovery_lock(ctx, lock) {
+    def lease = ['bash', '-c', '''
+        set -eu
+        unset REF_FASTA
+        . "$1"
+        LOCK_NOWAIT=true lock_acquire "$2" >&2
+        trap 'lock_release "$2"' EXIT
+        echo locked
+        read -r || true
+    ''', 'realign', ctx.common.toString(), lock.toString()].execute()
+    lease.consumeProcessErrorStream(System.err)
+    if (lease.inputStream.withReader { it.readLine() } != 'locked') {
+        throw new IllegalStateException("Cannot reserve ${lock}")
+    }
+    ctx.leases.add(lease)
+}
+
+def reserve_space(ctx, dir, size) {
+    if (ctx.stub) { return }
+    def disk = java.nio.file.Files.getFileStore(dir)
+    def required = ((ctx.budget[disk] ?: 0L) + size) as long
+    ctx.budget[disk] = required
+    def need = (required * 1.2) as long
+    if (disk.usableSpace < need) { throw new IllegalStateException("Recovery needs ${need} bytes on ${dir}, ${disk.usableSpace} available") }
+}
+
+def bundle_paths(dir, id) {
+    ["${id}_sorted.bam", "${id}_sorted.bam.bai", "${id}_read_count.tsv", 'manifest.json'].collect { name -> dir.resolve(name.toString()) }
+}
+
+def archive_files(dir, id) {
+    def paths = ['', '.crai', '.flagstat', '.checksum'].collect { ext -> dir.resolve("${id}_sorted.cram${ext}") }
+    if (!java.nio.file.Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+        paths.any { f -> !java.nio.file.Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS) || f.size() == 0 }) {
+        throw new IllegalStateException("Incomplete archive for ${id}. Use a fresh results directory.")
+    }
+    paths
+}
+
+def seal_once(path, text) {
+    def tmp = java.nio.file.Files.createTempFile(path.parent, '.seal-', '.part')
+    try {
+        tmp.text = text
+        java.nio.file.Files.createLink(path, tmp)
+    } catch (Throwable e) {
+        java.nio.file.Files.deleteIfExists(tmp)
+        throw e
+    }
+    java.nio.file.Files.deleteIfExists(tmp)
+}
+
+// A reservation records the expected manifest before publishDir starts.
+// A fully copied but uncommitted generation must pass VERIFY_REALIGN again.
+def candidate(ctx, id, key, source) {
+    def empty = [sha: '', files: [], gen: '', committed: false]
+    if (ctx.stub) {
+        return id == 'stub_hit' ? [sha: 'f' * 64, files: ctx.fixtures, gen: 'g.00000000', committed: true] : empty
+    }
+    def sample = ctx.root.resolve(id)
+    require_empty_calls(sample)
+    def base = private_path(sample.resolve("aligned/realigned/${key}"))
+    def complete = base.resolve('complete')
+    def committed = java.nio.file.Files.exists(complete, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    def records = committed ? [complete] : java.nio.file.Files.list(base).withCloseable { stream ->
+        stream.iterator().toList().findAll { p -> p.name.startsWith('.pending-') }
+    }
+    def found = records.collect { p ->
+        if (!java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) || p.size() > 512) {
+            throw new IllegalStateException('Invalid generation record')
+        }
+        def fields = p.text.trim().split('\t')
+        if (fields.size() != 3 || !(fields[0] ==~ /g\.[a-zA-Z0-9]{8}/) || !(fields[1] ==~ /[0-9a-f]{64}/) ||
+            !(fields[2] ==~ /[0-9a-f]{64}/) || (!committed && p.name != ".pending-${fields[0]}")) {
+            throw new IllegalStateException('Malformed generation record')
+        }
+        def dir = base.resolve(fields[0])
+        def paths = bundle_paths(dir, id)
+        if (java.nio.file.Files.isSymbolicLink(dir)) { throw new IllegalStateException('Linked generation') }
+        if (!committed && paths.any { f -> java.nio.file.Files.notExists(f) }) { return null }
+        if (paths.any { f -> !java.nio.file.Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+                java.nio.file.Files.isSameFile(f, source) } || manifest_digest(paths.last()) != fields[1]) {
+            throw new IllegalStateException('Changed recovery bundle. Use a fresh work and results directory.')
+        }
+        [gen: fields[0], sha: fields[1], index: fields[2], files: paths, committed: committed]
+    }.findAll { item -> item != null }
+    if (found.size() > 1) { throw new IllegalStateException('Conflicting recovery generations') }
+    found ? found.first() : empty
+}
+
+def finish_routes(ctx, success) {
+    try {
+        ctx.plans.each { id, plan ->
+            if (!(plan.route in ['hit','miss'])) { return }
+            if (!success || !plan.verified || (plan.route == 'miss' && !plan.published)) { return }
+            if (!ctx.stub) {
+                def base = private_path(ctx.root.resolve("${id}/aligned/realigned/${plan.key}"))
+                def dir = base.resolve(plan.gen)
+                def paths = bundle_paths(dir, id)
+                if (java.nio.file.Files.isSymbolicLink(dir) ||
+                    paths.any { p -> !java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) } ||
+                    paths.collect { p -> p.size() } != plan.sizes || manifest_digest(paths.last()) != plan.sha) {
+                    throw new IllegalStateException("Incomplete recovery publication for ${id}")
+                }
+                if (plan.archive_dir) {
+                    archive_files(plan.archive_dir, id)
+                    if (!plan.archive_receipt) { throw new IllegalStateException("Missing archive verification for ${id}") }
+                    if (!plan.prior) { seal_once(plan.archive_dir.resolve('archive.sha256'), plan.archive_receipt) }
+                }
+                def record = "${plan.gen}\t${plan.sha}\t${plan.index}\n".toString()
+                if (!plan.committed) { seal_once(base.resolve('complete'), record) }
+                def pending = base.resolve(".pending-${plan.gen}")
+                if (java.nio.file.Files.isRegularFile(pending, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+                    pending.size() <= 512 && pending.text == record) {
+                    java.nio.file.Files.deleteIfExists(pending)
+                }
+            }
+            plan.bam = "aligned/realigned/${plan.key}/${plan.gen}/${id}_sorted.bam"
+            plan.bai = plan.bam + '.bai'
+        }
+        route_record(ctx)
+    } catch (Throwable e) {
+        ctx.leases.each { lease -> lease.outputStream.close() }
+        ctx.leases.each { lease -> lease.waitFor() }
+        throw e
+    }
+    ctx.leases.each { lease -> lease.outputStream.close() }
+    ctx.leases.each { lease -> lease.waitFor() }
 }
 
 workflow {
@@ -533,7 +708,7 @@ workflow {
         }
         // Pairs go together
         [['fastq_1', 'fastq_2'], ['bam', 'bam_index'], ['cram', 'crai'], ['vcf', 'vcf_index'], ['gvcf', 'gvcf_index']].each { a, b ->
-            if (row[a] && !row[b]) {
+            if (row[a] && !row[b] && !(a in ['bam','cram'])) {
                 error "Sample '${row.sample}': '${a}' provided without '${b}'. Both are required together."
             }
             if (!row[a] && row[b]) {
@@ -557,6 +732,8 @@ workflow {
             error "Sample '${row.sample}': --prs_keep_ambiguous needs the sample's gVCF (WGS). " +
                   "Add the 'gvcf' and 'gvcf_index' columns for this VCF, or leave --prs_keep_ambiguous out."
         }
+        if (row.bam && row.bam.endsWith('.cram')) { error 'A CRAM belongs in the cram column' }
+        if (row.cram_ref && !row.cram) { error 'Only a CRAM row can specify cram_ref' }
         if (row.bam && row.cram) {
             error "Sample '${row.sample}': the row has both a BAM and a CRAM. Keep one of them."
         }
@@ -878,13 +1055,10 @@ workflow {
     ch_fastq = ch_rows
         .filter { meta, row -> row.fastq_1 }
         .map { meta, row -> [meta, file(row.fastq_1, checkIfExists: true), file(row.fastq_2, checkIfExists: true)] }
-    ch_bam_input = ch_rows
-        .filter { meta, row -> row.bam }
-        .map { meta, row -> [meta, file(row.bam, checkIfExists: true), file(row.bam_index, checkIfExists: true)] }
-    ch_vcf_given = ch_rows
+    ch_vcf_raw = ch_rows
         .filter { meta, row -> row.vcf && !row.gvcf }
         .map { meta, row -> [meta, file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)] }
-    ch_gvcf_given = ch_rows
+    ch_gvcf_raw = ch_rows
         .filter { meta, row -> row.gvcf }
         .map { meta, row ->
             def proof = file(row.gvcf_provenance ?: "${row.gvcf}.pair.tsv")
@@ -904,35 +1078,265 @@ workflow {
     ch_input_validator = Channel.value(file("${projectDir}/scripts/lib/input-validation.sh", checkIfExists: true))
     def input_dict_path = params.reference.replaceFirst(/\.(fa|fasta|fna)(\.gz)?$/, '.dict')
     def input_dict = file(input_dict_path)
-    ch_input_dict = Channel.value(input_dict_path != params.reference && input_dict.exists() ? input_dict : [])
+    ch_input_dict = Channel.value(input_dict_path != params.reference && java.nio.file.Files.isRegularFile(input_dict) ? input_dict : [])
 
-    // ─── CRAM rows ──────────────────────────────────────────────────────
-    // CRAM_TO_BAM writes each CRAM out as a BAM in the work directory, checked
-    // against the CRAM (samtools flagstat), and the row goes on as a BAM row:
-    // every BAM step then reads it as it reads any BAM. The decoding needs the
-    // reference the CRAM was written with; samtools stops on another one.
     def cram_ids = samplesheet_rows.findAll { row -> row.cram }.collect { row -> row.sample } as Set
-    def alignment_vcf_ids = samplesheet_rows.findAll { row -> (row.bam || row.cram) && row.vcf }
-        .collect { row -> row.sample } as Set
-    // Every sample whose VCF is the samplesheet's, not DEEPVARIANT's:
-    // HTML_REPORT records it so the report does not call it step 03's calls
+    def alignment_vcf_ids = samplesheet_rows.findAll { row -> (row.bam || row.cram) && row.vcf }.collect { row -> row.sample } as Set
     def vcf_input_ids = samplesheet_rows.findAll { row -> row.vcf }.collect { row -> row.sample } as Set
-    ch_cram = ch_rows
-        .filter { meta, row -> row.cram }
-        .map { meta, row -> [meta, file(row.cram, checkIfExists: true), file(row.crai, checkIfExists: true)] }
-    // A row without a VCF is called by DeepVariant's short-read model: the
-    // precheck refuses it when its read groups say PacBio or ONT.
-    ch_alignment_rows = ch_bam_input.mix(ch_cram).map { meta, alignment, index ->
-        [meta, alignment, index, alignment_vcf_ids.contains(meta.id) ? '' : params.model_type]
+    def aligner = System.getenv('REALIGN_ALIGNER') ?: 'minimap2'
+    if (!(aligner in ['minimap2','bwamem2'])) { error 'REALIGN_ALIGNER must be minimap2 or bwamem2' }
+    if (![params.cram_refget, params.realign_trim].every { v -> v.toString() in ['true','false'] }) {
+        error '--cram_refget and --realign_trim must be true or false'
     }
-    ALIGNMENT_PRECHECK(ch_alignment_rows, ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator)
-    ch_checked_alignment = ALIGNMENT_PRECHECK.out.alignment.branch { meta, alignment, index ->
-        cram: cram_ids.contains(meta.id)
-        bam:  true
+    def trim_recovered = params.realign_trim.toString() == 'true'
+    def allow_fetch = params.cram_refget.toString() == 'true'
+    if (trim_recovered && params.skip_trim.toString() == 'true') { error '--realign_trim conflicts with --skip_trim' }
+    def target = file(params.reference)
+    def prefix = params.minimap2_index ?: params.reference.replaceAll(/\.gz$/, '').replaceAll(/\.[^.\/]+$/, '') + '.sr.mmi'
+    def installed_prefix = aligner == 'bwamem2' ? params.reference : prefix
+    def suffixes = aligner == 'bwamem2' ? ['.0123','.amb','.ann','.pac','.bwt.2bit.64','.bwa-mem2.md5'] : ['']
+    def installed_parts = (suffixes + ['.realign.sha256']).collect { suffix -> file("${installed_prefix}${suffix}") }
+    def installed = installed_parts.every { p -> java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && p.size() > 0 } ? installed_parts : []
+    def is_stub = workflow.stubRun
+    def launcher = System.getenv('OWNGENOME_LAUNCHER') == 'true'
+    def docker_run = workflow.containerEngine == 'docker'
+    if (allow_fetch && cram_ids && !is_stub && !workflow.preview && !docker_run) {
+        error '--cram_refget needs the Docker profile to isolate the downloader.'
     }
-    CRAM_TO_BAM(ch_checked_alignment.cram, ch_reference, ch_reference_fai)
-    ch_supplied_bam = ch_checked_alignment.bam.mix(CRAM_TO_BAM.out.bam)
-    ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }
+    def plans = samplesheet_rows.findAll { row -> row.bam || row.cram || row.fastq_1 }.collectEntries { row ->
+        [(row.sample): [route: row.fastq_1 ? 'fastq' : 'pending']]
+    }
+    def ctx = [plans: plans, run: report_run_id, receipt: file("${workflow.launchDir}/alignment-route.tsv"),
+               stub: is_stub, preview: workflow.preview, leases: [], budget: [:], root: file(params.outdir),
+               work: workflow.workDir, common: file("${projectDir}/scripts/lib/common.sh"),
+               fixtures: ['sample.bam','sample.bam.bai','sample.cram','sample.cram.crai'].collect { n -> file("${projectDir}/assets/stub/${n}") }]
+    route_record(ctx)
+    def recipes = ['versions.env','modules/local/realign/main.nf','scripts/lib/realign.sh'].collect { name -> file("${projectDir}/${name}", checkIfExists: true) }
+    ch_alignment_rows = ch_rows.filter { meta, row -> row.bam || row.cram }.map { meta, row ->
+        def idx = row.bam_index ?: row.crai
+        def ref = row.cram ? (row.cram_ref ?: params.cram_ref) : null
+        def policy = [kind: row.cram ? 'cram' : 'bam', model: params.model_type,
+                      aligner: is_stub && meta.id == 'stub_refget' ? 'bwamem2' : aligner,
+                      trim: trim_recovered, fetch: row.cram && allow_fetch]
+        [meta, file(row.bam ?: row.cram, checkIfExists: true), idx ? file(idx, checkIfExists: true) : [],
+         row.vcf ? '' : params.model_type, !!row.vcf, policy,
+         ref ? [file(ref, checkIfExists: true), file("${ref}.fai", checkIfExists: true)] : [], installed]
+    }
+    ALIGNMENT_PRECHECK(ch_alignment_rows, ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator, recipes)
+    // Rejoin original paths, never the precheck task's staging symlinks.
+    ch_checked = ALIGNMENT_PRECHECK.out.alignment.map { meta, verdict ->
+            // The two hash components survive -resume and exclude the work root.
+            def hash = "${verdict.parent.parent.name}/${verdict.parent.name}".toString()
+            if (!(hash ==~ /[0-9a-f]{2}\/[0-9a-f]{30}/)) { error 'Invalid precheck work directory hash' }
+            [meta.id, meta + [alignment_hash: hash], verdict.text.trim().split('\t').toList()]
+        }
+        .join(ch_alignment_rows.map { meta, src, idx, model, vcf, policy, decode, parts -> [meta.id, src, idx, policy, decode] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .toList().flatMap { rows ->
+            def sorted = rows.toList().sort { a, b -> a[0] <=> b[0] }
+            def recoveries = sorted.findAll { row -> row[2] != ['match'] }
+            if (recoveries.any { row -> alignment_vcf_ids.contains(row[0]) }) {
+                error 'The VCF belongs to another or unverified alignment. Choose BAM or CRAM alone to realign and call into an empty results folder, or choose VCF-only Path C.'
+            }
+            if (recoveries && launcher) { error 'This launcher cannot hand off recovered alignments yet. Use direct Nextflow with a fresh results directory.' }
+            if (recoveries && !is_stub) {
+                if (!docker_run) { error 'Alignment recovery needs the offline Docker profile.' }
+                recoveries.each { row ->
+                    def dir = private_path(ctx.root.resolve("${row[0]}/aligned"))
+                    recovery_lock(ctx, dir.resolve('.realign.lock'))
+                }
+            }
+            def results = sorted.collect { id, meta, verdict, src, idx, policy, decode ->
+                def plan = plans[id]
+                if (verdict == ['match']) {
+                    plan.route = policy.kind == 'cram' ? 'cram' : idx ? 'bam' : 'private'
+                    return [meta, src, idx, policy, decode, '', '', [], '']
+                }
+                if (verdict.size() != 5 || !(verdict[4] ==~ /[a-f0-9]{64}/) || verdict[0] != 'recover' || !(verdict[1] ==~ /[a-f0-9]{64}/) ||
+                    !(verdict[2] ==~ /[a-f0-9]{64}/) || !(verdict[3] ==~ /-|[a-f0-9]{64}/)) { error 'Invalid alignment verdict' }
+                def key = verdict[1]
+                def hit = candidate(ctx, id, key, src)
+                plan.route = hit.files ? 'hit' : 'miss'
+                plan.key = key
+                plan.gen = hit.gen
+                plan.committed = hit.committed
+                plan.index = hit.index
+                if (!hit.files) {
+                    if (!is_stub && !ctx.space_lock) {
+                        recovery_lock(ctx, ctx.root.resolve('.realign-space.lock'))
+                        ctx.space_lock = true
+                    }
+                    reserve_space(ctx, ctx.work, 14L * src.size() + 12L * target.size())
+                }
+                [meta, src, idx, policy + [index_proof: verdict[3]], decode, key, verdict[2], hit.files, hit.sha, verdict[3], verdict[4]]
+            }
+            route_record(ctx)
+            results
+        }
+    ch_routes = ch_checked.branch { row ->
+        recover: row[5] != ''
+        cram: row[3].kind == 'cram'
+        private_bam: !row[2]
+        indexed: true
+    }
+    CRAM_TO_BAM(ch_routes.cram.map { row -> row.take(3) }, ch_reference, ch_reference_fai)
+    PRIVATE_BAI(ch_routes.private_bam.map { row -> row.take(2) })
+    ch_supplied_bam = ch_routes.indexed.map { row -> row.take(3) }.mix(CRAM_TO_BAM.out.bam, PRIVATE_BAI.out.bam)
+    // No supplied calls enter the pipeline until their companion passes.
+    ch_allowed = ch_supplied_bam.map { meta, bam, bai -> [meta.id, meta] }
+        .mix(ch_rows.filter { meta, row -> !row.bam && !row.cram }.map { meta, row -> [meta.id, meta] })
+    ch_vcf_given = ch_vcf_raw.map { meta, v, i -> [meta.id, v, i] }.join(ch_allowed)
+        .map { id, v, i, meta -> [meta, v, i] }
+    ch_gvcf_given = ch_gvcf_raw.map { meta, v, i, g, gi, proof -> [meta.id, v, i, g, gi, proof] }.join(ch_allowed)
+        .map { id, v, i, g, gi, proof, meta -> [meta, v, i, g, gi, proof] }
+
+    // Probe only CRAM misses. The network task takes a list of M5s alone,
+    // shared by samples with identical needs, with no sample tag or path.
+    ch_misses = ch_routes.recover.filter { row -> !row[7] }
+    PROBE_CRAM_REF(ch_misses.filter { row -> row[3].fetch }.map { row -> [row[0], row[5], row[1], row[4]] })
+    ch_required = PROBE_CRAM_REF.out.missing.map { meta, key, missing ->
+        def md = missing.readLines().unique().sort()
+        if (md.any { d -> !(d ==~ /[0-9a-f]{32}/) }) { error 'Invalid reference digest' }
+        [md, [meta.id, key]]
+    }
+    FETCH_CRAM_REF(ch_required.filter { md, k -> md }.map { md, k -> md }.unique())
+    ch_bases = ch_required.filter { md, k -> md }.combine(FETCH_CRAM_REF.out.bases, by: 0)
+        .map { md, k, bases -> [k, bases] }
+        .mix(ch_required.filter { md, k -> !md }.map { md, k -> [k, []] },
+             ch_misses.filter { row -> !row[3].fetch }.map { row -> [[row[0].id,row[5]], []] })
+    ch_extract = ch_misses.map { row -> [[row[0].id,row[5]], row] }
+        .join(ch_bases, failOnMismatch: true, failOnDuplicate: true)
+        .map { k, row, bases -> [row[0], row[5], row[3], row[1], row[4], bases] }
+    RECOVER_READS(ch_extract)
+
+    // Build once per preset and target, only when no verified index exists.
+    ch_build = ch_misses.filter { row -> row[9] == '-' }.map { row -> [row[3].aligner, row[10]] }.unique()
+        .map { a, target_sha ->
+            def name = target.name.contains('_maskedGRC') ? 'ref_maskedGRC' : 'ref'
+            [a, name + (a == 'bwamem2' ? '.fa' : '.sr.mmi'), target, file("${params.reference}.fai"), target_sha]
+        }
+    REALIGN_INDEX(ch_build.filter { a, name, fasta, fai, target_sha -> a == 'minimap2' })
+    BWA_REALIGN_INDEX(ch_build.filter { a, name, fasta, fai, target_sha -> a == 'bwamem2' })
+    ch_indexes = REALIGN_INDEX.out.index.mix(BWA_REALIGN_INDEX.out.index,
+        ch_misses.filter { row -> row[9] != '-' }.map { row -> [row[3].aligner, installed] }.unique())
+
+    ch_groups = RECOVER_READS.out.reads.toList().flatMap { samples ->
+        ctx.budget.clear()
+        def expanded = samples.collectMany { meta, key, policy, reads, counts ->
+            def names = counts.readLines().collect { line -> line.split('\t')[0] }
+            def want = (0..<names.size()).collect { i -> String.format('g%02d', i) }
+            if (!names || names != want) { error 'Missing or duplicate read group' }
+            plans[meta.id].groups = names.size()
+            names.collect { g ->
+                def dir = reads.resolve(g)
+                reserve_space(ctx, ctx.work, 5L * (dir.resolve('R1.fq.gz').size() + dir.resolve('R2.fq.gz').size()))
+                [meta, key, g, policy, dir]
+            }
+        }
+        route_record(ctx)
+        expanded
+    }
+    REALIGN_FASTP(ch_groups.filter { row -> row[3].trim })
+    ch_pairs = REALIGN_FASTP.out.reads.mix(ch_groups.filter { row -> !row[3].trim }.map { row -> row + [[]] })
+        .map { row -> [row[3].aligner, row] }.combine(ch_indexes, by: 0)
+        .map { a, row, idx -> row + [idx] }
+    BWA_REALIGN_SAM(ch_pairs.filter { row -> row[3].aligner == 'bwamem2' }.map { row -> [row[0],row[1],row[2],row[4],row[6]] })
+    ch_streams = BWA_REALIGN_SAM.out.sam.map { meta, key, g, sam -> [[meta.id,key,g], sam] }
+        .mix(ch_pairs.filter { row -> row[3].aligner != 'bwamem2' }.map { row -> [[row[0].id,row[1],row[2]], []] })
+    ch_rg = ch_pairs.map { row -> [[row[0].id,row[1],row[2]], row] }
+        .join(ch_streams, failOnMismatch: true, failOnDuplicate: true).map { k, row, sam -> row + [sam] }
+    REALIGN_RG(ch_rg)
+    ch_expected = ch_misses.map { row -> [[row[0].id,row[5]], row[0], row[3].aligner] }
+    ch_grouped = REALIGN_RG.out.shard.map { meta, key, g, shard -> [[meta.id,key], g, shard] }.groupTuple()
+    ch_finalize = ch_expected.join(ch_grouped, failOnMismatch: true, failOnDuplicate: true)
+        .map { k, meta, a, groups, paths ->
+            def n = plans[meta.id].groups
+            def want = (0..<n).collect { i -> String.format('g%02d', i) }
+            if (!n || groups.size() != n || !groups.containsAll(want)) { error 'Incomplete or duplicated recovery shards' }
+            [meta, k[1], a, want, want.collect { g -> paths[groups.indexOf(g)] }]
+        }
+    FINALIZE_REALIGN(ch_finalize)
+
+    // A new bundle and a stored one present identical logical names and
+    // identity to the verifier. Only the publication branch sees a generation.
+    ch_bundles = FINALIZE_REALIGN.out.bundle.map { meta, key, bam, bai, counts, manifest ->
+            [[meta.id,key], [bam,bai,counts,manifest], manifest_digest(manifest)]
+        }.mix(ch_routes.recover.filter { row -> row[7] }.map { row -> [[row[0].id,row[5]], row[7], row[8]] })
+    ch_candidates = ch_routes.recover.map { row -> [[row[0].id,row[5]], row] }
+        .join(ch_bundles, failOnMismatch: true, failOnDuplicate: true)
+        .map { k, row, paths, sha -> [[k[0],k[1],sha], row, paths] }
+    VERIFY_REALIGN(ch_candidates.map { identity, row, paths ->
+        [identity,paths[3],paths[0],paths[1],paths[2],row[6],row[1],row[3].aligner,row[10]]
+    }, ch_reference, ch_reference_fai, ch_input_dict, ch_input_validator)
+    def requested_mode = params.publish_bam_mode ?: params.publish_dir_mode
+    def archive_enabled = tools_list.contains('cram_archive')
+    ch_verified = ch_candidates.join(VERIFY_REALIGN.out.verified, failOnMismatch: true, failOnDuplicate: true)
+        .toList().flatMap { rows ->
+            ctx.budget.clear()
+            rows.collect { identity, row, paths, verified, checked_bam, checked_bai, checked_counts ->
+                def id = identity[0]
+                def plan = plans[id]
+                def proof = verified.text.trim().split('\t')
+                if (proof.size() != 3 || proof.any { v -> !(v ==~ /[0-9a-f]{64}/) } || (plan.index && plan.index != proof[0])) {
+                    error 'Invalid verified index or BAM identity'
+                }
+                plan.index = proof[0]
+                plan.bam_sha = proof[1]
+                plan.bai_sha = proof[2]
+                plan.sha = identity[2]
+                plan.sizes = paths.collect { p -> p.size() }
+                plan.verified = true
+                plan.mode = 'copy'
+                if (is_stub) {
+                    plan.gen = plan.gen ?: 'g.11111111'
+                } else {
+                    def sample = ctx.root.resolve(id)
+                    require_empty_calls(sample)
+                    def base = private_path(sample.resolve("aligned/realigned/${plan.key}"))
+                    if (plan.route == 'miss') {
+                        def same_disk = java.nio.file.Files.getFileStore(paths[0]) == java.nio.file.Files.getFileStore(base)
+                        if (requested_mode == 'link' && same_disk) { plan.mode = 'link' }
+                        reserve_space(ctx, base, (plan.mode == 'link' ? 0L : plan.sizes[0]) + plan.sizes.drop(1).sum())
+                        plan.gen = 'g.' + UUID.randomUUID().toString().substring(0,8)
+                        java.nio.file.Files.createDirectory(base.resolve(plan.gen))
+                        seal_once(base.resolve(".pending-${plan.gen}"), "${plan.gen}\t${plan.sha}\t${plan.index}\n")
+                    }
+                    if (archive_enabled && !cram_ids.contains(id)) {
+                        def archive_dir = base.resolve("${plan.gen}/archive")
+                        def prior = plan.route == 'hit' && java.nio.file.Files.isDirectory(archive_dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        if (!prior) { java.nio.file.Files.createDirectory(archive_dir) }
+                        recovery_lock(ctx, archive_dir.resolve('.archive.lock'))
+                        plan.archive_dir = archive_dir
+                        if (prior) {
+                            def receipt = archive_dir.resolve('archive.sha256')
+                            if (!java.nio.file.Files.isRegularFile(receipt, java.nio.file.LinkOption.NOFOLLOW_LINKS) || receipt.size() != 5 * (64 + 1)) {
+                                error "Missing or invalid archive receipt for ${id}. Use a fresh results directory."
+                            }
+                            plan.prior = archive_files(archive_dir, id) + [receipt]
+                        }
+                    }
+                }
+                [row[0], paths, plan.route == 'miss', checked_bam, checked_bai, checked_counts]
+            }
+        }
+    ch_publications = ch_verified.filter { row -> row[2] }
+        .map { row ->
+            def meta = row[0]
+            def paths = row[1]
+            def plan = plans[meta.id]
+            if (!is_stub) {
+                def dir = ctx.root.resolve("${meta.id}/aligned/realigned/${plan.key}/${plan.gen}")
+                if (java.nio.file.Files.isSymbolicLink(dir) || bundle_paths(dir, meta.id).any { f ->
+                    java.nio.file.Files.exists(f, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                }) { error 'Recovery publication destination is no longer empty' }
+            }
+            [meta + [realign_key: plan.key, realign_gen: plan.gen, bam_mode: plan.mode]] + paths
+        }
+    PUBLISH_REALIGN(ch_publications)
+    PUBLISH_REALIGN.out.bundle.subscribe { meta, bam, bai, counts, manifest -> plans[meta.id].published = true }
+    ch_recovered = ch_verified.map { row -> [row[0], row[3], row[4]] }
+    ch_recovery_counts = ch_verified.map { row -> [row[0], row[5]] }
+    ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }.mix(ch_recovered)
     ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -942,6 +1346,7 @@ workflow {
         ch_fastq,
         ch_bam_call,
         ch_bam_given,
+        ch_recovery_counts,
         ch_reference,
         ch_reference_fai,
         ch_par_bed
@@ -1411,7 +1816,24 @@ workflow {
     // given as CRAM already has one. The BAM is never deleted here.
     ch_cram_versions = Channel.empty()
     if (tools_list.contains('cram_archive')) {
-        CRAM_ARCHIVE(ch_bam.filter { meta, bam, bai -> !cram_ids.contains(meta.id) }, ch_reference, ch_reference_fai)
+        ch_archive = ch_bam.filter { meta, bam, bai -> !cram_ids.contains(meta.id) }
+            .map { meta, bam, bai ->
+                def plan = plans[meta.id]
+                // Force a fresh byte check on every stored archive, even if its
+                // size and timestamps match a previous launch. Only this task
+                // sees the nonce, never the upstream analysis or stub runs.
+                def archive = [realigned: plan?.key != null, realign_key: plan?.key, realign_gen: plan?.gen,
+                               bam_sha: plan?.bam_sha, archive_check: plan?.prior ? UUID.randomUUID().toString() : '']
+                [meta + archive, bam, bai, plan?.prior ?: []]
+            }
+        CRAM_ARCHIVE(ch_archive, ch_reference, ch_reference_fai)
+        CRAM_ARCHIVE.out.receipt.subscribe { meta, receipt ->
+            def hashes = receipt.readLines()
+            if (hashes.size() != 5 || hashes.any { digest -> !(digest ==~ /[0-9a-f]{64}/) } || hashes[0] != plans[meta.id].bam_sha) {
+                error "Invalid archive receipt for ${meta.id}"
+            }
+            plans[meta.id].archive_receipt = hashes.join('\n') + '\n'
+        }
         ch_cram_versions = CRAM_ARCHIVE.out.versions
     }
 
@@ -1919,6 +2341,18 @@ workflow {
             VCF_PRECHECK.out.versions,
             GVCF_PRECHECK.out.versions,
             ALIGNMENT_PRECHECK.out.versions,
+            PRIVATE_BAI.out.versions,
+            PROBE_CRAM_REF.out.versions,
+            FETCH_CRAM_REF.out.versions,
+            RECOVER_READS.out.versions,
+            REALIGN_INDEX.out.versions,
+            BWA_REALIGN_INDEX.out.versions,
+            REALIGN_FASTP.out.versions,
+            BWA_REALIGN_SAM.out.versions,
+            REALIGN_RG.out.versions,
+            FINALIZE_REALIGN.out.versions,
+            VERIFY_REALIGN.out.versions,
+            PUBLISH_REALIGN.out.versions,
             PGX.out.versions,
             ANNOTATION.out.versions,
             CLINICAL.out.versions,
@@ -2014,8 +2448,12 @@ workflow {
     def index_roots = (samplesheet_rows.collect { row -> row.sample } + (pedigree ? [family_dir] : [])).unique()
         .collect { d -> file("${params.outdir}/${d}") }
     def index_skip  = workflow.workDir.toAbsolutePath().normalize().toString() + '/'
+    def input_indexes = samplesheet_rows.collectMany { row ->
+        [row.bam_index,row.crai,row.vcf_index,row.gvcf_index].findAll { idx -> idx }.collect { idx -> file(idx).toAbsolutePath().normalize() }
+    } as Set
     run_info.onComplete {
         roh_lease?.outputStream?.close()
+        finish_routes(ctx, run_info.success && nextflow.Global.session.aborted == false)
         if (standalone_report) {
             def stamp = java.time.Instant.now().toString()
             report_destinations.values().each { sample ->
@@ -2039,6 +2477,7 @@ workflow {
                         run_log.warn "Could not read ${c} to check its index times: ${e}"
                     }
                     found.findAll { p -> index_ext.any { x -> p.getFileName().toString().endsWith(x) } }.each { idx ->
+                        if (input_indexes.contains(idx.toAbsolutePath().normalize())) { return }
                         def n = idx.getFileName().toString()
                         def data = idx.resolveSibling(n.substring(0, n.lastIndexOf('.')))
                         if (!java.nio.file.Files.exists(data) && (n.endsWith('.bai') || n.endsWith('.crai'))) {
