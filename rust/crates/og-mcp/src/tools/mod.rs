@@ -124,7 +124,7 @@ pub fn summary(env: &Env, folder: &str) -> Result<Value, ReadError> {
     let text = std::str::from_utf8(&bytes).map_err(|_| ReadError::Malformed)?;
     let mut value = pycompat::json::loads(text).map_err(|_| ReadError::Malformed)?;
     let refused = og_live::family::refused_families(&env.settings.genome_dir);
-    og_live::family::hold_refused(&refused, &mut value);
+    og_live::family::hold_refused(&refused, folder.as_ref(), &mut value);
     og_live::family::hold_saved(&mut value);
     Ok(value)
 }

@@ -51,12 +51,22 @@ pub fn sha256_file(path: impl AsRef<Path>) -> io::Result<String> {
         }
         h.update(&buf[..n]);
     }
-    let mut hex = String::with_capacity(64);
-    for b in h.finalize() {
-        use std::fmt::Write as _;
-        let _ = write!(hex, "{b:02x}");
+    Ok(hex(&h.finalize()))
+}
+
+/// Lowercase hex SHA-256 digest of `bytes`.
+pub fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(digest: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(2 * digest.len());
+    for b in digest {
+        let _ = write!(out, "{b:02x}");
     }
-    Ok(hex)
+    out
 }
 
 /// Opens `path` for reading (`-` is stdin), decompressing gzip and BGZF.

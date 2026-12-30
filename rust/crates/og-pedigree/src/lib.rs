@@ -16,12 +16,13 @@
 //! A problem is a [`Die`]: `ERROR: ` lines on stderr and an exit code.
 //! [`layout`] places each person of a pedigree and draws it as SVG.
 
+pub mod gate;
 pub mod layout;
 pub mod run_mark;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 
 use indexmap::IndexMap;
 use og_io::{Lines, Utf8};
@@ -115,7 +116,12 @@ pub fn bad_name(v: &str) -> bool {
 /// newlines, strict UTF-8, each line without its ending.
 pub fn text_lines(path: &str) -> Result<Vec<String>, Die> {
     let f = File::open(path).map_err(|e| Die::io(path, &e))?;
-    Lines::new(BufReader::new(f), Utf8::Strict)
+    lines_of(BufReader::new(f), path)
+}
+
+/// [`text_lines`] of an open file; `path` names it in an error.
+fn lines_of(file: impl BufRead, path: &str) -> Result<Vec<String>, Die> {
+    Lines::new(file, Utf8::Strict)
         .collect::<io::Result<Vec<String>>>()
         .map_err(|e| Die::io(path, &e))
 }
@@ -652,7 +658,15 @@ pub fn pedigree_text(rows: &[Row]) -> String {
 /// A `\t`-separated table read as Python's `dict(zip(head, line.split("\t")))`
 /// per line: a short line lacks the last columns.
 pub fn read_table(path: &str, strip_hash: bool) -> Result<Vec<IndexMap<String, String>>, Die> {
-    let lines = text_lines(path)?;
+    Ok(table_rows(text_lines(path)?, strip_hash))
+}
+
+/// [`read_table`] of a file's bytes; `path` names it in an error.
+pub fn table_of(bytes: &[u8], path: &str) -> Result<Vec<IndexMap<String, String>>, Die> {
+    Ok(table_rows(lines_of(bytes, path)?, false))
+}
+
+fn table_rows(lines: Vec<String>, strip_hash: bool) -> Vec<IndexMap<String, String>> {
     let mut it = lines.into_iter();
     let head_line = it.next().unwrap_or_default();
     let head_line = if strip_hash {
@@ -661,15 +675,14 @@ pub fn read_table(path: &str, strip_hash: bool) -> Result<Vec<IndexMap<String, S
         head_line
     };
     let head: Vec<String> = head_line.split('\t').map(str::to_owned).collect();
-    Ok(it
-        .map(|l| {
-            let mut r = IndexMap::new();
-            for (k, v) in head.iter().zip(l.split('\t')) {
-                r.insert(k.clone(), v.to_owned());
-            }
-            r
-        })
-        .collect())
+    it.map(|l| {
+        let mut r = IndexMap::new();
+        for (k, v) in head.iter().zip(l.split('\t')) {
+            r.insert(k.clone(), v.to_owned());
+        }
+        r
+    })
+    .collect()
 }
 
 /// The value of `k` in a table row, or a stop naming the file.

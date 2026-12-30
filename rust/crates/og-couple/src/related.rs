@@ -4,11 +4,11 @@
 //! from a common ancestor, often one this screen does not count, so the
 //! report says so at the top.
 //!
-//! A measured value is used only when the table is of the run that wrote the
-//! `members.tsv` given with it ([`og_pedigree::run_mark`]) and that run's
-//! check did not refuse the family: after a refusal the samples may be swapped.
+//! A measured value is used only when the family's folder holds one whole
+//! check that passed ([`og_pedigree::gate`]): else the samples may be swapped.
 
-use og_pedigree::{BINS, DISTANT, Die, Kinship, cell, degree, read_table, run_mark};
+use og_pedigree::gate::{self, Answer};
+use og_pedigree::{BINS, DISTANT, Die, Kinship, cell, degree, table_of};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -40,22 +40,6 @@ struct Pair {
 /// Every pair of the table, by its two samples, or why none of them counts.
 pub struct Relationships(Result<HashMap<BTreeSet<String>, Pair>, &'static str>);
 
-/// Whether the same run refused the family for a sex: `sex_check.tsv`, which
-/// step 38 writes beside `relationships.tsv`. The pipeline does not stage it:
-/// there a refused family never reaches this screen. `None` when the file is
-/// there and gives no answer: unreadable, empty, or of another run.
-fn sexes_refused(relationships: &str, mark: &str) -> Option<bool> {
-    let sexes = Path::new(relationships).with_file_name("sex_check.tsv");
-    if !sexes.is_file() {
-        return Some(false);
-    }
-    let rows = read_table(&sexes.to_string_lossy(), false)
-        .ok()
-        .filter(|rows| !rows.is_empty())?;
-    let get = |k: &'static str| rows.iter().map(move |r| r.get(k).map(String::as_str));
-    run_mark::refused_rows(mark, get(run_mark::COLUMN).zip(get("verdict")))
-}
-
 /// The relatedness somalier measured for a couple.
 pub struct Measured {
     /// The line under the report's shared-findings heading.
@@ -80,30 +64,28 @@ impl Relationships {
         Relationships(Err("there is no relationships.tsv from step 38"))
     }
 
-    pub fn read(path: &str, members: &str) -> Result<Relationships, Die> {
-        let mark = run_mark::of_members(members).map_err(|e| Die::io(members, &e))?;
-        let rows = read_table(path, false)?;
-        let get = |k: &'static str| rows.iter().map(move |r| r.get(k).map(String::as_str));
-        let pairs = run_mark::refused_rows(&mark, get(run_mark::COLUMN).zip(get("verdict")));
-        let sexes = sexes_refused(path, &mark);
-        match (pairs, sexes) {
-            (Some(false), Some(false)) => {}
-            (Some(false), None) => {
-                return Ok(Relationships(Err(
-                    "sex_check.tsv of step 38 cannot be read or is of another run, so a swapped sample cannot be ruled out: run step 38 again",
-                )));
+    /// The pairs of the check in the family's folder `dir`, when it passed.
+    pub fn of_family(dir: &Path) -> Result<Relationships, Die> {
+        let check = gate::check(dir);
+        let why = match check.answer {
+            Answer::Passed => return Relationships::read(&check.pairs),
+            Answer::NeverChecked => return Ok(Relationships::none()),
+            Answer::Refused => {
+                "step 38's check refused this family, so a sample may be another person's"
             }
-            (Some(_), _) => {
-                return Ok(Relationships(Err(
-                    "step 38's check refused this family, so a sample may be another person's",
-                )));
+            Answer::PassedUnmarked => {
+                "relationships.tsv is not of the last run of step 38: run it again"
             }
-            (None, _) => {
-                return Ok(Relationships(Err(
-                    "relationships.tsv is not of the last run of step 38: run it again",
-                )));
+            Answer::NotFinished => {
+                "step 38's check of this family is not finished, so a swapped sample cannot be ruled out: run step 38 again"
             }
-        }
+        };
+        Ok(Relationships(Err(why)))
+    }
+
+    fn read(table: &[u8]) -> Result<Relationships, Die> {
+        let path = "relationships.tsv";
+        let rows = table_of(table, path)?;
         let mut pairs = HashMap::new();
         for r in &rows {
             let get = |k: &str| cell(r, k, path).map(str::to_owned);

@@ -63,10 +63,19 @@ def publish_run(publisher, String action, sample, String id, stage = null) {
     def command = ['bash', publisher.toString(), action, sample.toString(), id]
     if (stage != null) {
         command.add(stage.toString())
+        // The tables of a family check that has passed can still be on their way.
+        command.addAll(['--wait', '60'])
     }
     def child = command.execute()
     child.consumeProcessOutput(System.out, System.err)
-    if (child.waitFor() != 0) {
+    def code = child.waitFor()
+    if (code == 3 && stage != null && action == 'report') {
+        // The relationship check of a family holds a result, and the report could not be made
+        // without it. The other results of the run do not depend on it.
+        log.warn "The report of ${sample.name} was not saved, because of the family check (step 38)"
+        return
+    }
+    if (code != 0) {
         throw new IllegalStateException("Could not ${action} the report publication for ${sample.name}")
     }
 }

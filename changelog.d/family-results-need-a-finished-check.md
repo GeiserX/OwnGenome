@@ -1,0 +1,1 @@
+- Family results stay hidden until step 38 has finished a whole check, also results of an older version whose folder has a check but no list of members (`members.tsv`).

@@ -44,6 +44,9 @@ use crate::runs::{self, Run};
 use crate::state::{self, Live, dumps, lock};
 use crate::static_files as sf;
 use crate::viewer::unquote;
+use og_pedigree::gate::Gate;
+use og_summary::collect::family_hold;
+use og_summary::publication::Publication;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -68,6 +71,8 @@ pub const MAX_CONNECTIONS: usize = 256;
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 /// The largest request head read.
 const MAX_HEAD: usize = 64 * 1024;
+/// The answer when a relationship check changed while the page was made.
+const CHECK_CHANGED: &str = "the family check (step 38) has just changed: load the page again";
 /// The cookie a login sets.
 pub const COOKIE: &str = "owngenome_live";
 
@@ -374,6 +379,9 @@ pub struct Req<'a> {
     pub session8: String,
     /// The status of the answer once its head is sent, else 0.
     pub status: u16,
+    /// The relationship checks as they were when this request came, for an
+    /// answer that can hold a family result.
+    gate: Option<Gate>,
     input: &'a mut dyn BufRead,
     out: &'a mut dyn Write,
 }
@@ -480,6 +488,12 @@ impl Req<'_> {
         extra: &[(&str, String)],
         csp: &str,
     ) -> io::Result<()> {
+        // A check that changed while the answer was made can hold a part of it.
+        if let Some(gate) = self.gate.take()
+            && gate.again() != gate
+        {
+            return self.deny(503, Some(CHECK_CHANGED));
+        }
         self.head(code, ctype, Some(body.len() as u64), extra, csp, DENY)?;
         self.body(body)
     }
@@ -658,6 +672,13 @@ pub fn handle(req: &mut Req<'_>) -> io::Result<()> {
         }
         return auth::refuse(req);
     }
+    if path == "/"
+        || ["/runs.json", "/runs/", "/family/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+    {
+        req.gate = Some(Gate::read(&req.live.root));
+    }
     if plugins::route(req, &path)? {
         return Ok(());
     }
@@ -720,16 +741,78 @@ fn index(req: &mut Req<'_>) -> io::Result<()> {
     }
 }
 
+/// The page in place of a saved report that is not shown.
+fn report_closed(req: &mut Req<'_>, name: &str, why: &str) -> io::Result<()> {
+    req.log("report", name, "-", 409);
+    req.send_body(
+        409,
+        "text/html; charset=utf-8",
+        format!(
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Report pending</title><p>{why}</p></html>"
+        ),
+    )
+}
+
+/// Whether the run's file `rel` is one of a couple screen or a ranking, set
+/// aside or not, that the relationship check holds. A link counts as the
+/// file it leads to. `names` gives the names of the person.
+fn family_file_held(gate: &Gate, names: impl FnOnce() -> Vec<String>, d: &Path, rel: &str) -> bool {
+    if !gate.holds_any() {
+        return false;
+    }
+    let of = |rel: &Path| {
+        let first = rel.components().next()?;
+        let first = first.as_os_str().to_string_lossy().to_lowercase();
+        let kind = first.split('.').next()?.to_owned();
+        family_hold::SECTIONS.into_iter().find(|k| *k == kind)
+    };
+    let real = fs::canonicalize(d.join(rel)).ok();
+    let real = real
+        .as_deref()
+        .and_then(|p| p.strip_prefix(realpath(d)).ok());
+    let kinds: Vec<&str> = [Some(Path::new(rel)), real]
+        .into_iter()
+        .flatten()
+        .filter_map(of)
+        .collect();
+    !kinds.is_empty()
+        && names().iter().any(|name| {
+            kinds.iter().any(|kind| match *kind {
+                "couple" => gate.couple(name, None).is_some(),
+                _ => gate.sample(name).is_some(),
+            })
+        })
+}
+
+/// A saved search index as the run's page may show it now.
+fn index_now(
+    live: &Live,
+    run: &Run,
+    d: &Path,
+    publication: Option<&Publication>,
+    index: &mut pycompat::json::Value,
+) {
+    let (st, _) = live.published_state(run, publication);
+    let summary = live.summary_for_snapshot(&run.name, d, &st, publication);
+    live.family_of_index(
+        &run.name,
+        index,
+        summary.as_ref().ok().and_then(Option::as_deref),
+    );
+}
+
 fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     let name = run.name.as_str();
     match rest {
         "" => {
-            let pending = run.dir.as_deref().is_some_and(|dir| {
-                !state::secondary_findings_enabled(dir)
-                    && req.live.publication(dir).map_or(true, |publication| {
-                        !runs::filtered_report_exists(name, dir, publication.as_ref())
-                    })
-            });
+            let pending = run
+                .dir
+                .as_deref()
+                .and_then(|dir| match req.live.publication(dir) {
+                    Ok(publication) => req.live.report_pending(name, dir, publication.as_ref()),
+                    Err(_) => (!state::secondary_findings_enabled(dir))
+                        .then_some(og_summary::secondary_findings::REPORT_PENDING),
+                });
             let page =
                 sf::run_page_with_report(&req.live.cfg.assets, name, run.is_family(), pending);
             req.log("run", name, "-", 200);
@@ -767,9 +850,42 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     let d = run.dir.as_deref();
     let rel = sf::normpath(&unquote(rest));
     let hide = d.is_some_and(|d| !state::secondary_findings_enabled(d));
-    if rest == "report.html"
-        || hide && (rel == "report.html" || rel == format!("{name}_report.html"))
+    let gate = Gate::read(&root);
+    let live = req.live;
+    let names = || {
+        let Some(d) = d else {
+            return vec![name.to_owned()];
+        };
+        let publication = live.publication(d).ok().flatten();
+        live.names_of(name, d, publication.as_ref())
+    };
+    if let Some(d) = d
+        && family_file_held(&gate, names, d, &rel)
     {
+        req.log("file", name, &rel, 404);
+        return req.deny(404, Some(family_hold::FILE_HELD));
+    }
+    let html = rel == "report.html" || rel == format!("{name}_report.html");
+    let report_file = html || rel.starts_with(&format!("{name}_report."));
+    let mut held = false;
+    if let Some(d) = d
+        && (rest == "report.html" || report_file)
+        && let Ok(publication) = req.live.publication(d)
+    {
+        let publication = publication.as_ref();
+        held = req.live.report_held(name, d, publication, &gate);
+        // The text report has no line that says what it leaves out.
+        if held && !html && rest != "report.html" {
+            let why = format!(
+                "{} {}",
+                family_hold::REPORT_CLOSED,
+                family_hold::TEXT_REPORT_CLOSED
+            );
+            return report_closed(req, name, &why);
+        }
+    }
+    let passed = !held && html && names().iter().any(|name| gate.passed(name));
+    if rest == "report.html" || (hide || held || passed) && html {
         let page = d.and_then(|d| {
             let publication = req.live.publication(d).ok()?;
             let publication = publication.as_ref();
@@ -780,21 +896,21 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
             Some(page.into_owned())
         });
         if hide && page.is_none() {
-            req.log("report", name, "-", 409);
-            return req.send_body(
-                409,
-                "text/html; charset=utf-8",
-                format!(
-                    "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Report pending</title><p>{}</p></html>",
-                    og_summary::secondary_findings::REPORT_PENDING
-                ),
-            );
+            return report_closed(req, name, og_summary::secondary_findings::REPORT_PENDING);
         }
         let Some(page) = page else {
             req.log("report", name, "-", 404);
             return req.deny(404, None);
         };
+        if held && !family_hold::is_marked(&page) {
+            return report_closed(req, name, family_hold::REPORT_CLOSED);
+        }
         let page = plugins::report_filter(req.live, name, page);
+        let page = if passed {
+            family_hold::passed_since(&page)
+        } else {
+            page
+        };
         req.log("report", name, "-", 200);
         return req.send(
             200,
@@ -822,6 +938,11 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
                     if let Some(data) = saved.value(field) {
                         if hide && !og_summary::secondary_findings::filtered(data) {
                             return req.deny(404, None);
+                        }
+                        if field == "search" {
+                            let mut data = data.clone();
+                            index_now(req.live, run, d, Some(&saved), &mut data);
+                            return req.send_json(&data);
                         }
                         return req.send_json(data);
                     }
@@ -883,6 +1004,25 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     {
         req.log("file", name, &rel, 404);
         return req.deny(404, None);
+    }
+    let mut body = body;
+    if rel.to_lowercase().ends_with("_search_index.json") {
+        let saved = pycompat::json::loads(&String::from_utf8_lossy(&body));
+        match saved {
+            Ok(saved) => {
+                let mut now = saved.clone();
+                index_now(req.live, run, d, publication.as_ref(), &mut now);
+                // An index that changes nothing keeps its own bytes.
+                if now != saved {
+                    body = state::dumps_compact(&now).into_bytes();
+                }
+            }
+            Err(_) if names().iter().any(|name| gate.sample(name).is_some()) => {
+                req.log("file", name, &rel, 404);
+                return req.deny(404, None);
+            }
+            Err(_) => {}
+        }
     }
     let ext = sf::ext(&rel).to_lowercase();
     req.log("file", name, &rel, 200);
@@ -1238,6 +1378,7 @@ fn serve_io(live: &Live, peer: &str, reader: &mut dyn BufRead, out: &mut dyn Wri
         sid: None,
         session8: "-".into(),
         status: 0,
+        gate: None,
         input: reader,
         out,
     };

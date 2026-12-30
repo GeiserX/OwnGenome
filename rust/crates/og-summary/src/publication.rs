@@ -1,5 +1,6 @@
 //! The atomic report and progress publication for the current run.
 
+use crate::collect::family_hold::{self, Gate, Why};
 use indexmap::IndexMap;
 use pycompat::json::{Dump, Value, dumps, loads};
 use std::fs::{self, File, OpenOptions};
@@ -246,7 +247,53 @@ fn publish(dir: &Path, id: &str, stage: &Path, standalone: bool) -> io::Result<b
     Ok(true)
 }
 
-const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RUN_DIR RUN_ID TSV | report RUN_DIR RUN_ID STAGING_DIR | standalone RUN_DIR RUN_ID STAGING_DIR | finish RUN_DIR RUN_ID UTC [--snapshot-only] | id RUN_DIR\n";
+const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RUN_DIR RUN_ID TSV | report RUN_DIR RUN_ID STAGING_DIR --results-root ROOT [--wait SECONDS] | standalone RUN_DIR RUN_ID STAGING_DIR --results-root ROOT [--wait SECONDS] | finish RUN_DIR RUN_ID UTC [--snapshot-only] | id RUN_DIR\n";
+
+/// The exit code for a report that shows a result which the relationship
+/// check of step 38 holds: nothing is saved.
+const HELD: u8 = 3;
+
+/// `--results-root ROOT [--wait SECONDS]`, in any order.
+fn check_options(args: &[String]) -> Option<(&Path, u64)> {
+    let (mut root, mut wait) = (None, 0);
+    for pair in args.chunks(2) {
+        match pair {
+            [name, v] if name == "--results-root" && !v.is_empty() => root = Some(Path::new(v)),
+            [name, v] if name == "--wait" => wait = v.parse().ok()?,
+            _ => return None,
+        }
+    }
+    root.map(|root| (root, wait))
+}
+
+/// Whether the staged summary of the sample in `dir` shows a result that is
+/// held, or its HTML report can: while the person is held, only a report that
+/// was made without any family result is saved. The families are
+/// those under `root`: a report task sees none of them. While a check is not
+/// finished this looks again for `wait` seconds, because a pipeline can still
+/// be copying its tables.
+fn shows_held(root: &Path, dir: &Path, stage: &Path, wait: u64) -> io::Result<bool> {
+    // An unreadable root would answer that there is no family.
+    fs::read_dir(root)
+        .map_err(|e| io::Error::new(e.kind(), format!("--results-root {}: {e}", root.display())))?;
+    let text = fs::read_to_string(stage.join("summary.json"))?;
+    let summary = loads(&text)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("summary.json: {e}")))?;
+    let sample = dir.file_name().unwrap_or_default().to_string_lossy();
+    let html = fs::read_to_string(stage.join(format!("{sample}_report.html")));
+    let unmarked = html.is_ok_and(|page| !family_hold::is_marked(&page));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+    loop {
+        let gate = Gate::read(root);
+        let of_page = || family_hold::held(&gate, dir, &summary).filter(|_| unmarked);
+        match family_hold::shows_held(&gate, dir, &summary).or_else(of_page) {
+            Some(Why::NotFinished) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            why => return Ok(why.is_some()),
+        }
+    }
+}
 
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
@@ -287,9 +334,20 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         [op, dir, id, source] if op == "progress" => {
             fs::read_to_string(source).and_then(|data| progress(Path::new(dir), id, data))
         }
-        [op, dir, id, source] if op == "report" => report(Path::new(dir), id, Path::new(source)),
-        [op, dir, id, source] if op == "standalone" => {
-            standalone(Path::new(dir), id, Path::new(source))
+        [op, dir, id, source, rest @ ..] if op == "report" || op == "standalone" => {
+            let Some((root, wait)) = check_options(rest) else {
+                let _ = writeln!(
+                    err,
+                    "{USAGE}og report publish {op}: give --results-root ROOT"
+                );
+                return 2;
+            };
+            let source = Path::new(source);
+            match shows_held(root, Path::new(dir), source, wait) {
+                Ok(true) => return HELD,
+                Ok(false) => publish(Path::new(dir), id, source, op == "standalone"),
+                Err(e) => Err(e),
+            }
         }
         _ => {
             let _ = write!(err, "{USAGE}");
