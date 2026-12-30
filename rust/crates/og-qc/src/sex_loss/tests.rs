@@ -790,14 +790,10 @@ fn the_allele_fraction_estimate_is_called_a_lower_bound() {
     assert!(r.get("mosaic_reason").contains(bound), "{r:?}");
     assert!(!r.get("mosaic_reason").contains(guide), "{r:?}");
     // Depth reads a loss of 0.7; the sites still called 0/1 read 0.4.
-    let g = Genome {
-        x_depth: Some(30.0 * 0.65),
-        ..WOMAN
-    };
     let r = run(
         &table("female", "female"),
-        Some(&d.put("f70.bed", &regions(g))),
-        Some(&d.put("f40.vcf", &vcf(0.4 / (2.0 * (2.0 - 0.4)), 0.0, 3))),
+        Some(&d.put("f70.bed", &x5_regions([Some(30.0 * 0.65); 5]))),
+        Some(&d.put("f40.vcf", &x5_vcf([Some(0.4 / (2.0 * (2.0 - 0.4))); 5]))),
     );
     assert!(r.near("mosaic_loss_depth", 0.70, 0.05), "{r:?}");
     assert!(r.near("mosaic_loss_af", 0.40, 0.08), "{r:?}");
@@ -1361,4 +1357,87 @@ fn allele_only_unresolved_extent_keeps_copy_neutral_and_extra_x_alternatives() {
     let why = r.get("mosaic_reason");
     assert!(why.contains("copy-neutral"), "{why}");
     assert!(why.contains("extra X"), "{why}");
+}
+
+#[test]
+fn whole_depth_with_one_stretch_allele_shift_is_extent_unresolved() {
+    let d = Dir::new("whole-depth-part-af");
+    let d30 = 0.3 / (2.0 * (2.0 - 0.3));
+    let bed = d.put(
+        "whole.bed",
+        &x5_regions([Some(25.5), Some(25.5), Some(25.5), Some(25.5), Some(25.5)]),
+    );
+    let vcf = d.put(
+        "part.vcf",
+        &x5_vcf([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(d30)]),
+    );
+    let r = run(&table("female", "female"), Some(&bed), Some(&vcf));
+    assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
+    assert!(!r.get("mosaic_loss_depth").is_empty(), "{r:?}");
+    assert!(!r.get("mosaic_loss_af").is_empty(), "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("allele fractions"), "{why}");
+    assert!(
+        !why.contains("better guide to the share"),
+        "unresolved extent must not recommend a guide to the share: {why}"
+    );
+}
+
+#[test]
+fn contamination_reason_for_regional_and_extent_unresolved_has_no_percentage() {
+    let d = Dir::new("contam-regional-unresolved");
+    let d30 = 0.3 / (2.0 * (2.0 - 0.3));
+    let mut t = table("female", "female");
+    t.push(("contamination".into(), "warn".into()));
+    t.push(("freemix".into(), "0.0800".into()));
+
+    // 1. Regional allele shift (flat 30x depth, distal Xq shifted) + contamination=warn.
+    let flat = d.put(
+        "flat.bed",
+        &x5_regions([Some(30.0), Some(30.0), Some(30.0), Some(30.0), Some(30.0)]),
+    );
+    let part = d.put(
+        "part.vcf",
+        &x5_vcf([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(d30)]),
+    );
+    let reg = run(&t, Some(&flat), Some(&part));
+    assert_eq!(reg.get("mosaic_call"), "not_estimated", "{reg:?}");
+    let reg_why = reg.get("mosaic_reason");
+    assert!(reg_why.contains("regional shift"), "{reg_why}");
+    assert!(reg_why.contains("possible contamination"), "{reg_why}");
+    assert!(
+        !reg_why.contains('%'),
+        "regional contamination reason must not give a percentage: {reg_why}"
+    );
+
+    // 2. Extent-unresolved depth shift (one stretch only, 25.5x) + contamination=warn.
+    let one = d.put("one.bed", &x5_regions([None, None, Some(25.5), None, None]));
+    let unres = run(&t, Some(&one), None);
+    assert_eq!(unres.get("mosaic_call"), "not_estimated", "{unres:?}");
+    let unres_why = unres.get("mosaic_reason");
+    assert!(unres_why.contains("unknown extent"), "{unres_why}");
+    assert!(unres_why.contains("possible contamination"), "{unres_why}");
+    assert!(
+        !unres_why.contains('%'),
+        "extent_unresolved contamination reason must not give a percentage: {unres_why}"
+    );
+}
+
+#[test]
+fn step33_shell_regional_line_uses_qualified_wording() {
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/33-sample-qc.sh");
+    let text = std::fs::read_to_string(&script).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("regional)"))
+        .expect("regional case in scripts/33-sample-qc.sh");
+    assert!(
+        line.contains("the data do not show a loss along the whole X"),
+        "expected qualified regional wording: {line}"
+    );
+    assert!(
+        !line.contains("not a loss of a whole X"),
+        "regional wording must not deny a whole-X loss: {line}"
+    );
 }

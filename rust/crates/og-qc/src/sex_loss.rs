@@ -168,7 +168,8 @@ pub const SINGLE_COPY_X: &[(i128, i128)] = &[
 
 /// chrX's single-copy part cut into five stretches, 0-based half-open:
 /// distal and proximal Xp, and proximal, mid, and distal Xq, so an
-/// interstitial change that leaves both ends intact reads as regional.
+/// interstitial change that leaves both ends intact reads as regional when at
+/// least one end stretch has a majority of intact blocks.
 pub const X_BINS: [(&str, i128, i128); 5] = [
     ("distal Xp", 0, 25_000_000),
     ("proximal Xp", 25_000_000, 58_100_000),
@@ -1024,6 +1025,7 @@ pub fn estimate(
     let mut why: Vec<String> = Vec::new();
     let (mut dep_lo, mut dep_hi, mut af_lo, mut af_neutral_lo) = (None, None, None, None);
     let mut af_refutes = false;
+    let mut depth_better_guide = false;
     // Men's chrY is not cut into stretches: its call reads the pooled range.
     let (mut dep_extent, mut af_extent) = (Extent::Whole, Extent::Whole);
     match regions.filter(|p| !p.is_empty()) {
@@ -1073,10 +1075,7 @@ pub fn estimate(
                         && dep_lo.is_some_and(|l| l > FLOOR)
                         && dep_hi.is_some_and(|h| h < SMALL_LOSS);
                     if !af_refutes && dep_lo.is_some_and(|l| l > a.high) {
-                        why.push(
-                            "the depth estimate is clearly larger and is the better guide to the share"
-                                .to_owned(),
-                        );
+                        depth_better_guide = true;
                     }
                 }
                 Ok(Err(reason)) => why.push(format!("allele fractions not estimated: {reason}")),
@@ -1243,7 +1242,19 @@ pub fn estimate(
         } else {
             "the contamination estimate is uncertain".to_owned()
         };
-        why[0] = if call == "imbalance" || !dep_lo.is_some_and(|l| l > FLOOR) {
+        why[0] = if call == "regional" {
+            format!(
+                "inconclusive: a regional shift in part of chrX was seen, but {cause}, and DNA \
+                 from another person shifts sex-chromosome depth and allele fractions the same \
+                 way, so where the shift comes from cannot be told"
+            )
+        } else if call == "extent_unresolved" {
+            format!(
+                "inconclusive: a chrX shift of unknown extent was seen, but {cause}, and DNA from \
+                 another person shifts sex-chromosome depth and allele fractions the same way, so \
+                 where the shift comes from cannot be told"
+            )
+        } else if call == "imbalance" || !dep_lo.is_some_and(|l| l > FLOOR) {
             format!(
                 "inconclusive: chrX allele fractions are shifted beyond {floor} of the cells, but \
                  {cause}, and DNA from another person shifts them the same way, so the shift may \
@@ -1272,6 +1283,11 @@ pub fn estimate(
         ] {
             set(k, String::new());
         }
+    }
+    if depth_better_guide && matches!(call, "detected" | "imbalance") {
+        why.push(
+            "the depth estimate is clearly larger and is the better guide to the share".to_owned(),
+        );
     }
     set("mosaic_call", call.to_owned());
     set("mosaic_reason", why.join("; "));
