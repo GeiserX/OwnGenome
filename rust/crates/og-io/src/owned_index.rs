@@ -75,7 +75,7 @@ fn marker(id: &str, index: &Path, bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect();
     format!(
-        "og-index 1\nindex {}\nsha256 {hex}\n{id}",
+        "og-index 2\nindex {}\nsha256 {hex}\n{id}",
         name.unwrap_or_default()
     )
 }
@@ -451,6 +451,48 @@ mod tests {
         assert!(own(&vcf).is_err());
         assert!(!plus(&vcf, MARKER).exists());
         assert!(open(&vcf).is_none());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn v1_owned_index_is_rejected_and_rebuilt_for_svlen_last_base() {
+        let d = dir("v1-svlen");
+        let vcf = d.join("x.vcf.gz");
+        let text = "##fileformat=VCFv4.5\n\
+##contig=<ID=chr1,length=100000>\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+chr1\t16380\t.\tN\t<DEL>\t50\tPASS\tSVLEN=5;SVCLAIM=DJ\n";
+        bgzip(&vcf, text);
+
+        // Reproduce the previous release's owned TBI (standard htslib 1.24
+        // build places POS=16380 SVLEN=5 in [16379, 16384), leaf bin 4681)
+        // together with a genuine og-index 1 marker matching this file and TBI.
+        let tbi = plus(&vcf, ".tbi");
+        let old = tabix_write::build(File::open(&vcf).unwrap()).unwrap();
+        old.write_tbi(&tbi, true).unwrap();
+        let tbi_bytes = fs::read(&tbi).unwrap();
+        let id = identity(&fs::metadata(&vcf).unwrap()).unwrap();
+        let v1_marker = marker(&id, &tbi, &tbi_bytes).replacen("og-index 2\n", "og-index 1\n", 1);
+        assert!(v1_marker.starts_with("og-index 1\n"));
+        fs::write(plus(&vcf, MARKER), v1_marker.as_bytes()).unwrap();
+
+        // The v1 marker is rejected on direct open and index_path lookup.
+        assert!(open(&vcf).is_none());
+        assert!(index_path(&vcf).is_none());
+
+        // open_or_build rebuilds in memory with the VCF 4.5 span [16379, 16385),
+        // finding base 16385 while missing 16386.
+        let mut rebuilt = open_or_build(&vcf).unwrap();
+        assert_eq!(rebuilt.query("chr1", 16_384, 16_385).count(), 1);
+        assert_eq!(rebuilt.query("chr1", 16_385, 16_386).count(), 0);
+
+        // A fresh `own` writes a v2 marker and permits reuse through `open`.
+        own(&vcf).unwrap();
+        let v2_marker = fs::read_to_string(plus(&vcf, MARKER)).unwrap();
+        assert!(v2_marker.starts_with("og-index 2\n"));
+        let mut reused = open(&vcf).unwrap();
+        assert_eq!(reused.query("chr1", 16_384, 16_385).count(), 1);
+        assert_eq!(reused.query("chr1", 16_385, 16_386).count(), 0);
         fs::remove_dir_all(&d).unwrap();
     }
 }

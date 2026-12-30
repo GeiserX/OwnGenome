@@ -1,0 +1,1 @@
+- Tabix VCF overlap queries and owned VCF indexes now read symbolic `INFO/SVLEN` spans (`<DEL>`, `<DUP>`, `<INV>`, `<CNV>` and subtypes) with VCF 4.5's post-anchor end (`POS + |SVLEN|`), and bump the `.og-index` marker to `og-index 2` so indexes built by earlier releases are rejected and rebuilt rather than hiding the last affected base.
