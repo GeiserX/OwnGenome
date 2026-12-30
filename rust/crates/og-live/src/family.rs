@@ -57,9 +57,10 @@ use std::time::SystemTime;
 use indexmap::IndexMap;
 use og_io::{Lines, Utf8};
 use og_pedigree::layout::{self, People};
-use og_pedigree::run_mark;
+use og_pedigree::{PED_COLUMNS, run_mark};
 pub use og_summary::repeat_holds::hold_saved;
 use pycompat::json::{Dump, Value, dumps, loads};
+use pycompat::text::{lower, strip};
 use pycompat::value::{get, py_str, truthy};
 
 use crate::state::{obj, s};
@@ -371,6 +372,16 @@ pub fn members_of(d: &Path) -> Result<People, String> {
     if people.is_empty() {
         return Err("the pedigree names no one".into());
     }
+    // step 38 gives each parent and partner a row; without it a child could
+    // pass for a person with no parents
+    if people.values().any(|p| {
+        [&p.father, &p.mother, &p.partner]
+            .into_iter()
+            .flatten()
+            .any(|r| !people.contains_key(r))
+    }) {
+        return Err("the pedigree names a relative who has no row".into());
+    }
     Ok(people)
 }
 
@@ -401,7 +412,12 @@ pub fn served_files(d: &Path, people: &People) -> Vec<String> {
 fn served(d: &Path, people: &People, verdict: &Verdict) -> Vec<String> {
     let opted_out = opted_out_members(d, people);
     let mut names: Vec<String> = FIXED.iter().map(|f| (*f).to_owned()).collect();
+    // a plan that cannot be read may name anyone
+    let plan_hidden = plan_rows(d, people).map_or(true, |(_, hidden)| hidden);
     names.retain(|name| match name.as_str() {
+        "family_plan.tsv" => !plan_hidden,
+        "members.tsv" => !members_hold_others(d, people),
+        "pedigree.tsv" => !pedigree_names_others(d, people),
         "relationships.tsv" => matches!(
             verdict.check,
             Check::Refused | Check::Passed | Check::Unreadable
@@ -434,6 +450,218 @@ fn served(d: &Path, people: &People, verdict: &Verdict) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+/// Whether `pedigree.tsv` may name a sample that is not among `people`. Step
+/// 39 writes it too, so it can be newer than the `members.tsv` of the last
+/// step 38. One that cannot be read may name anyone, and so may a comment, a
+/// column of the user's own or a column that stands twice.
+fn pedigree_names_others(d: &Path, people: &People) -> bool {
+    let path = d.join("pedigree.tsv");
+    if !is_file(&path) {
+        return false;
+    }
+    let Ok(text) = og_pedigree::text_lines(&path.to_string_lossy()) else {
+        return true;
+    };
+    let mut lines = text
+        .iter()
+        .map(|l| strip(l, None))
+        .filter(|l| !l.is_empty());
+    // the first line is the header, which can start with a '#'
+    let head: Vec<String> = lines
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('#')
+        .split('\t')
+        .map(|c| lower(strip(c, None)))
+        .collect();
+    let own_columns = head
+        .iter()
+        .enumerate()
+        .all(|(i, c)| PED_COLUMNS.contains(&c.as_str()) && !head[..i].contains(c));
+    !own_columns
+        || lines.any(|l| l.starts_with('#'))
+        || layout::load(&path).map_or(true, |(named, _)| {
+            named.keys().any(|sample| !people.contains_key(sample))
+        })
+}
+
+/// The reason of a plan row whose own reason the page does not show.
+const NEWER_PLAN: &str = "this plan does not fit the samples on this page: run step 38 again";
+
+/// The header, analyses and decisions of `og family plan`.
+const PLAN_HEAD: &str = "family\tanalysis\tmembers\tdecision\treason";
+const PLAN_ANALYSES: [&str; 5] = [
+    "joint_call",
+    "trio_phasing",
+    "inheritance_map",
+    "shared_segments",
+    "couple_carrier",
+];
+const PLAN_DECISIONS: [&str; 3] = ["runs", "skipped", "waiting"];
+
+/// The reasons of `og family plan` that name no one.
+const PLAN_REASONS: [&str; 6] = [
+    "the family has 0 sample with a row (none); the family analysis needs two or more",
+    "no child has both parents sequenced; phasing by inheritance needs a trio",
+    "no child has a sequenced parent",
+    "Beagle phases the joint call against step 26b's panel and hap-ibd lists the DNA each pair shares",
+    "no phasing panel: install it with setup.sh --ancestry-fine-panel",
+    "no two samples of the family are marked as partners",
+];
+
+/// What stands before and after the names in its reasons that list samples.
+const PLAN_REASONS_OF: [(&str, &str); 4] = [
+    (
+        "the family has 1 sample with a row (",
+        "); the family analysis needs two or more",
+    ),
+    (
+        "no child has both parents sequenced (",
+        " has one); phasing by inheritance needs a trio",
+    ),
+    ("WhatsHap phases ", " by inheritance from both parents"),
+    (
+        "the allele each sequenced parent passed on, and the chromosome map, of ",
+        "",
+    ),
+];
+
+/// Whether `reason` is a sentence of `og family plan` that names only samples
+/// that are `listed`.
+fn plan_reason(reason: &str, listed: &dyn Fn(&str) -> bool) -> bool {
+    let names = |t: &str| t.split(", ").all(listed);
+    let lacking = |t: &str| {
+        t.split("; ").all(|one| {
+            one.split_once(" has no ").is_some_and(|(s, what)| {
+                listed(s)
+                    && (what == format!("gVCF yet: run run-all.sh {s} first")
+                        || what
+                            == format!(
+                                "ClinVar hits yet (step 06 writes clinvar/{s}_clinvar_hits.vcf): run run-all.sh {s} first"
+                            ))
+            })
+        })
+    };
+    if let Some(rest) = reason
+        .strip_prefix("GLnexus joint call, somalier relationship check and the family report of ")
+    {
+        return match rest.split_once("; left out: ") {
+            None => names(rest),
+            Some((called, out)) => {
+                names(called)
+                    && out
+                        .strip_suffix(" (run step 38 again after its run)")
+                        .is_some_and(lacking)
+            }
+        };
+    }
+    if let Some((a, b)) = reason
+        .strip_prefix("carrier screen of ")
+        .and_then(|pair| pair.split_once(" and "))
+    {
+        return listed(a) && listed(b);
+    }
+    PLAN_REASONS.contains(&reason)
+        || lacking(reason)
+        || PLAN_REASONS_OF.iter().any(|(before, after)| {
+            reason
+                .strip_prefix(before)
+                .and_then(|r| r.strip_suffix(after))
+                .is_some_and(names)
+        })
+}
+
+/// The rows of `family_plan.tsv`, and whether the page may not open the file.
+/// Each run-all.sh writes the plan again from the family file, but the page's
+/// people come from the last step 38, so the two can differ. A row that names
+/// another sample keeps its decision and the members the page lists. The file
+/// can be opened only when all of it is what `og family plan` writes about
+/// this family; a row in another form is not shown.
+fn plan_rows(d: &Path, people: &People) -> Result<(Vec<Row>, bool), Unreadable> {
+    let path = d.join("family_plan.tsv");
+    if !is_file(&path) || !inside(&path, d) {
+        return Ok((Vec::new(), false));
+    }
+    let bytes = fs::read(&path).map_err(|e| Unreadable::of(&e))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.strip_suffix('\n').unwrap_or(&text).split('\n');
+    if lines.next() != Some(PLAN_HEAD) {
+        return Ok((Vec::new(), true));
+    }
+    let listed = |s: &str| people.contains_key(s);
+    let folder = folder_name(d);
+    let mut rows = Vec::new();
+    let mut hidden = false;
+    for line in lines {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let &[family, analysis, members, decision, reason] = cells.as_slice() else {
+            hidden = true;
+            continue;
+        };
+        if !PLAN_ANALYSES.contains(&analysis) || !PLAN_DECISIONS.contains(&decision) {
+            hidden = true;
+            continue;
+        }
+        // the page does not show this cell, but the file does
+        hidden |= family != folder && family != og_pedigree::DEFAULT_FAMILY;
+        let (mut members, mut reason) = (members.to_owned(), reason);
+        if (members != "." && !members.split(',').all(listed)) || !plan_reason(reason, &listed) {
+            hidden = true;
+            let kept: Vec<&str> = members.split(',').filter(|m| listed(m)).collect();
+            members = if kept.is_empty() {
+                ".".to_owned()
+            } else {
+                kept.join(",")
+            };
+            reason = NEWER_PLAN;
+        }
+        rows.push(Row::from_iter([
+            ("analysis".to_owned(), analysis.to_owned()),
+            ("members".to_owned(), members),
+            ("decision".to_owned(), decision.to_owned()),
+            ("reason".to_owned(), reason.to_owned()),
+        ]));
+    }
+    Ok((rows, hidden))
+}
+
+/// Whether `members.tsv` holds more than `og family prepare` writes about
+/// `people`: a comment, a cell or column of the user's own, another name.
+fn members_hold_others(d: &Path, people: &People) -> bool {
+    const HEAD: &str = "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced";
+    let Ok(text) = fs::read_to_string(d.join("members.tsv")) else {
+        return true;
+    };
+    let mut lines = text.strip_suffix('\n').unwrap_or(&text).split('\n');
+    let has_run = match lines.next().and_then(|head| head.strip_prefix(HEAD)) {
+        Some("") => false,
+        Some("\trun") => true,
+        _ => return true,
+    };
+    let yes_no = |v: &str| matches!(v, "yes" | "no");
+    // step 38's run: a time and numbers, or the name of a Nextflow work folder
+    let run_id = |v: &str| {
+        v.chars()
+            .all(|c| c.is_ascii_hexdigit() || matches!(c, 'T' | 'Z' | '-'))
+    };
+    !lines.all(|line| {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let (own, run) = cells.split_at(cells.len().min(7));
+        let &[sample, sex, father, mother, partner, row, sequenced] = own else {
+            return false;
+        };
+        people.contains_key(sample)
+            && matches!(sex, "" | "male" | "female")
+            && [father, mother, partner]
+                .iter()
+                .all(|p| p.is_empty() || people.contains_key(*p))
+            && yes_no(row)
+            && yes_no(sequenced)
+            && run.len() == usize::from(has_run)
+            && run.iter().all(|v| run_id(v))
+    })
 }
 
 fn opted_out_members(d: &Path, people: &People) -> HashSet<String> {
@@ -729,12 +957,13 @@ fn check_outcome(verdict: &Verdict) -> Value {
 pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
     let people = match members_of(d) {
         Ok(p) => p,
-        Err(e) => {
+        // The reader's own words hold the folder's path and can hold a name.
+        Err(_) => {
             return Ok(obj([
                 ("kind", s("family")),
                 (
                     "error",
-                    Value::Str(format!("the pedigree could not be read: {e}")),
+                    s("the pedigree could not be read: og live family files FOLDER says why"),
                 ),
             ]));
         }
@@ -818,7 +1047,8 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ("x_linked", Value::Int(count("x_linked"))),
         ]));
     }
-    let plan = read_tsv(&d.join("family_plan.tsv"))?
+    let plan = plan_rows(d, &people)?
+        .0
         .iter()
         .map(|r| {
             obj([
@@ -1121,7 +1351,7 @@ fn trio_status(
     verdict: &Verdict,
 ) -> Result<Value, Unreadable> {
     let mut plan: HashMap<Option<String>, Row> = HashMap::new();
-    for r in read_tsv(&d.join("family_plan.tsv"))? {
+    for r in plan_rows(d, people)?.0 {
         plan.insert(cell(&r, "analysis").map(str::to_owned), r);
     }
     let pl = |k: &str| plan.get(&Some(k.to_owned()));

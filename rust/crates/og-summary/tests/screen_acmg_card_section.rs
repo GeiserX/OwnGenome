@@ -225,7 +225,10 @@ fn a_run_without_step_23_gets_the_card_from_the_clinvar_hits() {
     let skip =
         "skipped (needs VEP, data not installed: vep_cache/homo_sapiens/116_GRCh38/info.txt)";
     for (word, want) in [
-        (skip, format!("step 23 (clinical filter) was {skip}")),
+        (
+            skip,
+            "step 23 (clinical filter) was skipped (needs VEP)".to_owned(),
+        ),
         (
             "failed (exit 1)",
             "step 23 (clinical filter) failed (exit 1)".to_owned(),

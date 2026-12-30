@@ -234,10 +234,7 @@ fn a_skipped_step_says_why_under_not_run() {
 #[test]
 fn a_skip_reason_is_one_of_the_fixed_sentences() {
     let why = |state: &str| {
-        let run = RunStatus {
-            steps: [("39".to_owned(), state.to_owned())].into(),
-            ..RunStatus::default()
-        };
+        let run = RunStatus::parse(&format!("step\t39\t{state}\n"));
         skipped(Some(&run), "39")
     };
     for (state, want) in [
@@ -260,18 +257,53 @@ fn a_skip_reason_is_one_of_the_fixed_sentences() {
         ),
         (
             "skipped (waiting: P2 has no ClinVar hits)",
-            "skipped: waiting for another person's results",
+            "skipped: waiting for results from the family",
         ),
         ("skipped (P2 is not in the family file)", "skipped"),
         ("skipped (no BAMBOO)", "skipped"),
         ("skipped ()", "skipped"),
         ("skipped", "skipped"),
     ] {
-        assert_eq!(why(state), Some(want), "{state}");
+        assert_eq!(why(state).as_deref(), Some(want), "{state}");
     }
     for state in ["ok", "planned", "failed (exit 1)"] {
         assert_eq!(why(state), None, "{state}");
     }
+}
+
+/// The platform in a step's long-read line is text from the BAM's header: the
+/// line is kept only when it names platforms the steps know.
+#[test]
+fn a_long_read_line_names_known_platforms_only() {
+    const EH: &str = "ExpansionHunter sizes repeats from short reads";
+    const TH: &str = "TelomereHunter measures telomere content on short reads";
+    for own in [
+        format!("not run: long reads (PL:PACBIO); {EH}"),
+        format!("not run: long reads (PL:ONT, PL:PACBIO); {TH}"),
+    ] {
+        assert_eq!(long_read_note(&own), own);
+    }
+    for other in [
+        format!("not run: long reads (PL:/srv/p1/P2); {EH}"),
+        format!("not run: long reads (PL:ONT, PL:P2); {EH}"),
+        "not run: long reads (PL:ONT); /srv/p1/P2".to_owned(),
+        format!("not run: long reads (PL:ONT); {EH} P2"),
+        "not run: long reads of P2".to_owned(),
+    ] {
+        assert_eq!(long_read_note(&other), "not run: long reads", "{other}");
+    }
+    let d = Dir::new("long-read-platform");
+    d.put(
+        "S/expansion_hunter/S_eh_not_run.txt",
+        format!("not run: long reads (PL:/srv/p1/P2); {EH}\n"),
+    );
+    let not_run = texts(at(&summary(&d), &["not_run"]));
+    assert!(
+        not_run
+            .iter()
+            .any(|x| x.ends_with(" (not run: long reads)")),
+        "{not_run:?}"
+    );
 }
 
 #[test]

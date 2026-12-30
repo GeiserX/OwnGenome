@@ -62,6 +62,14 @@ impl RunStatus {
         Self::from_lines(text.lines())
     }
 
+    /// The status with each step's result as [`shown_result`] says it.
+    pub fn shown(mut self) -> Self {
+        for result in self.steps.values_mut() {
+            *result = shown_result(result);
+        }
+        self
+    }
+
     fn from_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Self {
         let mut st = RunStatus::default();
         for line in lines {
@@ -81,6 +89,88 @@ impl RunStatus {
         }
         st
     }
+}
+
+/// The reasons of a skipped step that the summary, the reports and the live
+/// page say: how `run_status.tsv` starts the reason, and the words shown.
+/// The first match counts.
+const SKIP_REASONS: [(&str, &str); 25] = [
+    ("no BAM, old result kept", "no BAM, old result kept"),
+    ("no BAM", "no BAM"),
+    ("no gVCF", "no gVCF"),
+    ("data not installed", "data not installed"),
+    ("not installed", "not installed"),
+    ("needs VEP", "needs VEP"),
+    ("needs PRS", "needs PRS"),
+    ("not run: exome", "not run on an exome"),
+    ("not in TOOLS", "not in TOOLS"),
+    ("opt-in", "opt-in, not selected"),
+    ("genotyping array VCF", "genotyping array VCF"),
+    ("not PacBio HiFi", "not PacBio HiFi"),
+    ("no task ran", "no task ran"),
+    ("expansion_hunter failed", "expansion_hunter failed"),
+    ("female sample", "female sample: no Y chromosome"),
+    (
+        "INPUT=vcf",
+        "INPUT=vcf: the gVCF beside the VCF is not read",
+    ),
+    ("HPO not set", "HPO not set"),
+    ("ANCESTRY_PANEL=none", "switched off: ANCESTRY_PANEL=none"),
+    (
+        "ANCESTRY_FINE_DIR=none",
+        "switched off: ANCESTRY_FINE_DIR=none",
+    ),
+    ("ARCHAIC_DIR=none", "switched off: ARCHAIC_DIR=none"),
+    ("og family plan failed", "og family plan failed"),
+    ("step 38 failed", "step 38 failed"),
+    ("the family has", "the family has fewer than two samples"),
+    (
+        "no two samples of the family are marked as partners",
+        "no two samples are marked as partners",
+    ),
+    ("waiting", "waiting for results from the family"),
+];
+
+/// The results other than a skip and a failure that are shown as they are.
+/// No result reads as no result.
+const PLAIN_RESULTS: [&str; 6] = ["", "ok", "planned", "started", "not finished", "not run"];
+
+/// A step's result as the summary, the reports and the live page say it, in
+/// fixed words only: a skipped step gives its reason in the words of
+/// `SKIP_REASONS`, or reads "skipped" alone; a failed one gives its exit code
+/// or reads "failed" alone; a result of no known form reads "unknown". The
+/// log and the terminal keep the whole text. A result that went through this
+/// once stays as it is.
+pub fn shown_result(result: &str) -> String {
+    if PLAIN_RESULTS.contains(&result) {
+        return result.to_owned();
+    }
+    if result.starts_with("failed") {
+        let exit = result
+            .strip_prefix("failed (exit ")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        return if exit { result } else { "failed" }.to_owned();
+    }
+    if !result.starts_with("skipped") {
+        return "unknown".to_owned();
+    }
+    let why = result
+        .strip_prefix("skipped (")
+        .and_then(|r| r.strip_suffix(')'))
+        .unwrap_or_default();
+    SKIP_REASONS
+        .iter()
+        .find(|(start, shown)| {
+            why == *shown
+                || why
+                    .strip_prefix(start)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', ',', ' ']))
+        })
+        .map_or_else(
+            || "skipped".to_owned(),
+            |(_, shown)| format!("skipped ({shown})"),
+        )
 }
 
 /// One process's row of main.nf's `nextflow/process_status.tsv`.
@@ -393,6 +483,166 @@ mod tests {
 
     fn tmp(name: &str) -> std::path::PathBuf {
         og_io::scratch::new_dir(&format!("og-files-{name}"))
+    }
+
+    #[test]
+    fn a_skipped_step_gives_its_reason_in_fixed_words() {
+        for (result, want) in [
+            ("ok", "ok"),
+            ("planned", "planned"),
+            ("failed (exit 1)", "failed (exit 1)"),
+            ("skipped", "skipped"),
+            ("skipped ()", "skipped"),
+            ("skipped (no BAM)", "skipped (no BAM)"),
+            (
+                "skipped (no BAM, old result kept)",
+                "skipped (no BAM, old result kept)",
+            ),
+            ("skipped (no BAMBOO)", "skipped"),
+            ("skipped (no gVCF: P1/vcf/P1.g.vcf.gz)", "skipped (no gVCF)"),
+            (
+                "skipped (data not installed: reference/panel.bed)",
+                "skipped (data not installed)",
+            ),
+            (
+                "skipped (needs VEP, data not installed: vep_cache/info.txt)",
+                "skipped (needs VEP)",
+            ),
+            ("skipped (not run: exome)", "skipped (not run on an exome)"),
+            (
+                "skipped (opt-in: add mocha to TOOLS)",
+                "skipped (opt-in, not selected)",
+            ),
+            (
+                "skipped (waiting: P2 has no ClinVar hits yet (step 06 writes it))",
+                "skipped (waiting for results from the family)",
+            ),
+            (
+                "skipped (not installed: setup.sh --cyrius (non-commercial licence))",
+                "skipped (not installed)",
+            ),
+            (
+                "skipped (step 38 failed, and the couple screen starts only after the family check passed)",
+                "skipped (step 38 failed)",
+            ),
+            (
+                "skipped (the family has 1 sample with a row (P2); the family analysis needs two or more)",
+                "skipped (the family has fewer than two samples)",
+            ),
+            ("", ""),
+            ("not finished", "not finished"),
+            ("failed", "failed"),
+            ("failed (exit 1: /srv/p2/calls.vcf)", "failed"),
+            ("failed (P2.bam is missing)", "failed"),
+            ("Skipped (data not installed: /srv/p2/panel.bed)", "unknown"),
+            (" ok", "unknown"),
+            ("ok (P2)", "unknown"),
+            ("skipped (P2 is not in the family file)", "skipped"),
+            ("skipped (no BAM", "skipped"),
+        ] {
+            assert_eq!(shown_result(result), want, "{result}");
+            assert_eq!(shown_result(want), want, "{want}: a second time");
+        }
+        for (start, shown) in SKIP_REASONS {
+            let want = format!("skipped ({shown})");
+            for result in [start, shown, &format!("{start}: P2")] {
+                assert_eq!(shown_result(&format!("skipped ({result})")), want);
+            }
+        }
+        let st = RunStatus::from_text("step\t07\tskipped (no gVCF: a/b.g.vcf.gz)\n");
+        assert_eq!(st.steps["07"], "skipped (no gVCF: a/b.g.vcf.gz)");
+        assert_eq!(st.shown().steps["07"], "skipped (no gVCF)");
+    }
+
+    /// The reasons run-all.sh can give for a skipped step, up to the first
+    /// quote or bracket in each: what a `plan` line and the functions it
+    /// calls print, and the rows it writes itself. A reason that comes whole
+    /// from og family plan is not among them.
+    fn reasons_of(script: &str) -> std::collections::BTreeSet<String> {
+        let starts = [
+            "plan() {",
+            "need() {",
+            "optin() {",
+            "hifi() {",
+            "NOGV=",
+            "NOSCORE=",
+        ];
+        let printed = [
+            ("echo '", '\''),
+            ("echo \"", '"'),
+            ("NOGV=\"", '"'),
+            ("r=\"", '"'),
+            ("r=${r:-", '}'),
+        ];
+        let rows = [
+            ("\\tskipped (", ')'),
+            ("=\"skipped (", ')'),
+            ("$'skipped\\t", '\''),
+        ];
+        let mut out = std::collections::BTreeSet::new();
+        let (mut near, mut body) = (0, false);
+        for line in script.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            let line_start = line.trim_start();
+            if line.contains("plan \"") || starts.iter().any(|s| line_start.starts_with(s)) {
+                // the statement can go on for two lines
+                near = 3;
+                body = line.ends_with('{') || line_start.starts_with("plan() {");
+            }
+            let marks = printed.iter().filter(|_| near > 0 || body).chain(&rows);
+            for (open, close) in marks {
+                for text in line.split(open).skip(1) {
+                    let text = text.split(*close).next().unwrap_or_default();
+                    let reason = text.starts_with(|c: char| c.is_alphabetic());
+                    if reason && !text.starts_with("ERROR") && !text.starts_with("NOTE") {
+                        out.insert(text.to_owned());
+                    }
+                }
+            }
+            near = if near > 0 { near - 1 } else { 0 };
+            body &= line != "}";
+        }
+        out
+    }
+
+    /// A new reason in run-all.sh needs its fixed words in `SKIP_REASONS`.
+    #[test]
+    fn each_reason_of_run_all_has_fixed_words() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/run-all.sh");
+        let script = std::fs::read_to_string(path).unwrap();
+        let plain = |script: &str| -> Vec<String> {
+            reasons_of(script)
+                .into_iter()
+                .filter(|r| shown_result(&format!("skipped ({r})")) == "skipped")
+                .collect()
+        };
+        assert_eq!(plain(&script), Vec::<String>::new());
+        let found = reasons_of(&script);
+        for reason in [
+            "no BAM",
+            "not in TOOLS",
+            "not run: exome",
+            "needs PRS",
+            "ARCHAIC_DIR=none",
+            "og family plan failed",
+        ] {
+            assert!(found.contains(reason), "{reason} is not in {found:?}");
+        }
+        for start in [
+            "opt-in: ",
+            "not installed: ",
+            "HPO not set",
+            "step 38 failed",
+            "INPUT=vcf",
+            "not PacBio HiFi",
+        ] {
+            assert!(
+                found.iter().any(|r| r.starts_with(start)),
+                "{start}: {found:?}"
+            );
+        }
+        // control: a new reason with no words of its own is seen
+        let new = "plan \"99 New step\" new \"$(echo 'the moon is full')\"\n";
+        assert_eq!(plain(&format!("{script}{new}")), ["the moon is full"]);
     }
 
     #[test]

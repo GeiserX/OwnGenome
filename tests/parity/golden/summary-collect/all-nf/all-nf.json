@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-25 21:11 UTC",
+ "generated_utc": "2026-12-30 03:04 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -21443,7 +21443,7 @@
    "state": "ok",
    "source": "clinvar/S_clinvar_hits.vcf",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)",
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in, not selected)",
    "older_files": [
     {
      "file": "sv_merged/S_sv_consensus.vcf.gz",
@@ -21455,7 +21455,7 @@
      "file": "cnvpytor/S_cnvs.txt",
      "date": "2019-06-01 12:30 UTC",
      "step": "18",
-     "result": "skipped (opt-in)"
+     "result": "skipped (opt-in, not selected)"
     }
    ],
    "data": {
@@ -21676,7 +21676,7 @@
    "state": "ok",
    "source": "clinvar/S_clinvar_hits.vcf",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)",
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in, not selected)",
    "older_files": [
     {
      "file": "sv_merged/S_sv_consensus.vcf.gz",
@@ -21688,7 +21688,7 @@
      "file": "cnvpytor/S_cnvs.txt",
      "date": "2019-06-01 12:30 UTC",
      "step": "18",
-     "result": "skipped (opt-in)"
+     "result": "skipped (opt-in, not selected)"
     }
    ],
    "data": {
@@ -22344,7 +22344,7 @@
    "state": "stale",
    "source": "cnvpytor/S_cnvs.txt",
    "file_date": "2019-06-01 12:30 UTC",
-   "note": "from an earlier run (2019-06-01 12:30 UTC); step 18 was skipped (opt-in) in the run of 2020-01-01 00:00 UTC",
+   "note": "from an earlier run (2019-06-01 12:30 UTC); step 18 was skipped (opt-in, not selected) in the run of 2020-01-01 00:00 UTC",
    "data": {
     "total": 2,
     "deletions": 2,
@@ -23049,7 +23049,7 @@
    "state": "ok",
    "source": "clinical/S_clinical.vcf.gz",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)",
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in, not selected)",
    "older_files": [
     {
      "file": "sv_merged/S_sv_consensus.vcf.gz",
@@ -23061,7 +23061,7 @@
      "file": "cnvpytor/S_cnvs.txt",
      "date": "2019-06-01 12:30 UTC",
      "step": "18",
-     "result": "skipped (opt-in)"
+     "result": "skipped (opt-in, not selected)"
     }
    ],
    "data": {
