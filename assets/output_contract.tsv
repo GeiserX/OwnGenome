@@ -56,6 +56,15 @@ file	{family}/{sample}_dnapainter.csv	38	FAMILY_REPORT	nextflow	csv	experimental
 file	{family}/{sample}_inheritance.tsv.gz	38	FAMILY_REPORT	nextflow	tsv	experimental	-	-
 file	{family}/{sample}_segments.svg	38	FAMILY_REPORT	nextflow	svg	experimental	-	-
 file	{family}/{sample}_segments.tsv	38	FAMILY_REPORT	nextflow	tsv	experimental	-	-
+file	{sample}/aligned/realigned/*/*/{sample}_sorted.bam	02	PUBLISH_REALIGN	both	bam	experimental	-	-
+file	{sample}/aligned/realigned/*/*/{sample}_sorted.bam.bai	02	PUBLISH_REALIGN	both	index	experimental	-	-
+file	{sample}/aligned/realigned/*/*/{sample}_read_count.tsv	02	PUBLISH_REALIGN	both	tsv	experimental	-	-
+file	{sample}/aligned/realigned/*/*/manifest.json	02	PUBLISH_REALIGN	both	json	experimental	-	-
+file	{sample}/aligned/realigned/*/*/archive/{sample}_sorted.cram	34	CRAM_ARCHIVE	nextflow	cram	experimental	-	-
+file	{sample}/aligned/realigned/*/*/archive/{sample}_sorted.cram.crai	34	CRAM_ARCHIVE	nextflow	index	experimental	-	-
+file	{sample}/aligned/realigned/*/*/archive/{sample}_sorted.cram.flagstat	34	CRAM_ARCHIVE	nextflow	bin	experimental	-	-
+file	{sample}/aligned/realigned/*/*/archive/{sample}_sorted.cram.checksum	34	CRAM_ARCHIVE	nextflow	text	experimental	-	-
+file	{sample}/aligned/realigned/*/*/archive/archive.sha256	34	CRAM_ARCHIVE	nextflow	text	internal	-	-
 file	{sample}/aligned/{sample}_sorted.bam	02	ALIGN_MINIMAP2	both	bam	stable	bash	-
 file	{sample}/aligned/{sample}_sorted.bam.bai	02	ALIGN_MINIMAP2	both	index	stable	bash	-
 file	{sample}/aligned/{sample}_sorted.cram	34	CRAM_ARCHIVE	both	cram	experimental	-	-
@@ -307,6 +316,9 @@ param	outdir	-	-	-	-	stable	-	-
 param	allow_unfiltered	-	-	-	-	stable	-	-
 param	publish_dir_mode	-	-	-	-	stable	-	-
 param	publish_bam_mode	-	-	-	-	experimental	-	-
+param	cram_ref	-	-	-	-	experimental	-	-
+param	cram_refget	-	-	-	-	experimental	-	-
+param	realign_trim	-	-	-	-	experimental	-	-
 param	skip_trim	-	-	-	-	stable	-	-
 param	minimap2_index	-	-	-	-	stable	-	-
 param	intervals	-	-	-	-	stable	-	-
