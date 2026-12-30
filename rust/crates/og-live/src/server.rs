@@ -381,7 +381,7 @@ pub struct Req<'a> {
     pub status: u16,
     /// The relationship checks as they were when this request came, for an
     /// answer that can hold a family result.
-    gate: Option<Gate>,
+    pub(crate) gate: Option<Gate>,
     input: &'a mut dyn BufRead,
     out: &'a mut dyn Write,
 }
@@ -862,7 +862,11 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         _ => Vec::new(),
     };
     if kinds.iter().any(|kind| match *kind {
-        "couple" => any_held(),
+        // Their couple alone, when the summary says with whom: not a ranking.
+        "couple" => d.is_some_and(|d| {
+            let publication = live.publication(d).ok().flatten();
+            live.couple_held(name, d, publication.as_ref(), &gate)
+        }),
         _ => names().iter().any(|name| gate.sample(name).is_some()),
     }) {
         req.log("file", name, &rel, 404);

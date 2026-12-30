@@ -347,13 +347,10 @@ fn family_file(req: &mut Req<'_>, name: &str, f: &str) -> io::Result<()> {
             }
         };
     }
-    let files = family::members_of(&d)
-        .map(|p| family::served_files(&d, &p))
-        .unwrap_or_default();
-    let p = d.join(f);
-    let body = (files.iter().any(|x| x == f) && inside(&p, &d))
-        .then(|| fs::read(&p).ok())
-        .flatten();
+    let body = match &req.gate {
+        Some(gate) => family::served_file(&d, f, gate),
+        None => None,
+    };
     let Some(body) = body else {
         req.log("family", name, f, 404);
         return req.send_body(404, TEXT, "not found\n");

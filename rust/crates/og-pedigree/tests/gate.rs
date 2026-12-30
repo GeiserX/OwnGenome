@@ -491,6 +491,13 @@ fn last_member(d: &Path, cell: &str) {
     without(d, "relationships.tsv", "KID3");
 }
 
+/// The report of a check of now that started from the members in `d`.
+fn report_of(d: &Path, says: &str) {
+    let mark = run_mark::of_members(d.join("members.tsv")).unwrap();
+    let text = format!("# Family\n\n{says}\n\n{}", run_mark::line(&mark));
+    fs::write(d.join("family_report.md"), text).unwrap();
+}
+
 #[test]
 fn an_older_folder_shows_its_results_only_when_it_is_whole() {
     type Change = fn(&Path);
@@ -541,6 +548,22 @@ fn an_older_folder_shows_its_results_only_when_it_is_whole() {
                 "sample\tverdict\treason\trun\nANA1\tok\tr\tx\nBRU2\tok\tr\tx\nKID3\tok\tr\tx\n",
             )
             .unwrap()
+        }),
+        ("a check of these members refused", "not finished", |d| {
+            report_of(d, run_mark::REFUSED)
+        }),
+        (
+            "a check of these members was not made",
+            "not finished",
+            |d| report_of(d, run_mark::NOT_CHECKED),
+        ),
+        ("the same without its report", "unmarked", |d| {
+            report_of(d, run_mark::NOT_CHECKED);
+            fs::remove_file(d.join("family_report.md")).unwrap()
+        }),
+        ("the same, edited: its mark is gone", "unmarked", |d| {
+            report_of(d, run_mark::NOT_CHECKED);
+            edit(d, "family_report.md", |t| format!("{t}\nMy note.\n"))
         }),
         ("a newer report beside it", "not finished", |d| {
             let text = format!("{}\n\n{}", run_mark::REFUSED, run_mark::line("x"));
@@ -788,6 +811,15 @@ fn a_gate_sees_that_the_check_changed() {
     let other = g.again();
     assert_eq!((said(&d), g.holds_any()), ("passed", other.holds_any()));
     assert!(g != other && other == other.again());
+    // A couple's file, with the other couple that its name can be of.
+    let couple = |a: &str, b: &str| {
+        let text = format!("partner_a\tpartner_b\n{a}\t{b}\n");
+        fs::write(d.join("couple_ANA1_BRU2.tsv"), text).unwrap();
+        g.again()
+    };
+    let (one, two) = (couple("ANA1", "BRU2"), couple("BRU2", "ANA1"));
+    assert!(one != other && one != two, "its bytes count");
+    fs::remove_file(d.join("couple_ANA1_BRU2.tsv")).unwrap();
     // One value of the same run.
     edit(&d, "relationships.tsv", |t| {
         t.replacen("\t0.5\t", "\t0.4\t", 1)

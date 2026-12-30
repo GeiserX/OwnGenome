@@ -1055,7 +1055,7 @@ fn read_json(path: &str) -> Result<Value, String> {
 /// site asks it. An index anywhere else is shown as it is. One that names no
 /// sample is the folder's, and is left as it is only while nothing is held.
 fn family_of_folder(path: &str, idx: &mut Value, closable: fn(&Value) -> Vec<Closable>) {
-    use og_summary::collect::family_hold::{Gate, folder_of, held, hold_steady};
+    use og_summary::collect::family_hold::{Gate, folder_of};
     let named = matches!(&*idx, Value::Object(o) if matches!(o.get("sample"), Some(Value::Str(_))));
     let dir = if named {
         folder_of(path.as_ref(), idx)
@@ -1064,20 +1064,32 @@ fn family_of_folder(path: &str, idx: &mut Value, closable: fn(&Value) -> Vec<Clo
         path.parent().map(std::path::Path::to_owned)
     };
     let Some(dir) = dir else { return };
-    let gate = Gate::around(&dir);
+    family_by(Gate::around(&dir), &dir, named, idx, closable);
+}
+
+/// [`family_of_folder`] of the folder `dir`, from a `gate` that is read already.
+fn family_by(
+    gate: og_summary::collect::family_hold::Gate,
+    dir: &std::path::Path,
+    named: bool,
+    idx: &mut Value,
+    closable: fn(&Value) -> Vec<Closable>,
+) {
+    use og_summary::collect::family_hold::{held, hold, steady};
     let mut summary = read_json(&dir.join("summary.json").to_string_lossy()).ok();
     let folder = dir.file_name().unwrap_or_default().to_string_lossy();
-    // Asked before the couple of the summary goes: it names the partner.
-    let holds = |gate: &Gate| {
-        let of_summary = summary.as_ref().and_then(|s| held(gate, &dir, s));
-        of_summary.or_else(|| gate.couple(&folder, None)).is_some()
-    };
-    let is_held = holds(&gate) || holds(&gate.again());
+    // What one look holds stays held, in the index as in the summary.
+    let mut is_held = false;
+    steady(gate, |gate| {
+        // Asked before the couple of the summary goes: it names the partner.
+        let of_summary = summary.as_ref().and_then(|s| held(gate, dir, s));
+        is_held |= of_summary.or_else(|| gate.couple(&folder, None)).is_some();
+        if let Some(s) = &mut summary {
+            hold(gate, dir, s);
+        }
+    });
     if !named && !is_held {
         return;
-    }
-    if let Some(s) = &mut summary {
-        hold_steady(gate, &dir, s);
     }
     let spans = summary.as_ref().map(closable).unwrap_or_default();
     with_family_of(idx, summary.as_ref(), is_held, &spans);
@@ -1301,6 +1313,43 @@ mod tests {
     fn shown(index: &Value, gene: &str) -> Vec<String> {
         let sections = |i: &Value| field(i, "section");
         query(index, gene).items.iter().map(sections).collect()
+    }
+
+    /// The check is withdrawn after the command has looked at it: the entry
+    /// that names no section goes, and one of another section stays.
+    #[test]
+    fn a_check_that_changes_during_a_query_holds_the_index_too() {
+        use og_summary::collect::family_hold::Gate;
+        let root = std::env::temp_dir().join(format!("og-index-change-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, family) = (root.join("S1"), root.join("FAM"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&family).unwrap();
+        let summary = r#"{"sample": "S1", "generated_utc": "2026-01-01 00:00 UTC", "sections": {
+            "clinvar": {"title": "ClinVar", "step": "06", "state": "ok", "data": {"hits": [{"gene": "BRCA1"}]}}}}"#;
+        std::fs::write(dir.join("summary.json"), summary).unwrap();
+        let pedigree = "sample\tsex\tfather\tmother\tpartner\nS1\tmale\t\t\t\n";
+        std::fs::write(family.join("pedigree.tsv"), pedigree).unwrap();
+        let mut saved = index(&v(summary));
+        if let Value::Object(top) = &mut saved
+            && let Some(Value::Object(terms)) = top.get_mut("terms")
+        {
+            terms.insert("OLD9".into(), v(r#"[{"title": "x"}]"#));
+        }
+        for changes in [false, true] {
+            let gate = Gate::read(&root);
+            assert!(!gate.holds_any(), "the first look");
+            if changes {
+                std::fs::write(family.join("family_report.md"), "# Family\n").unwrap();
+            }
+            for named in [true, false] {
+                let mut now = saved.clone();
+                family_by(gate.clone(), &dir, named, &mut now, |_| Vec::new());
+                assert_eq!(query(&now, "OLD9").items.is_empty(), changes);
+                assert_eq!(shown(&now, "BRCA1"), ["clinvar"]);
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// The family sections of a saved index come from the summary of now, and

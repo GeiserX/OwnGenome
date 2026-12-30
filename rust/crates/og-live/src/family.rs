@@ -417,6 +417,45 @@ pub fn served_files(d: &Path, people: &People) -> Vec<String> {
     )
 }
 
+/// The bytes of the family's file `name` when the page may open it. A couple's
+/// file can be exchanged after the list was made, so its own bytes say here
+/// whose it is.
+pub fn served_file(d: &Path, name: &str, gate: &Gate) -> Option<Vec<u8>> {
+    let people = members_of(d).ok()?;
+    let verdict = Verdict::of(d).unwrap_or_default();
+    let listed = served(d, &people, &verdict, gate).iter().any(|f| f == name);
+    let path = d.join(name);
+    if !listed || !inside(&path, d) {
+        return None;
+    }
+    let body = fs::read(path).ok()?;
+    of_its_couple(d, name, &body, &people, gate).then_some(body)
+}
+
+/// Whether `body`, read from the file `name`, is not a couple's or is of the
+/// couple here whose file has that name, and nothing holds them.
+fn of_its_couple(d: &Path, name: &str, body: &[u8], people: &People, gate: &Gate) -> bool {
+    let Some(base) = name.strip_suffix(".tsv").or(name.strip_suffix(".md")) else {
+        return true;
+    };
+    if !base.starts_with("couple_") {
+        return true;
+    }
+    let of = gate::couple_of(name, |f| {
+        if f == name {
+            Some(body.to_vec())
+        } else {
+            fs::read(d.join(f)).ok()
+        }
+    });
+    of.is_some_and(|(a, b)| {
+        gate.couple(&a, Some(&b)).is_none()
+            && couple_names(people)
+                .iter()
+                .any(|(x, y, file)| (x, y) == (&a, &b) && file == base)
+    })
+}
+
 fn served(d: &Path, people: &People, verdict: &Verdict, gate: &Gate) -> Vec<String> {
     let opted_out = opted_out_members(d, people);
     let mut names: Vec<String> = FIXED.iter().map(|f| (*f).to_owned()).collect();
@@ -2446,6 +2485,63 @@ mod tests {
     fn names() {
         assert!(valid_name("family_a") && valid_name("A.b-1"));
         assert!(!valid_name("") && !valid_name(".x") && !valid_name("-x") && !valid_name("a b"));
+    }
+
+    /// All four people of `couple_A_B_C` are in the family that passed. The file
+    /// is of A and B_C when the list is made, and of A_B and C, whom another
+    /// family holds, when it is read.
+    #[test]
+    fn a_couple_file_is_sent_only_when_its_own_bytes_are_of_that_couple() {
+        let root = std::env::temp_dir().join(format!("og-couple-bytes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let d = root.join("fam");
+        let family = |d: &Path, people: &[(&str, &str)], verdict: &str| {
+            fs::create_dir_all(d).unwrap();
+            let mut t = "sample\tsex\tfather\tmother\tpartner\tsequenced\trun\n".to_owned();
+            for (p, partner) in people {
+                t += &format!("{p}\tunknown\t\t\t{partner}\tyes\tr\n");
+            }
+            fs::write(d.join("members.tsv"), t).unwrap();
+            let mark = run_mark::of_members(d.join("members.tsv")).unwrap();
+            let mut pairs = "sample_a\tsample_b\tverdict\trun\n".to_owned();
+            let mut sexes = "sample\tverdict\trun\n".to_owned();
+            for (i, (a, _)) in people.iter().enumerate() {
+                sexes += &format!("{a}\tok\t{mark}\n");
+                for (b, _) in &people[i + 1..] {
+                    pairs += &format!("{a}\t{b}\t{verdict}\t{mark}\n");
+                }
+            }
+            fs::write(d.join("relationships.tsv"), pairs).unwrap();
+            fs::write(d.join("sex_check.tsv"), sexes).unwrap();
+        };
+        let four = [("A", "B_C"), ("B_C", "A"), ("A_B", ""), ("C", "")];
+        family(&d, &four, "ok");
+        family(&root.join("other"), &[("A_B", ""), ("Z", "")], "mismatch");
+        let (tsv, md) = ("couple_A_B_C.tsv", "couple_A_B_C.md");
+        let table = |a: &str, b: &str| format!("partner_a\tpartner_b\n{a}\t{b}\n");
+        let heading = |a: &str, b: &str| format!("# Couple carrier screen: {a} and {b}\n");
+        fs::write(d.join(tsv), table("A", "B_C")).unwrap();
+        fs::write(d.join(md), heading("A", "B_C")).unwrap();
+        let gate = Gate::read(&root);
+        let people = members_of(&d).unwrap();
+        let sent = |f: &str, body: &str| of_its_couple(&d, f, body.as_bytes(), &people, &gate);
+        for f in [tsv, md] {
+            let body = fs::read(d.join(f)).unwrap();
+            assert_eq!(served_file(&d, f, &gate), Some(body), "control: {f}");
+        }
+        // The files on the disk are still those of A and B_C.
+        assert!(!sent(tsv, &table("A_B", "C")) && !sent(md, &heading("A_B", "C")));
+        let both = table("A", "B_C") + "A_B\tC\n";
+        assert!(!sent(tsv, &both) && !sent(tsv, "x"));
+        // A table without a row is of the report beside it.
+        let empty = "partner_a\tpartner_b\n";
+        assert!(sent(tsv, empty));
+        fs::write(d.join(md), heading("A_B", "C")).unwrap();
+        assert!(!sent(tsv, empty) && served_file(&d, md, &gate).is_none());
+        assert!(sent("members.tsv", "x"), "no couple's file");
+        // The gate of before is no longer the one of now, with the same people.
+        assert!(gate != gate.again());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
