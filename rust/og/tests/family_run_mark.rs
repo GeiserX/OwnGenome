@@ -407,7 +407,8 @@ fn a_check_without_its_sex_table_or_its_pairs_is_no_match() {
             Value::Str("sex_check.tsv".into()),
             "the page can name the table"
         );
-        assert_eq!(verdicts(&p).len(), 3, "the pairs were read");
+        assert_eq!(verdicts(&p).len(), 0, "the pairs alone are no check");
+        assert!(!serves(&p, "relationships.tsv"), "nor their file");
         assert_eq!(
             results(&p),
             (0, 0, false),

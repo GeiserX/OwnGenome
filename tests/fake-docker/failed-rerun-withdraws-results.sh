@@ -146,11 +146,44 @@ no_hits_read "step 39 after the refusal"
 # --- two people who left the pedigree -----------------------------------------------------
 # Their report in the family's folder goes, and so do their copies of it. A table of other content stays.
 plant "${G}/fam/couple_old1_old2.tsv" "${G}/old1/couple/old1_couple_carrier.tsv" "${G}/old2/couple/old2_couple_carrier.tsv" "${G}/old3/couple/old3_couple_carrier.tsv"
-echo 'of another family' > "${G}/old2/couple/old2_couple_carrier.tsv"
+# couple_of [A B]: a couple's table, with a row for A and B.
+couple_of() { printf 'gene\tpartner_a\tpartner_b\n'; [ "$#" -eq 0 ] || printf 'GENE1\t%s\t%s\n' "$1" "$2"; }
+couple_of new4 old2 > "${G}/old2/couple/old2_couple_carrier.tsv"
 run_expect 0 couple-of-others "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
 gone "step 39 without them in the pedigree" "${G}/fam/couple_old1_old2.tsv" "${G}/old1/couple/old1_couple_carrier.tsv"
-[ "$(cat "${G}/old2/couple/old2_couple_carrier.tsv")" = 'of another family' ] || fail "step 39 moved a table that is not a copy of this family's"
+is_table() { [ "$(cat "${G}/$1/couple/$1_couple_carrier.tsv" 2>/dev/null)" = "$(shift; couple_of "$@")" ]; }
+is_table old2 new4 old2 || fail "step 39 moved a table that is not a copy of this family's"
 [ -e "${G}/old3/couple/old3_couple_carrier.tsv" ] || fail "step 39 moved the table of a person whom the report does not name"
+# Only the report itself is left, after a move that was cut short: it names the couple too.
+left() { printf '# Couple carrier screen: %s and %s\n' "$1" "$2" > "${G}/fam/couple_$1_$2.md"; }
+copy() { local s=$1; shift; mkdir -p "${G}/${s}/couple"; couple_of "$@" > "${G}/${s}/couple/${s}_couple_carrier.tsv"; }
+left old1 old2; copy old1 old1 old2; copy old2 new4 old2
+run_expect 0 couple-report-alone "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+gone "step 39 after a report without its table" "${G}/fam/couple_old1_old2.md" "${G}/old1/couple/old1_couple_carrier.tsv"
+is_table old2 new4 old2 || fail "step 39 moved a newer table of another couple"
+left old1 old2; copy old1; copy old2
+run_expect 0 couple-without-a-finding "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+gone "step 39 after a report without a finding" "${G}/old1/couple/old1_couple_carrier.tsv" "${G}/old2/couple/old2_couple_carrier.tsv"
+# A name that reads in two ways: the heading says whose it is.
+left old1_x y; copy old1_x old1_x y; copy y y old1_x; copy old1; copy x_y old1 x_y
+run_expect 0 couple-of-two-readings "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+gone "step 39 after a name that reads in two ways" "${G}/old1_x/couple/old1_x_couple_carrier.tsv" "${G}/y/couple/y_couple_carrier.tsv"
+if ! is_table old1 || ! is_table x_y old1 x_y; then fail "step 39 moved the tables of another couple with the same report name"; fi
+# The same couple in another family's folder, with a newer table.
+left old1 old2; copy old1 old1 old2; mkdir -p "${G}/fam2"; couple_of old1 old2 > "${G}/fam2/couple_old1_old2.tsv"
+run_expect 0 couple-of-two-families "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+is_table old1 old1 old2 || fail "step 39 moved the table that another family's folder holds"
+rm -r "${G}/fam2"
+# Nobody knows whose this file is: everything stays, and so does the report that holds it back.
+left old1 old2; echo 'of someone' > "${G}/old2/couple/old2_couple_carrier.tsv"
+run_expect 1 couple-of-nobody "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+output_has couple-of-nobody 'cannot tell whose couple screen .*old2_couple_carrier.tsv is, so it moved nothing'
+if [ ! -e "${G}/fam/couple_old1_old2.md" ] || ! is_table old1 old1 old2 || [ "$(cat "${G}/old2/couple/old2_couple_carrier.tsv")" != 'of someone' ]; then
+  fail "step 39 moved a file although it could not tell whose a copy is"
+fi
+rm "${G}/old2/couple/old2_couple_carrier.tsv"
+run_expect 0 couple-without-that-file "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+gone "step 39 without the unknown file" "${G}/fam/couple_old1_old2.md" "${G}/old1/couple/old1_couple_carrier.tsv"
 
 # --- step 07 stops before PharmCAT --------------------------------------------------------
 [ -e "${R07[0]}" ] || fail "no earlier report to test with"

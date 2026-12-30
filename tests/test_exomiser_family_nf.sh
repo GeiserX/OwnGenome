@@ -21,6 +21,8 @@
 #   4. The relationship check that Exomiser's family mode, phasing, the report
 #      and the shared segments wait for. A refusal stops the run, and its own
 #      tables are published, also over an earlier pass and with -resume.
+#   5. The end of a run: main.nf's own publish_run writes the time into the
+#      snapshot of each of two samples.
 #
 # Needs nextflow, and og on PATH's OG_BIN, rust/target/release/og or
 # bin/.og/og-linux-<arch>. The Guard unit-test job has none, so there it says
@@ -568,6 +570,36 @@ expect "family: a check that cannot be made fails in FAMILY_CHECK" \
 # shellcheck disable=SC2016  # eval expands it, after the run
 expect "family: a check that cannot be made publishes no table and leaves no earlier one as its own" \
   eval '[ ! -e "${FO}/relationships.tsv" ] && [ ! -e "${FO}/sex_check.tsv" ] && (FO=$(ls -d "${FO}"/previous/*/ | sort | tail -n 1); verdicts ok mismatch)'
+
+# --- 5. the end of a run --------------------------------------------------------
+P="${WORK}/publish"
+mkdir -p "${P}/tree/bin" "${P}/run"
+for d in scripts assets versions.env; do ln -s "${REPO}/${d}" "${P}/tree/${d}"; done
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$OG" > "${P}/tree/bin/og"
+chmod +x "${P}/tree/bin/og"
+mkdir -p "${P}"/genomes/{one,two}
+cat > "${P}/main.nf" << EOF
+$(sed -n '/^def publish_run(/,/^}/p' "${REPO}/main.nf")
+workflow {
+    def run_info = workflow
+    def publisher = file("${P}/tree/scripts/publish-run.sh")
+    def report_destinations = [one: file("${P}/genomes/one"), two: file("${P}/genomes/two")]
+    def report_run_id = 'run-1'
+    def standalone_report = true
+    report_destinations.values().each { sample -> publish_run(publisher, 'start', sample, report_run_id) }
+    run_info.onComplete {
+$(sed -n '/^        if (standalone_report) {/,/^        }/p' "${REPO}/main.nf")
+    }
+}
+EOF
+grep -q "publish_run(publisher, 'finish', " "${P}/main.nf" || fail "main.nf no longer ends a run as this test reads it"
+rc=0; (cd "${P}/run" && nextflow run "${P}/main.nf" -ansi-log false) > "${P}/log" 2>&1 || rc=$?
+ended=$(grep -lF 'finished_utc' "${P}"/genomes/{one,two}/logs/run_snapshot.json 2> /dev/null | wc -l | tr -d ' ') || true
+if [ "$rc" -eq 0 ] && [ "$ended" -eq 2 ]; then
+  pass "the end of a run is in the snapshot of both samples"
+else
+  fail "the end of a run is in the snapshot of ${ended} of 2 samples (exit ${rc})"; tail -15 "${P}/log"
+fi
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "All checks passed."; else echo "${FAILS} check(s) failed."; exit 1; fi

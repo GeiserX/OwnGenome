@@ -668,8 +668,9 @@ fn the_check_of_another_family_holds_a_couple_here_too() {
 }
 
 /// `sex_check.tsv` or a report of step 38 that cannot be read leaves out only
-/// what rests on it: the page, the members and the pairs stay, and the check
-/// names the file. With a pair that disagrees too, it is no whole check.
+/// what rests on it: the page and the members stay, and the check names the
+/// file. The pairs alone are no whole check, so the page neither shows nor
+/// offers them until the file can be read again.
 #[test]
 fn a_check_file_that_cannot_be_read_does_not_take_the_page_away() {
     let root = genome();
@@ -685,7 +686,17 @@ fn a_check_file_that_cannot_be_read_does_not_take_the_page_away() {
     unblock(&sex);
     let whole = family_page("family_a", &d).unwrap();
     let count = |p: &Value, k: &str| list(at(p, &[k])).len();
-    assert!(count(&whole, "relationships") > 0 && count(&whole, "ibd_pairs") > 0);
+    // The rows of the pairs, in the page and in its state, and their file.
+    let pairs = |p: &Value| {
+        let files = show(at(p, &["state", "files"]));
+        (
+            count(p, "relationships"),
+            list(at(p, &["state", "relationships"])).len(),
+            files.contains("\"relationships.tsv\""),
+        )
+    };
+    let all = pairs(&whole);
+    assert!(all.0 > 0 && all.1 > 0 && all.2 && count(&whole, "ibd_pairs") > 0);
 
     assert!(blocked(&sex));
     let page = family_page("family_a", &d);
@@ -695,13 +706,19 @@ fn a_check_file_that_cannot_be_read_does_not_take_the_page_away() {
     let want =
         r#"{"state": "unreadable", "refused": false, "sex": null, "unreadable": "sex_check.tsv"}"#;
     assert_eq!(*at(&page, &["state", "check"]), j(want));
-    for k in ["relationships", "layout"] {
-        assert_eq!(
-            *at(&page, &[k]),
-            *at(&whole, &[k]),
-            "{k} does not rest on it"
-        );
-    }
+    assert_eq!(
+        *at(&page, &["layout"]),
+        *at(&whole, &["layout"]),
+        "the layout does not rest on it"
+    );
+    assert_eq!(pairs(&page), (0, 0, false), "a part of a check");
+    assert_eq!(pairs(&family_page("family_a", &d).unwrap()), all, "back");
+    let table = fs::read(&sex).unwrap();
+    fs::remove_file(&sex).unwrap();
+    let page = family_page("family_a", &d).unwrap();
+    assert_eq!(pairs(&page), (0, 0, false), "the sexes are not there");
+    fs::write(&sex, table).unwrap();
+    assert_eq!(pairs(&family_page("family_a", &d).unwrap()), all, "back");
     assert_eq!(count(&page, "ibd_pairs"), 0, "the sexes may disagree");
     assert_eq!(show(at(&page, &["couples"])), "{}", "nor a couple screen");
     let couple = &list(at(&page, &["state", "couples"]))[0];
@@ -736,6 +753,86 @@ fn a_check_file_that_cannot_be_read_does_not_take_the_page_away() {
         Value::Str("again".into()),
         "a pair that disagrees, without the sexes"
     );
+}
+
+/// A family of two partners that passed, with their couple's two files.
+fn partners(a: &str, b: &str, file: &str, of: (&str, &str)) -> PathBuf {
+    let d = tmp("partners").join("fam");
+    fs::create_dir(&d).unwrap();
+    fs::write(
+        d.join("members.tsv"),
+        format!(
+            "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\trun\n\
+             {a}\tfemale\t\t\t{b}\tyes\tyes\tr\n{b}\tmale\t\t\t{a}\tyes\tyes\tr\n"
+        ),
+    )
+    .unwrap();
+    check_all(&d);
+    let from = repo().join("tests/fixtures/families_live/family_a/couple_father_a_mother_a.tsv");
+    let table = fs::read_to_string(from).unwrap();
+    let table = table.replace("father_a", of.0).replace("mother_a", of.1);
+    fs::write(d.join(format!("{file}.tsv")), table).unwrap();
+    let report = format!("# Couple carrier screen: {} and {}\n", of.0, of.1);
+    fs::write(d.join(format!("{file}.md")), report).unwrap();
+    d
+}
+
+/// The rows of the page's one couple, and whether it offers their two files.
+fn couple_of(d: &Path) -> (usize, usize) {
+    let page = family_page("fam", d).unwrap();
+    let rows = match at(&page, &["couples"]) {
+        Value::Object(o) => o.values().map(|rows| list(rows).len()).sum(),
+        _ => 0,
+    };
+    let files = list(at(&page, &["state", "files"])).iter();
+    let files = files.filter(|f| st(f).starts_with("couple_"));
+    (rows, files.count())
+}
+
+/// `couple_A_B_C` is a file of A and B_C, or of A_B and C. The page of the
+/// first two offers it only when it is theirs.
+#[test]
+fn a_couple_file_of_two_others_with_the_same_name_is_not_offered() {
+    let (rows, files) = couple_of(&partners("A", "B_C", "couple_A_B_C", ("A", "B_C")));
+    assert!(rows > 0 && files == 2, "control: {rows} {files}");
+    let d = partners("A", "B_C", "couple_A_B_C", ("A_B", "C"));
+    assert_eq!(couple_of(&d), (0, 0));
+    // A table without a row is of the report beside it.
+    let header = |d: &Path| {
+        let f = d.join("couple_A_B_C.tsv");
+        let text = fs::read_to_string(&f).unwrap();
+        fs::write(&f, format!("{}\n", text.lines().next().unwrap())).unwrap();
+    };
+    header(&d);
+    assert_eq!(couple_of(&d), (0, 0));
+    let d = partners("A", "B_C", "couple_A_B_C", ("A", "B_C"));
+    header(&d);
+    assert_eq!(couple_of(&d), (0, 2));
+}
+
+/// `NA` is a name for a sample. Where no sample has it, it is no relative.
+#[test]
+fn a_sample_named_na_is_on_the_page_of_a_family_that_passed() {
+    let d = partners("B", "NA", "couple_B_NA", ("B", "NA"));
+    let page = family_page("fam", &d).unwrap();
+    assert_eq!(st(at(&page, &["state", "check", "state"])), "passed");
+    let members = show(at(&page, &["state", "members"]));
+    assert!(members.contains("\"NA\""), "{members}");
+    let (rows, files) = couple_of(&d);
+    assert!(rows > 0 && files == 2, "{rows} {files}");
+    // The same two words with no such sample: B has no partner.
+    let members = d.join("members.tsv");
+    let text = fs::read_to_string(&members).unwrap();
+    fs::write(
+        &members,
+        text.replace("\nNA\tmale\t\t\tB", "\nC\tmale\t\t\t"),
+    )
+    .unwrap();
+    check_all(&d);
+    let page = family_page("fam", &d).unwrap();
+    assert_eq!(st(at(&page, &["state", "check", "state"])), "passed");
+    assert_eq!(show(at(&page, &["state", "couples"])), "[]");
+    assert_eq!(couple_of(&d), (0, 0));
 }
 
 /// Step 38's reason for declared full siblings at 0 of 12,000 opposite

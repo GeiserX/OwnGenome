@@ -189,21 +189,73 @@ else
   echo "No relationships.tsv in ${OUT}: the partners' relatedness is not measured (run step 38 first)."
 fi
 
+# partners_of TABLE: the two people of its first row, with a tab between them;
+# nothing when it has no row. Fails for a file that is no couple's table.
+partners_of() {
+  awk -F'\t' '
+    { sub(/\r+$/, "") }
+    NR == 1 { sub(/^#+/, ""); for (i = 1; i <= NF; i++) { if ($i == "partner_a") a = i; if ($i == "partner_b") b = i }
+              if (!a || !b) exit; next }
+    /^[ \t]*$/ || /^#/ { next }
+    { print $a "\t" $b; exit }
+    END { exit !(a && b) }' "$1"
+}
+# couples_of BASE: each couple that BASE.tsv or BASE.md can be the report of, in
+# the form of partners_of. A name with a `_` can be read in more than one way;
+# then a row of the table or the heading of the report decides, if there is one.
+couples_of() {
+  local base=$1 pair=${1##*/couple_} list="" said="" i
+  for ((i = 1; i < ${#pair} - 1; i++)); do
+    if [ "${pair:i:1}" = _ ]; then list+="${pair:0:i}"$'\t'"${pair:i+1}"$'\n'; fi
+  done
+  if [ "$(printf '%s' "$list" | wc -l)" -gt 1 ]; then
+    if [ -f "${base}.tsv" ]; then said=$(partners_of "${base}.tsv") || said=""; fi
+    if [ -z "$said" ] && [ -f "${base}.md" ]; then
+      said=$(sed -n $'1s/^# Couple carrier screen: \\([^ ]*\\) and \\([^ ]*\\)$/\\1\t\\2/p' "${base}.md")
+    fi
+    if [ -n "$said" ] && grep -qxF -- "$said" <<< "$list"; then list="${said}"$'\n'; fi
+  fi
+  printf '%s' "$list"
+}
+# Two people who left the pedigree keep no copy of the couple report that goes
+# below. Nothing goes while it is not known whose a copy is: the report's name
+# is then the last word that this couple was in the family.
+COPIES=()
+for base in "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md; do
+  [ -f "$base" ] || continue
+  case "$base" in *.md) [ ! -f "${base%.md}.tsv" ] || continue ;; esac
+  base=${base%.*}
+  couples=$(couples_of "$base")
+  while IFS=$'\t' read -r a b; do
+    for s in ${a:+"$a" "$b"}; do
+      copy="${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv"
+      # A person of this pedigree loses the copy below in any case.
+      case " ${NAMED[*]-} " in *" ${s} "*) continue ;; esac
+      [ -f "$copy" ] || continue
+      if cmp -s "${base}.tsv" "$copy"; then COPIES+=("$copy"); continue; fi
+      for t in "${GENOME_DIR}"/*/"${base##*/}.tsv"; do
+        # The same couple in another family's folder.
+        if [ "$t" != "${base}.tsv" ] && cmp -s "$t" "$copy"; then continue 2; fi
+      done
+      who=$(partners_of "$copy") || who="?"
+      # A table without a row is this couple's when the report names just one.
+      if [ -z "$who" ] && [ "$couples" = "${a}"$'\t'"${b}" ]; then who=$couples; fi
+      case "$who" in
+        "${a}"$'\t'"${b}" | "${b}"$'\t'"${a}") COPIES+=("$copy") ;;
+        "" | "?")
+          echo "ERROR: step 39 cannot tell whose couple screen ${copy} is, so it moved nothing. Move that file out of the sample's folder, then run step 39 again." >&2
+          exit 1 ;;
+      esac
+    done
+  done <<< "$couples"
+done
+
 if [ -n "$FAMILIES_COPY" ]; then
   place_copy "$FAMILIES_COPY" "${OUT}/families.tsv"
   echo "Family ${FAMILY} of ${PEDIGREE}: its rows are ${OUT}/pedigree.tsv"
 fi
 place_copy "$SCREEN_PEDIGREE" "${OUT}/pedigree.tsv"
-# Two people who left the pedigree keep no copy of the couple report that goes now.
-for t in "${OUT}"/couple_*.tsv; do
-  for copy in "${GENOME_DIR}"/*/couple/*_couple_carrier.tsv; do
-    s=${copy##*/} s=${s%_couple_carrier.tsv} pair=${t##*/couple_}
-    pair=${pair%.tsv}
-    if [ "$copy" != "${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv" ]; then continue; fi
-    if [[ "$pair" != "${s}_"* && "$pair" != *"_${s}" ]]; then continue; fi
-    if cmp -s "$t" "$copy"; then results_aside "$copy"; fi
-  done
-done
+for copy in ${COPIES[@]+"${COPIES[@]}"}; do results_aside "$copy"; done
 results_aside "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md "${OUT}"/*_couple_carrier.tsv
 # and each named sample's copy, so a failed screen or a sample no longer
 # paired leaves no stale table for its own reports to read.

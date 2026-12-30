@@ -135,16 +135,32 @@ pub fn progress(dir: &Path, id: &str, text: String) -> io::Result<bool> {
 /// outputs exist, commit their content together and refresh the report
 /// exports used by command-line consumers.
 pub fn report(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
-    publish(dir, id, stage, false)
+    publish(dir, id, stage, false, None).map(|end| end == End::Saved)
 }
 
 /// The same for a report step that no run started. `id` is the run it read,
 /// empty when the sample has none. Another run since then is an error here.
 pub fn standalone(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
-    publish(dir, id, stage, true)
+    publish(dir, id, stage, true, None).map(|end| end == End::Saved)
 }
 
-fn publish(dir: &Path, id: &str, stage: &Path, standalone: bool) -> io::Result<bool> {
+/// How a publication ended without an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    Saved,
+    /// Another run has the folder now: nothing is saved.
+    EarlierRun,
+    /// It shows a result that a relationship check holds: nothing is saved.
+    Held,
+}
+
+fn publish(
+    dir: &Path,
+    id: &str,
+    stage: &Path,
+    standalone: bool,
+    check: Option<&FamilyCheck<'_>>,
+) -> io::Result<End> {
     let sample = dir.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "missing sample directory name")
     })?;
@@ -185,7 +201,20 @@ fn publish(dir: &Path, id: &str, stage: &Path, standalone: bool) -> io::Result<b
         exports.push((name, text));
     }
 
-    let _lock = lock(dir)?;
+    // The check is asked about what was just read, which is what is saved. It
+    // can change while another publisher has the lock.
+    let held = |gate: &Gate| shows_held(gate, dir, &fields);
+    let _lock = loop {
+        if let Some(check) = check
+            && check.settled(held)?.is_some()
+        {
+            return Ok(End::Held);
+        }
+        let lock = lock(dir)?;
+        if check.is_none_or(|check| held(&Gate::read(check.root)).is_none()) {
+            break lock;
+        }
+    };
     let mut saved = Publication::read(dir)?;
     if saved.as_ref().map_or(!standalone, |p| p.run_id() != id) {
         if standalone {
@@ -193,7 +222,7 @@ fn publish(dir: &Path, id: &str, stage: &Path, standalone: bool) -> io::Result<b
                 "a run of this sample started while the reports were made, so they were not saved; run this step again after that run",
             ));
         }
-        return Ok(false);
+        return Ok(End::EarlierRun);
     }
     // Everything made from the summary before.
     let old = [
@@ -225,10 +254,14 @@ fn publish(dir: &Path, id: &str, stage: &Path, standalone: bool) -> io::Result<b
         for key in ["summary", "search", "charts", "html"] {
             run.0.shift_remove(key);
         }
-        run.0.extend(fields);
+        run.0.extend(fields.clone());
         let mut file = run.stage(dir)?;
         file.flush()?;
         files.push(file);
+    }
+    // The last look before the first file that a reader sees changes.
+    if check.is_some_and(|check| shows_held(&Gate::read(check.root), dir, &fields).is_some()) {
+        return Ok(End::Held);
     }
     // No old report may stand beside the new summary, also when this stops
     // half way.
@@ -244,7 +277,7 @@ fn publish(dir: &Path, id: &str, stage: &Path, standalone: bool) -> io::Result<b
         file.commit()?;
     }
     fs::remove_file(unfinished)?;
-    Ok(true)
+    Ok(End::Saved)
 }
 
 const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RUN_DIR RUN_ID TSV | report RUN_DIR RUN_ID STAGING_DIR --results-root ROOT [--wait SECONDS] | standalone RUN_DIR RUN_ID STAGING_DIR --results-root ROOT [--wait SECONDS] | finish RUN_DIR RUN_ID UTC [--snapshot-only] | id RUN_DIR\n";
@@ -253,8 +286,39 @@ const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RU
 /// check of step 38 holds: nothing is saved.
 const HELD: u8 = 3;
 
+/// Where a publisher asks for the relationship checks: the families are those
+/// under `root`, because a report task sees none of them. While a check is not
+/// finished it looks again for `wait` seconds, because a pipeline can still be
+/// copying its tables.
+struct FamilyCheck<'a> {
+    root: &'a Path,
+    wait: u64,
+}
+
+impl FamilyCheck<'_> {
+    /// Why a result is held, once that is more than a check that can still end.
+    fn settled(&self, held: impl Fn(&Gate) -> Option<Why>) -> io::Result<Option<Why>> {
+        // The error for a folder that is not there; a gate would hold everyone.
+        fs::read_dir(self.root).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("--results-root {}: {e}", self.root.display()),
+            )
+        })?;
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(self.wait);
+        loop {
+            match held(&Gate::read(self.root)) {
+                Some(Why::NotFinished) if std::time::Instant::now() < end => {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                why => return Ok(why),
+            }
+        }
+    }
+}
+
 /// `--results-root ROOT [--wait SECONDS]`, in any order.
-fn check_options(args: &[String]) -> Option<(&Path, u64)> {
+fn check_options(args: &[String]) -> Option<FamilyCheck<'_>> {
     let (mut root, mut wait) = (None, 0);
     for pair in args.chunks(2) {
         match pair {
@@ -263,36 +327,18 @@ fn check_options(args: &[String]) -> Option<(&Path, u64)> {
             _ => return None,
         }
     }
-    root.map(|root| (root, wait))
+    root.map(|root| FamilyCheck { root, wait })
 }
 
-/// Whether the staged summary of the sample in `dir` shows a result that is
-/// held, or its HTML report can: while the person is held, only a report that
-/// was made without any family result is saved. The families are
-/// those under `root`: a report task sees none of them. While a check is not
-/// finished this looks again for `wait` seconds, because a pipeline can still
-/// be copying its tables.
-fn shows_held(root: &Path, dir: &Path, stage: &Path, wait: u64) -> io::Result<bool> {
-    // An unreadable root would answer that there is no family.
-    fs::read_dir(root)
-        .map_err(|e| io::Error::new(e.kind(), format!("--results-root {}: {e}", root.display())))?;
-    let text = fs::read_to_string(stage.join("summary.json"))?;
-    let summary = loads(&text)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("summary.json: {e}")))?;
-    let sample = dir.file_name().unwrap_or_default().to_string_lossy();
-    let html = fs::read_to_string(stage.join(format!("{sample}_report.html")));
-    let unmarked = html.is_ok_and(|page| !family_hold::is_marked(&page));
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(wait);
-    loop {
-        let gate = Gate::read(root);
-        let of_page = || family_hold::held(&gate, dir, &summary).filter(|_| unmarked);
-        match family_hold::shows_held(&gate, dir, &summary).or_else(of_page) {
-            Some(Why::NotFinished) if std::time::Instant::now() < end => {
-                std::thread::sleep(std::time::Duration::from_secs(1));
-            }
-            why => return Ok(why.is_some()),
-        }
-    }
+/// Why the summary among the `fields` of a new publication of `dir` shows a
+/// result that is held, or its HTML report can: while the person is held, only
+/// a report that was made without any family result is saved.
+fn shows_held(gate: &Gate, dir: &Path, fields: &Fields) -> Option<Why> {
+    let summary = fields.get("summary")?;
+    let unmarked =
+        matches!(fields.get("html"), Some(Value::Str(page)) if !family_hold::is_marked(page));
+    let of_page = || family_hold::held(gate, dir, summary).filter(|_| unmarked);
+    family_hold::shows_held(gate, dir, summary).or_else(of_page)
 }
 
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -335,18 +381,17 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             fs::read_to_string(source).and_then(|data| progress(Path::new(dir), id, data))
         }
         [op, dir, id, source, rest @ ..] if op == "report" || op == "standalone" => {
-            let Some((root, wait)) = check_options(rest) else {
+            let Some(check) = check_options(rest) else {
                 let _ = writeln!(
                     err,
                     "{USAGE}og report publish {op}: give --results-root ROOT"
                 );
                 return 2;
             };
-            let source = Path::new(source);
-            match shows_held(root, Path::new(dir), source, wait) {
-                Ok(true) => return HELD,
-                Ok(false) => publish(Path::new(dir), id, source, op == "standalone"),
-                Err(e) => Err(e),
+            let (dir, source) = (Path::new(dir), Path::new(source));
+            match publish(dir, id, source, op == "standalone", Some(&check)) {
+                Ok(End::Held) => return HELD,
+                end => end.map(|end| end == End::Saved),
             }
         }
         _ => {
@@ -424,5 +469,54 @@ mod tests {
         assert!(standalone(&dir, "", &stage).unwrap());
         assert_eq!(read(&dir, "S_report.html").as_deref(), Some("new"));
         fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    /// One whole check of a family of S and B, with this verdict.
+    fn family(root: &Path, verdict: &str) {
+        let d = root.join("FAM");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(
+            d.join("members.tsv"),
+            "sample\tsequenced\trun\nS\tyes\t1\nB\tyes\t1\n",
+        )
+        .unwrap();
+        let run = og_pedigree::run_mark::of_members(d.join("members.tsv")).unwrap();
+        let pairs = format!("sample_a\tsample_b\tverdict\trun\nS\tB\t{verdict}\t{run}\n");
+        fs::write(d.join("relationships.tsv"), pairs).unwrap();
+        let sexes = format!("sample\tverdict\trun\nS\tok\t{run}\nB\tok\t{run}\n");
+        fs::write(d.join("sex_check.tsv"), sexes).unwrap();
+    }
+
+    /// The check can refuse the family while this publisher waits for another
+    /// one to end: the reports of before stay.
+    #[test]
+    fn a_check_that_changes_during_the_wait_for_the_lock_is_seen() {
+        for (tag, after, want) in [
+            ("lock-passed", "ok", End::Saved),
+            ("lock-refused", "mismatch", End::Held),
+        ] {
+            let (dir, stage) = sample(tag);
+            let root = dir.parent().unwrap();
+            family(root, "ok");
+            start(&dir, "r1").unwrap();
+            let other = lock(&dir).unwrap();
+            let end = std::thread::scope(|s| {
+                let run = s.spawn(|| {
+                    let check = FamilyCheck { root, wait: 0 };
+                    publish(&dir, "r1", &stage, false, Some(&check)).unwrap()
+                });
+                // Long enough for its first look at the check. A slower one
+                // reads the later check at once, with the same end.
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                assert!(!run.is_finished(), "{tag}: it does not wait");
+                family(root, after);
+                drop(other);
+                run.join().unwrap()
+            });
+            assert_eq!(end, want, "{tag}");
+            let text = if want == End::Saved { "new" } else { "old" };
+            assert_eq!(read(&dir, "S_report.html").as_deref(), Some(text), "{tag}");
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 }
