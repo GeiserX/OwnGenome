@@ -16,6 +16,15 @@
 # As in step 02, the BAM's primary records must equal the FASTQ records that
 # went in, or the step stops and keeps no BAM; READ_COUNT_CHECK=warn keeps it
 # with a warning. Both counts go to qc/<sample>_bwamem2_read_count.tsv.
+align_bwamem2() {
+  run_in \
+  --cpus "${THREADS}" --memory 24g \
+  "${BWAMEM2_IMAGE}" \
+  bwa-mem2 mem -t "${THREADS}" -K 100000000 -Y \
+    -R "$1" "$2" "$3" "$4"
+}
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -167,11 +176,8 @@ COUNT_PIDS+=("$!")
 gzip -cdf "$R2" | awk "$FASTQ_RECORDS_AWK" > "${SORT_TMP}/R2.count" &
 COUNT_PIDS+=("$!")
 # shellcheck disable=SC2016  # $1 to $3 belong to the inner bash
-run_in \
-  --cpus "${THREADS}" --memory 24g \
-  "${BWAMEM2_IMAGE}" \
-  bwa-mem2 mem -t "${THREADS}" -K 100000000 -Y \
-    -R "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:ILLUMINA\tLB:${SAMPLE}" \
+align_bwamem2 \
+    "@RG\tID:${SAMPLE}\tSM:${SAMPLE}\tPL:ILLUMINA\tLB:${SAMPLE}" \
     "${REF_FASTA_C}" \
     "/genome/${SAMPLE}/${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz" \
     "/genome/${SAMPLE}/${FASTQ_SUBDIR}/${SAMPLE}_R2.fastq.gz" \

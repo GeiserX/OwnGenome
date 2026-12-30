@@ -4,6 +4,24 @@ The pipeline aligns to NCBI's **GRCh38 no-ALT analysis set** (`reference/GRCh38_
 
 This page says why, what to redo, what to keep, how to do it one sample at a time on your own machine, and how to check that a BAM is on the new reference. `validate-setup.sh` refuses a BAM from another reference, so a run cannot mix the two by accident.
 
+## Recover paired reads in standalone step 03
+
+Use this route to call variants from one sample. Setup and `run-all.sh` still require a matching alignment.
+
+Put `S_sorted.bam` or `S_sorted.cram` in `$GENOME_DIR/S/aligned/` for sample `S`. Keep any `.bam.bai` or `.cram.crai` beside it. Set `ALIGN_DIR` to use another input folder. Choose `INPUT=bam` or `INPUT=cram` when both exist.
+
+```bash
+GENOME_DIR=/data INPUT=cram VCF_OUT_DIR=new_calls ./scripts/03-deepvariant.sh S
+```
+
+Step 03 checks the sequence names, order and lengths against the installed target. It also checks available sequence digests and the aligner's reference history. A match requires coordinate order. An indexed BAM goes straight to DeepVariant. Step 03 uses a private copy for a missing BAM index and decodes a matching CRAM privately.
+
+If the references differ, use an empty folder for calls. The original alignment, indexes and earlier calls stay in place. Recovery requires complete short-read pairs with qualities. For long reads, supply an alignment on the target reference. If a file is incomplete, ask the provider for the original paired FASTQs.
+
+For a CRAM that needs external bases, set `CRAM_REF` to the original FASTA with its `.fai` beside it. Decoding runs offline. With `CRAM_REFGET=true`, a missing reference can trigger a download from ENA. The downloader receives only sequence MD5 values. Step 03 checks the downloaded bytes before decoding again.
+
+The [alignment options](02-alignment.md#recovered-reads) apply only when the references differ. Step 03 saves verified results under `aligned/realigned/<key>/<generation>/`. The folder contains the BAM, BAI, read counts and `manifest.json`. Keep that folder intact for reuse. Private read pairs under `aligned/.work/` let an interrupted alignment resume after extraction.
+
 ## Why the reference changed
 
 ALT contigs are second copies of regions that vary a lot between people: the MHC (the HLA genes), KIR, the CYP2D6 locus and others. An aligner that is run ALT-aware treats the two copies as one place. None of the aligners here is (minimap2 in step 02, BWA-MEM2 in step 02a). On a reference with ALT contigs, a read that matches the primary copy and the ALT copy equally well is placed on one of them at random with mapping quality (MAPQ) 0, and the callers skip MAPQ 0 reads. Depth then thins at exactly the loci where copy number and HLA type matter most, and a depth-based caller (pypgx, Cyrius, CNVpytor) can report a deletion that is not there.
@@ -181,7 +199,16 @@ export REF_FASTA=reference/GRCh38_no_alt_analysis_set_maskedGRC.fasta
 
 Step 02 builds its own minimap2 index for it the first time, `GRCh38_no_alt_analysis_set_maskedGRC.sr.mmi`. MEGAnE's k-mer set (step 50) is built from the reference, so run `setup.sh --megane-kmers` again with the same `REF_FASTA`.
 
-The `@SQ` names and lengths of the two references are the same, so they cannot tell a BAM aligned to the default reference from one aligned to the masked one. The aligner's `@PG` line can: minimap2's names the index (`..._maskedGRC.sr.mmi`, from step 02 or the Nextflow run) and bwa-mem2's the FASTA (`..._maskedGRC.fasta`, from step 02a). `validate-setup.sh` reads it: with `REF_FASTA` on the masked reference it fails a BAM whose minimap2 or BWA `@PG` line names no `_maskedGRC` file, and with `REF_FASTA` on the default one it fails a BAM whose line names one. Only the reference or index argument counts: options, the read group and the FASTQ, BAM or CRAM names are skipped, so a sample called `x_maskedGRC` changes nothing. A BAM whose aligner lines name both references (reads merged from the two) fails either way. A BAM with no minimap2 or BWA `@PG` line, or only such lines without a command line (`CL:`), as a vendor's BAM or a rewritten header can have, gets a warning on the masked reference and no check on the default one. The Nextflow pipeline (`ALIGNMENT_PRECHECK`, on a BAM given in the samplesheet) and step 03 run on its own apply the same rules through `scripts/lib/input-validation.sh`, so a BAM from the other reference stops there too. The check goes by the file name, so keep the `_maskedGRC` in the names `setup.sh` and step 02 give the FASTA and the index. `validate-setup.sh` holds `REF_FASTA` to that too: it fails a FASTA with the masked reference's bases and no `_maskedGRC` in its name, and one with the name and the default bases ([reference setup](00-reference-setup.md#grch38-reference-genome)). The bases come before the names for a BAM whose `@SQ` lines carry `M5`: when every one is the `.dict`'s, the BAM was aligned to `REF_FASTA`'s bases, and the file names in its `@PG` lines do not count. Two cases still go by the `@PG` lines: aligner lines that name both references fail, because `samtools merge` keeps the first input's `@SQ` lines, and a `.dict` older than the FASTA does not speak for it. To look by hand, with `sam` and `BAM` defined as in [the checks above](#checks-that-prove-a-bam-is-on-the-new-reference):
+Both references have the same `@SQ` names and lengths. To distinguish them, `validate-setup.sh` checks the reference argument in each aligner's `@PG` command. Minimap2 names its index (`..._maskedGRC.sr.mmi`). BWA-MEM2 names the FASTA (`..._maskedGRC.fasta`). A name like `x_maskedGRC` in a read group, option or input filename has no effect.
+
+Setup rejects a BAM if the reference argument indicates the opposite mask. If the header lacks the aligner's command, setup warns for a masked target and skips this check for a default target. Nextflow stops at `ALIGNMENT_PRECHECK` on a mismatch. Standalone step 03 can recover short reads when `scripts/lib/input-validation.sh` detects the opposite mask.
+
+Keep `_maskedGRC` in the filenames that setup and step 02 assign. [Reference setup](00-reference-setup.md#grch38-reference-genome) rejects a masked FASTA without that marker or a default FASTA with it.
+
+When every `M5` matches the current target dictionary, the bases take precedence over the filenames. A dictionary older than the FASTA cannot prove a match. A header that names both references always fails because `samtools merge` keeps the first input's `@SQ` lines.
+
+To check by hand, use `sam` and `BAM` from [the checks above](#checks-that-prove-a-bam-is-on-the-new-reference).
+
 
 ```bash
 sam view -H "$BAM" | grep -E '^@PG.*(ID|PN):(minimap2|bwa-mem2|bwa)' | grep -oE 'GRCh38_no_alt_analysis_set[^ ]*\.(sr\.mmi|fasta)'   # ..._maskedGRC.sr.mmi or ..._maskedGRC.fasta on the masked reference
