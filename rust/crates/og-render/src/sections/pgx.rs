@@ -2,6 +2,9 @@
 //! (step 27), and pypgx (step 32) with Cyrius (step 21) and step 36's
 //! CYP2D6 verdict, which both reports show in one section (`cyp2d6`).
 
+use og_summary::collect::pgx::{
+    CYP2D6_GT_DOSAGE_OK, CYP2D6_GT_PRESENT, CYP2D6_GT_VERIFIED, verified_saved_cyp2d6_probable,
+};
 use og_summary::pgx_disagreement::shown_warning;
 use pycompat::json::Value;
 use pycompat::text::{lower, slice, upper};
@@ -613,9 +616,10 @@ pub fn cyp2d6_weak_evidence(pd: &Section<'_>) -> Result<Option<String>, Malforme
                 "",
                 "ok",
                 "N/A",
-                // Step 32 with the ALT copies counted, and before it.
-                "ok (defining ALT copies verified)",
-                "ok (defining ALT genotypes verified)",
+                // Step 32 with copies, phase and sites verified, and prior tokens.
+                CYP2D6_GT_VERIFIED,
+                CYP2D6_GT_DOSAGE_OK,
+                CYP2D6_GT_PRESENT,
             ][..],
         ),
     ]
@@ -641,16 +645,85 @@ fn probable_text(p: &Value) -> Result<String, Malformed> {
     ))
 }
 
-/// The probable call's label and line, when the summary has one.
-fn probable(c: &Value) -> Result<Option<(String, String)>, Malformed> {
+enum ProbableDisplay {
+    Verified(String, String),
+    Unverified(&'static str),
+}
+
+const REGENERATE_CYP2D6_PROBABLE: &str = "Saved probable CYP2D6 call lacks verified genotype, phase and site evidence; rerun step 32 and regenerate the summary.";
+
+fn opt_str(v: Option<&Value>) -> Option<&str> {
+    match v {
+        Some(Value::Str(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+/// The probable call's display when the summary has one, gated on the shared
+/// saved-summary proof predicate so pre-upgrade or mismatched summaries do not
+/// render an unverified phenotype.
+fn probable(c: &Value, pd: &Section<'_>) -> Result<Option<ProbableDisplay>, Malformed> {
     let Some(p) = get(c, "probable", "summary.cyp2d6")?.filter(|v| truthy(v)) else {
         return Ok(None);
     };
-    let label = text_of(
-        need(p, "label", "summary.cyp2d6.probable")?,
-        "summary.cyp2d6.probable.label",
-    )?;
-    Ok(Some((capitalize(&label), probable_text(p)?)))
+    let path = "summary.cyp2d6.probable";
+    let called = opt_str(get(p, "diplotype", path)?).unwrap_or_default();
+    let phenotype = opt_str(get(p, "phenotype", path)?);
+    let calls_pypgx = match get(c, "calls", "summary.cyp2d6")?.filter(|v| truthy(v)) {
+        Some(m) => opt_str(get(m, "pypgx", "summary.cyp2d6.calls")?),
+        None => None,
+    };
+    let verified = if pd.state == State::Ok {
+        let pypgx_cyp2d6 = opt_str(pd.get("cyp2d6")?);
+        let cnv = match pd.get("cnv_call")?.filter(|v| truthy(v)) {
+            Some(m) => opt_str(get(m, "CYP2D6", "sections.pypgx.data.cnv_call")?),
+            None => None,
+        };
+        let ev = pd.get("cyp2d6_evidence")?.filter(|v| truthy(v));
+        let status = match ev {
+            Some(m) => opt_str(get(m, "status", "sections.pypgx.data.cyp2d6_evidence")?),
+            None => None,
+        };
+        let defining_filter = match ev {
+            Some(m) => opt_str(get(
+                m,
+                "defining_filter",
+                "sections.pypgx.data.cyp2d6_evidence",
+            )?),
+            None => None,
+        };
+        let quality = match ev {
+            Some(m) => opt_str(get(m, "quality", "sections.pypgx.data.cyp2d6_evidence")?),
+            None => None,
+        };
+        let depth_status = match pd.get("depth_check")?.filter(|v| truthy(v)) {
+            Some(m) => opt_str(get(m, "status", "sections.pypgx.data.depth_check")?),
+            None => None,
+        };
+        verified_saved_cyp2d6_probable(
+            called,
+            phenotype,
+            calls_pypgx,
+            pypgx_cyp2d6,
+            cnv,
+            status,
+            depth_status,
+            defining_filter,
+            quality,
+        )
+    } else {
+        false
+    };
+    if !verified {
+        return Ok(Some(ProbableDisplay::Unverified(
+            REGENERATE_CYP2D6_PROBABLE,
+        )));
+    }
+    let label = text_of(need(p, "label", path)?, "summary.cyp2d6.probable.label")?;
+    Ok(Some(ProbableDisplay::Verified(
+        capitalize(&label),
+        probable_text(p)?,
+    )))
 }
 
 /// The text report's block of the section: pypgx, its copy numbers, then
@@ -734,11 +807,14 @@ pub fn cyp2d6_text(s: &Summary) -> Result<Vec<String>, Malformed> {
         if !verdict.is_empty() {
             w.push(format!("  Step 36: {verdict}"));
         }
-        if let Some(warning) = cyp2d6_weak_evidence(&s.section("pypgx"))? {
+        let pd = s.section("pypgx");
+        if let Some(warning) = cyp2d6_weak_evidence(&pd)? {
             w.push(format!("  {warning}"));
         }
-        if let Some((label, line)) = probable(c)? {
-            w.push(format!("  {label}: {line}"));
+        match probable(c, &pd)? {
+            Some(ProbableDisplay::Verified(label, line)) => w.push(format!("  {label}: {line}")),
+            Some(ProbableDisplay::Unverified(msg)) => w.push(format!("  Note: {msg}")),
+            None => {}
         }
         w.push(format!("  {PGX_CALLERS_NOTE}"));
         w.push(String::new());
@@ -839,8 +915,10 @@ pub fn cyp2d6_html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if let Some(warning) = cyp2d6_weak_evidence(&pd)? {
         body.push(Line::Warn(warning));
     }
-    if let Some((label, line)) = probable(c)? {
-        body.push(stat(&label, Inline::Text(line)));
+    match probable(c, &pd)? {
+        Some(ProbableDisplay::Verified(label, line)) => body.push(stat(&label, Inline::Text(line))),
+        Some(ProbableDisplay::Unverified(msg)) => body.push(Line::Note(msg.to_owned())),
+        None => {}
     }
     let mut stale = Vec::new();
     for k in ["cpic", "pypgx", "cyrius"] {

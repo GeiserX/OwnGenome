@@ -280,7 +280,7 @@ const PYPGX_HEAD: &str =
 /// `status` and the copy-number call `cnv`.
 fn pypgx_row(pair: &str, status: &str, cnv: &str) -> String {
     format!(
-        "CYP2D6\t{pair}\tPoor Metabolizer\t{cnv}\tBAM\t{status}\tPASS\tok (defining ALT copies verified)\n"
+        "CYP2D6\t{pair}\tPoor Metabolizer\t{cnv}\tBAM\t{status}\tPASS\tok (defining ALT copies, phase and sites verified)\n"
     )
 }
 
@@ -329,7 +329,7 @@ fn full_sections() -> String {
         "coverage":{{"state":"ok","data":{{"mean_depth":31.5}}}},
         "pypgx":{{"state":"ok","data":{{
             "cyp2d6":"*3/*4","cnv_call":{{"CYP2D6":"Normal"}},
-            "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"ok (defining ALT copies verified)","status":"called"}},
+            "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"ok (defining ALT copies, phase and sites verified)","status":"called"}},
             "depth_check":{{"status":"ok"}}
         }}}},
         "clinvar":{{"state":"ok","source":"clinvar/{SAMPLE}_clinvar_hits.vcf","data":{{"call_floor":{{"GQ":30,"DP":10}},"hits":[
@@ -2482,7 +2482,8 @@ fn probable_cyp2d6_requires_verified_saved_evidence() {
     // The proof step 32 writes when the ALT copy number of every defining
     // variant fits the call, and the one an earlier caller wrote when it
     // had only seen that each variant was there.
-    let ok = "ok (defining ALT copies verified)";
+    let ok = "ok (defining ALT copies, phase and sites verified)";
+    let dosage_only = "ok (defining ALT copies verified)";
     let presence_only = "ok (defining ALT genotypes verified)";
     let depth_ok = r#","depth_check":{"status":"ok"}"#;
     // The CYP2D6 row of pypgx's saved section: its diplotype and its
@@ -2528,7 +2529,8 @@ fn probable_cyp2d6_requires_verified_saved_evidence() {
         ("legacy-missing-depth", "ok", "", false),
         ("verified-missing-depth", ok, "", false),
         ("legacy-quality", "ok", depth_ok, false),
-        // The earlier proof is no proof of the copy number.
+        // Prior proofs (dosage-only and presence-only) do not verify phase or other sites.
+        ("dosage-only-proof", dosage_only, depth_ok, false),
         ("presence-only-proof", presence_only, depth_ok, false),
         (
             "failed-depth",
@@ -2747,7 +2749,17 @@ fn a_saved_probable_cyp2d6_call_needs_the_same_proof_in_the_pypgx_table_now() {
         (
             "earlier-proof",
             rows(
-                same.replace("ok (defining ALT copies verified)", "ok"),
+                same.replace("ok (defining ALT copies, phase and sites verified)", "ok"),
+                "ok",
+            ),
+        ),
+        (
+            "dosage-only-source",
+            rows(
+                same.replace(
+                    "ok (defining ALT copies, phase and sites verified)",
+                    "ok (defining ALT copies verified)",
+                ),
                 "ok",
             ),
         ),
@@ -2932,13 +2944,22 @@ fn absent_saved_pypgx_evidence_only_needs_a_summary_refresh_when_the_source_is_c
     ]}}"#;
     for (name, quality, needs_rerun) in [
         ("legacy-source", "ok", true),
-        // The proof of an earlier caller, which had not counted the copies.
+        // Prior proofs before phase and site verification require rerunning step 32.
         (
             "presence-only-source",
             "ok (defining ALT genotypes verified)",
             true,
         ),
-        ("current-source", "ok (defining ALT copies verified)", false),
+        (
+            "dosage-only-source",
+            "ok (defining ALT copies verified)",
+            true,
+        ),
+        (
+            "current-source",
+            "ok (defining ALT copies, phase and sites verified)",
+            false,
+        ),
     ] {
         let dir = folder(name, sections);
         std::fs::create_dir_all(dir.join("pypgx")).unwrap();
@@ -2965,6 +2986,39 @@ fn absent_saved_pypgx_evidence_only_needs_a_summary_refresh_when_the_source_is_c
             "{name}"
         );
     }
+    // Two legacy dosage-only copies (saved summary AND on-disk TSV) are both rejected.
+    let legacy_sections = r#""cpic":{"state":"ok","data":{"genes":[
+        {"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}
+    ]}},
+    "pypgx":{"state":"ok","data":{
+        "cyp2d6":"*3/*4","cnv_call":{"CYP2D6":"Normal"},
+        "cyp2d6_evidence":{"defining_filter":"PASS","quality":"ok (defining ALT copies verified)","status":"called"},
+        "depth_check":{"status":"ok"}
+    }}"#;
+    let dir = folder("both-dosage-only", legacy_sections);
+    std::fs::create_dir_all(dir.join("pypgx")).unwrap();
+    std::fs::write(
+        dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv")),
+        "Gene	Diplotype	Phenotype	CNV_call	Source	Status	Defining_filter	Quality
+CYP2D6	*3/*4	Poor Metabolizer	Normal	BAM	called	PASS	ok (defining ALT copies verified)
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(format!("pypgx/{SAMPLE}_cyp2d6_depth_check.tsv")),
+        "status	ok
+",
+    )
+    .unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("Rerun step 32 with the updated caller")),
+        "{:?}",
+        b.warnings
+    );
 }
 
 #[test]

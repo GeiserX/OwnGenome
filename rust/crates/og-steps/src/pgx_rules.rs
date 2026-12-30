@@ -90,9 +90,15 @@ pub fn no_call_text(text: &str) -> bool {
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     NO_CALL.contains(&words.as_str())
 }
-/// The pypgx summary checked that the sample's GT carries each CYP2D6
-/// defining ALT on as many copies as a plain two-copy call needs. This is
-/// the proof a one-caller CYP2D6 result rests on.
+/// The pypgx summary checked that a plain two-copy CYP2D6 call has the
+/// expected ALT copies, strict phase across multi-site calls, and no
+/// unexplained called ALT at any CYP2D6 defining site. This is the proof a
+/// one-caller CYP2D6 result rests on.
+pub const CYP2D6_GT_VERIFIED: &str = "ok (defining ALT copies, phase and sites verified)";
+/// What step 32 wrote when it counted the ALT copies of a plain two-copy
+/// call without verifying phase or scanning other defining sites for
+/// unexplained ALTs. It still reads as non-weak quality for consensus, and
+/// it is no longer proof for a one-caller result: rerun step 32.
 pub const CYP2D6_GT_DOSAGE_OK: &str = "ok (defining ALT copies verified)";
 /// What step 32 wrote before it counted the copies: each defining ALT was
 /// in the sample's GT, on any number of copies, for any kind of call. It
@@ -1524,7 +1530,14 @@ fn read_pypgx(path: &str) -> Result<(String, String), Error> {
         (filter, &["", "PASS", "none", "N/A"]),
         (
             quality,
-            &["", "ok", "N/A", CYP2D6_GT_DOSAGE_OK, CYP2D6_GT_PRESENT],
+            &[
+                "",
+                "ok",
+                "N/A",
+                CYP2D6_GT_VERIFIED,
+                CYP2D6_GT_DOSAGE_OK,
+                CYP2D6_GT_PRESENT,
+            ],
         ),
     ];
     let weak: Vec<String> = fine
@@ -2768,7 +2781,7 @@ mod tests {
                 &d,
                 "p.tsv",
                 &format!(
-                    "{header}CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\t{status}\tPASS\t{CYP2D6_GT_DOSAGE_OK}\n"
+                    "{header}CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\t{status}\tPASS\t{CYP2D6_GT_VERIFIED}\n"
                 ),
             );
             cyp2d6_row(Some(&pg), Some(&cy), Some(&ok)).unwrap()

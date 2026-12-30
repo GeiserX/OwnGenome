@@ -747,7 +747,7 @@ mod tests {
                 &d,
                 "pypgx/S_pypgx_summary.tsv",
                 "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n\
-                 CYP2D6\t*2/*4\tIntermediate Metabolizer\tNormal\tBAM\tcalled\t1/1 in the VCF\t50\tx\tPASS\tok (defining ALT copies verified)\n",
+                 CYP2D6\t*2/*4\tIntermediate Metabolizer\tNormal\tBAM\tcalled\t1/1 in the VCF\t50\tx\tPASS\tok (defining ALT copies, phase and sites verified)\n",
                 NEW,
             );
             put(&d, "pypgx/S_cyp2d6_depth_check.tsv", "status\tok\n", depth);

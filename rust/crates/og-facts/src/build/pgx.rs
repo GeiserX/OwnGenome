@@ -328,27 +328,21 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             {
                 let pypgx = section(summary, "pypgx");
                 let called = text(p, &["diplotype"]).unwrap_or_default();
+                let named = text(p, &["phenotype"]);
                 // The proof is of the CYP2D6 row of pypgx's saved section:
                 // that row must hold this diplotype, with its own
                 // copy-number call.
-                let supported = pypgx
-                    .and_then(|d| text(d, &["cyp2d6"]))
-                    .is_some_and(|d| same_diplotype(d, called))
-                    && og_summary::collect::pgx::verified_cyp2d6_call(
-                        called,
-                        pypgx.and_then(|d| text(d, &["cnv_call", "CYP2D6"])),
-                        pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "status"])),
-                        pypgx.and_then(|d| text(d, &["depth_check", "status"])),
-                        pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "defining_filter"])),
-                        pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "quality"])),
-                    );
-                let named = text(p, &["phenotype"]);
-                let saved = supported
-                    && cyp
-                        .and_then(|c| text(c, &["calls", "pypgx"]))
-                        .is_some_and(|d| same_diplotype(d, called))
-                    && named.is_some()
-                    && named == og_steps::pypgx_summary::cyp2d6_phenotype(called);
+                let saved = og_summary::collect::pgx::verified_saved_cyp2d6_probable(
+                    called,
+                    named,
+                    cyp.and_then(|c| text(c, &["calls", "pypgx"])),
+                    pypgx.and_then(|d| text(d, &["cyp2d6"])),
+                    pypgx.and_then(|d| text(d, &["cnv_call", "CYP2D6"])),
+                    pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "status"])),
+                    pypgx.and_then(|d| text(d, &["depth_check", "status"])),
+                    pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "defining_filter"])),
+                    pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "quality"])),
+                );
                 // The saved proof is a copy. pypgx's table and the depth
                 // check, as they are on disk now, must give the same call
                 // with the same proof: a table that is gone, cannot be

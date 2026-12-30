@@ -184,6 +184,74 @@ fn cyp2d6_consensus_shows_weak_pypgx_evidence_even_when_callers_agree() {
 }
 
 #[test]
+fn cyp2d6_saved_probable_requires_current_proof_in_text_and_html_without_recollecting() {
+    let make = |pypgx_dip: &str, quality: &str| {
+        summary(
+            &format!(
+                r#""pypgx": {{"state": "ok", "data": {{
+                "genes_called": 1, "genes_total": 1, "cyp2d6": "{pypgx_dip}",
+                "cnv_call": {{"CYP2D6": "Normal"}},
+                "depth_check": {{"status": "ok"}},
+                "cyp2d6_evidence": {{"defining_filter": "PASS", "quality": "{quality}", "status": "called"}}}}}}"#
+            ),
+            r#"{"calls": {"pypgx": "*2/*4", "Cyrius": null}, "agree": null,
+            "consensus": null,
+            "probable": {"diplotype": "*2/*4", "phenotype": "Intermediate Metabolizer", "label": "probable (one caller: pypgx)"}}"#,
+        )
+    };
+    // Current proof renders probable phenotype in both text and HTML.
+    let ok = make(
+        "*2/*4",
+        "ok (defining ALT copies, phase and sites verified)",
+    );
+    let ok_txt = text::report(&ok).expect("text report");
+    let ok_html = html::report(&ok).expect("HTML report");
+    assert!(
+        ok_txt.contains("Probable (one caller: pypgx): *2/*4, Intermediate Metabolizer"),
+        "{ok_txt}"
+    );
+    assert!(ok_html.contains("Intermediate Metabolizer"), "{ok_html}");
+    assert!(!ok_txt.contains("rerun step 32"), "{ok_txt}");
+    assert!(!ok_html.contains("rerun step 32"), "{ok_html}");
+
+    // Legacy tokens, missing evidence, and diplotype mismatch suppress the saved
+    // probable phenotype in both formats while keeping the raw caller line.
+    for (tag, s) in [
+        (
+            "dosage-only",
+            make("*2/*4", "ok (defining ALT copies verified)"),
+        ),
+        (
+            "presence-only",
+            make("*2/*4", "ok (defining ALT genotypes verified)"),
+        ),
+        ("plain-ok", make("*2/*4", "ok")),
+        (
+            "mismatch",
+            make(
+                "*4/*4",
+                "ok (defining ALT copies, phase and sites verified)",
+            ),
+        ),
+    ] {
+        let txt = text::report(&s).expect("text report");
+        let page = html::report(&s).expect("HTML report");
+        assert!(txt.contains("*2/*4"), "{tag} raw caller line: {txt}");
+        assert!(page.contains("*2/*4"), "{tag} raw caller line: {page}");
+        assert!(!txt.contains("Intermediate Metabolizer"), "{tag}: {txt}");
+        assert!(!page.contains("Intermediate Metabolizer"), "{tag}: {page}");
+        assert!(
+            txt.contains("rerun step 32 and regenerate the summary"),
+            "{tag}: {txt}"
+        );
+        assert!(
+            page.contains("rerun step 32 and regenerate the summary"),
+            "{tag}: {page}"
+        );
+    }
+}
+
+#[test]
 fn a_tied_hla_call_with_good_quality_can_still_be_ambiguous_for_pharmcat() {
     let locus = loads(
         r#"{"gene": "HLA-B", "alleles": ["B*57:01,B*57:02", "B*07:02"],
