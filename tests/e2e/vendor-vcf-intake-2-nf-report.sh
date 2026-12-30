@@ -38,9 +38,9 @@ for h in 'Runs of Homozygosity' 'Mitochondrial Haplogroup' 'CPIC Drug Recommenda
 done
 "${REPO}/bin/og" summary collect --sample "$SAMPLE" --sample-dir "$R" --assets "${REPO}/assets" \
   --out "${CASE_TMP}/summary.json" > "${CASE_TMP}/summary.log" 2>&1 || cat "${CASE_TMP}/summary.log"
-mb() {  # mb KEY: the ROH section's KEY as the report prints it, '12.3 MB'
+mb() {  # mb KEY: the ROH section's KEY as the report prints it, '12.3 Mb'
   jq -r --arg k "$1" '.sections.roh.data[$k] | select(type == "number")' "${CASE_TMP}/summary.json" 2>/dev/null \
-    | awk '{printf "%.1f MB\n", $1}'
+    | awk '{printf "%.1f Mb\n", $1}'
 }
 ROH_TOTAL=$(mb total_mb)
 ROH_LARGEST=$(mb largest_mb)
