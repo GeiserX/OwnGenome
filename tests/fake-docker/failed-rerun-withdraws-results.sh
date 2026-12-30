@@ -172,18 +172,22 @@ if ! is_table old1 || ! is_table x_y old1 x_y; then fail "step 39 moved the tabl
 # The table and the report of one name are of two couples, or the table's rows are:
 # everything stays, because that name holds back the copies of both.
 left old1_x y; mv "${G}/fam/couple_old1_x_y.md" "${CASE_WORK}/two.md"
-for case in two-files two-rows half-row; do
+for case in two-files two-rows half-row cut-heading no-columns; do
   copy old1_x old1_x y; copy y y old1_x
   case $case in
     two-files) cp "${CASE_WORK}/two.md" "${G}/fam/couple_old1_x_y.md"; couple_of old1 x_y ;;
     two-rows) couple_of old1_x y; couple_of old1 x_y | tail -n 1 ;;
     half-row) couple_of old1_x '' ;;
+    # One file is of another couple, and the one that is of these two is damaged.
+    cut-heading) echo '# Couple carrier' > "${G}/fam/couple_old1_x_y.md"; couple_of old1 x_y ;;
+    no-columns) left old1 x_y; couple_of old1_x y | cut -f 1 ;;
   esac > "${G}/fam/couple_old1_x_y.tsv"
   cp "${G}/fam/couple_old1_x_y.tsv" "${CASE_WORK}/before.tsv"
+  cp "${G}/fam/couple_old1_x_y.md" "${CASE_WORK}/before.md" 2>/dev/null || : > "${CASE_WORK}/before.md"
   run_expect 1 "couple-of-${case}" "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
   output_has "couple-of-${case}" 'cannot tell whose couple screen couple_old1_x_y is, so it moved nothing'
   cmp -s "${G}/fam/couple_old1_x_y.tsv" "${CASE_WORK}/before.tsv" || fail "${case}: step 39 moved the table of the family's folder"
-  [ "$case" != two-files ] || [ -e "${G}/fam/couple_old1_x_y.md" ] || fail "${case}: step 39 moved the report"
+  [ ! -s "${CASE_WORK}/before.md" ] || cmp -s "${G}/fam/couple_old1_x_y.md" "${CASE_WORK}/before.md" || fail "${case}: step 39 moved the report"
   if ! is_table old1_x old1_x y || ! is_table y y old1_x; then fail "${case}: step 39 moved a copy"; fi
   rm -f "${G}"/fam/couple_old1_x_y.*
 done
@@ -191,6 +195,11 @@ done
 cp "${CASE_WORK}/two.md" "${G}/fam/couple_old1_x_y.md"; couple_of old1_x y > "${G}/fam/couple_old1_x_y.tsv"
 run_expect 0 couple-of-one-pair "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
 gone "step 39 with both files of one couple" "${G}/fam/couple_old1_x_y.tsv" "${G}/old1_x/couple/old1_x_couple_carrier.tsv" "${G}/y/couple/y_couple_carrier.tsv"
+# A table without a row is no damage: the heading says whose both files are.
+cp "${CASE_WORK}/two.md" "${G}/fam/couple_old1_x_y.md"; couple_of > "${G}/fam/couple_old1_x_y.tsv"
+copy old1_x old1_x y; copy y
+run_expect 0 couple-of-no-row "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+gone "step 39 with a table without a row" "${G}/fam/couple_old1_x_y.tsv" "${G}/old1_x/couple/old1_x_couple_carrier.tsv" "${G}/y/couple/y_couple_carrier.tsv"
 # The same couple in another family's folder, with a newer table.
 left old1 old2; copy old1 old1 old2; mkdir -p "${G}/fam2"; couple_of old1 old2 > "${G}/fam2/couple_old1_old2.tsv"
 run_expect 0 couple-of-two-families "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"

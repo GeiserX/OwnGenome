@@ -734,6 +734,14 @@ fn a_file_name_with_two_readings_shows_only_the_couple_it_is_of() {
         (Some(empty.into()), Some(heading("A_B", "C")), Some(gone)),
         (None, Some(heading("A", "B_C")), Some(now)),
         (None, Some(heading("A_B", "C")), Some(gone)),
+        (
+            Some(table("B_C", "A")),
+            Some(heading("A", "B_C")),
+            Some(now),
+        ),
+        // The two files are of two couples.
+        (Some(table("A", "B_C")), Some(heading("A_B", "C")), None),
+        (Some(table("A_B", "C")), Some(heading("A", "B_C")), None),
         // Nothing says it.
         (Some(empty.into()), None, None),
         (Some("x".into()), None, None),
@@ -755,14 +763,12 @@ fn a_file_name_with_two_readings_shows_only_the_couple_it_is_of() {
             assert_eq!(g.couple(a, Some(b)), left, "{i}: {a} {b}");
         }
         assert_eq!(g.couple("A", Some("B_C")), None, "{i}: the couple of now");
-        let f = if d.join("couple_A_B_C.tsv").exists() {
-            "couple_A_B_C.tsv"
-        } else {
-            "couple_A_B_C.md"
-        };
-        let said = couple_of_file(&d, f);
         let want = of.map(|(a, b)| (a.to_owned(), b.to_owned()));
-        assert_eq!(said, want, "{i}: {f}");
+        for f in ["couple_A_B_C.tsv", "couple_A_B_C.md"] {
+            if d.join(f).exists() {
+                assert_eq!(couple_of_file(&d, f), want, "{i}: {f}");
+            }
+        }
     }
 }
 
