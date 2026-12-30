@@ -12,6 +12,9 @@ has() {
 }
 has "control: the BAM input" "indexed BAM"
 has "control: the FASTQ input" "gzipped FASTQs"
+for word in INPUT=cram '_sorted.cram[.crai]' '_sorted.bam[.bai]' CRAM_REF CRAM_REFGET REALIGN_TRIM --cram_ref --cram_refget --realign_trim; do
+  has "alignment input: $word" "$word"
+done
 has "ORA input named" "fastq/*.ora"
 has "ORA input: the step that converts it" "01-ora-to-fastq.sh"
 if grep -qF 'fastq/*.ora' "${REPO}/rust/crates/og-setup/src/check.rs"; then

@@ -18,8 +18,8 @@ fn require(ok: bool, message: &str) -> io::Result<()> {
 
 #[derive(Default)]
 pub struct Group {
-    id: String,
     original: String,
+    /// The fields of its `@RG` line after the ID.
     rg: String,
     pub library: usize,
     pub primary: u64,
@@ -46,8 +46,7 @@ pub fn groups(header: &str, sample: &str) -> io::Result<Vec<Group>> {
             require(fields.insert(k, v).is_none(), "duplicate RG field")?;
         }
         let original = fields.get("ID").copied().unwrap_or_default();
-        let id = format!("g{:02}", result.len());
-        let mut rg = format!("@RG\\tID:{id}\\tSM:{sample}");
+        let mut rg = format!("SM:{sample}");
         for key in ["ID", "LB", "PU", "PL"] {
             if let Some(v) = fields.get(key) {
                 let allow_spaces = matches!(key, "LB" | "PU");
@@ -67,7 +66,6 @@ pub fn groups(header: &str, sample: &str) -> io::Result<Vec<Group>> {
         let next = libraries.len();
         let library = *libraries.entry(fields.get("LB").copied()).or_insert(next);
         result.push(Group {
-            id,
             original: original.into(),
             rg,
             library,
@@ -76,12 +74,15 @@ pub fn groups(header: &str, sample: &str) -> io::Result<Vec<Group>> {
     }
     if result.is_empty() {
         result.push(Group {
-            id: "g00".into(),
-            rg: format!("@RG\\tID:g00\\tSM:{sample}"),
+            rg: format!("SM:{sample}"),
             ..Group::default()
         });
     }
     Ok(result)
+}
+
+fn name(index: usize) -> String {
+    format!("g{index:02}")
 }
 
 fn fastq(dir: &Path) -> Command {
@@ -279,8 +280,8 @@ pub fn route(
         open: VecDeque::new(),
         paths: Vec::new(),
     };
-    for g in &groups {
-        let dir = root.join(&g.id);
+    for i in 0..groups.len() {
+        let dir = root.join(name(i));
         fs::create_dir(&dir)?;
         if groups.len() > 1 {
             let path = dir.join("spill.sam");
@@ -301,6 +302,12 @@ pub fn route(
     } else {
         inspect(input, &mut groups, |i, line| partitions.append(i, line))
     };
+    let checked = checked.and_then(|_| {
+        require(
+            groups.iter().any(|g| g.primary > g.failed),
+            "no read group has retained pairs",
+        )
+    });
     if let Err(e) = checked {
         let p: u64 = groups.iter().map(|g| g.primary).sum();
         let q: u64 = groups.iter().map(|g| g.failed).sum();
@@ -311,9 +318,31 @@ pub fn route(
     for (_, mut writer) in partitions.open {
         writer.flush()?;
     }
-    for g in &groups {
-        let dir = root.join(&g.id);
-        if groups.len() > 1 {
+    // A group without retained pairs has nothing to align. The reads that failed QC
+    // in it are counted with the first group that is kept, so the totals downstream
+    // still are those of the source. The kept groups are numbered without a gap.
+    let split = groups.len() > 1;
+    let mut kept = Vec::new();
+    let (mut primary, mut failed) = (0, 0);
+    for (i, g) in groups.into_iter().enumerate() {
+        let from = root.join(name(i));
+        if g.primary == g.failed {
+            primary += g.primary;
+            failed += g.failed;
+            fs::remove_dir_all(from)?;
+            continue;
+        }
+        if i != kept.len() {
+            fs::rename(from, root.join(name(kept.len())))?;
+        }
+        kept.push(g);
+    }
+    kept[0].primary += primary;
+    kept[0].failed += failed;
+    for (i, g) in kept.iter().enumerate() {
+        let id = name(i);
+        let dir = root.join(&id);
+        if split {
             let path = dir.join("spill.sam");
             require(
                 crate::child::status_with_stdin(&mut fastq(&dir), File::open(&path)?.into())?
@@ -333,8 +362,7 @@ pub fn route(
         }
         write!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{singleton}\t{other}",
-            g.id,
+            "{id}\t{}\t@RG\\tID:{id}\\t{}\t{}\t{}\t{}\t{}\t{singleton}\t{other}",
             g.library,
             g.rg,
             format_args!("{}:{}", g.original.len(), g.original),
@@ -345,8 +373,7 @@ pub fn route(
         for mate in ["R1.fq.gz", "R2.fq.gz"] {
             write!(
                 out,
-                "\t{}/{mate}\t{}",
-                g.id,
+                "\t{id}/{mate}\t{}",
                 digest(Kind::Sha256, &dir.join(mate))?
             )?;
         }

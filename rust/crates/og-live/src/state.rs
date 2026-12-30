@@ -941,6 +941,9 @@ impl Live {
         {
             pt = None; // an earlier run's table
         }
+        if let Some(all) = pt.as_mut() {
+            og_runlog::state::check_alignment_route(&pt_path, all);
+        }
         let events_path = self.store.path(name);
         let inp = Inputs {
             status: status.as_ref(),

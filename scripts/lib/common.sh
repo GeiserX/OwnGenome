@@ -533,11 +533,59 @@ hits_of_other_calls() {
   return 1
 }
 
-# bam_sample BAM: the sample names (SM) of its read groups, joined with commas, or
-# '-'. Read from the header without a container.
+# bam_sample ALIGNMENT: the sample names (SM) of its @RG header records, joined
+# with commas, or '-' when none are present or header extraction fails.
+# Reads BAM headers directly with gzip and CRAM headers with samtools in a container.
 bam_sample() (
   set +o pipefail
-  s=$(gzip -cd "$1" 2>/dev/null | head -c 4194304 | LC_ALL=C grep -ao '@RG'$'\t''.*' | tr '\t' '\n' | sed -n 's/^SM://p' | LC_ALL=C sort -u | paste -sd, -)
+  set +e
+  local tmp="" s="" prefix_len=0 magic="" b0 b1 b2 b3 l_text=0 got=0
+  parse_rg_sm() {
+    LC_ALL=C awk -F'\t' '
+      substr($0, 1, 1) != "@" { exit }
+      $1 == "@RG" {
+        for (i = 2; i <= NF; i++) {
+          if (substr($i, 1, 3) == "SM:") {
+            v = substr($i, 4)
+            sub(/\r$/, "", v)
+            if (v != "") print v
+          }
+        }
+      }
+    '
+  }
+  tmp=$(mktemp) || { printf '%s' "-"; return 0; }
+  trap 'rm -f -- "$tmp"' EXIT
+  if [[ $1 == *.cram ]]; then
+    if run_in -v "$(cd "$(dirname -- "$1")" && pwd -P)/${1##*/}:/source/input.cram:ro" "$SAMTOOLS_IMAGE" samtools view -H /source/input.cram > "$tmp" 2>/dev/null; then
+      s=$(parse_rg_sm < "$tmp" | LC_ALL=C sort -u | paste -sd, -)
+    fi
+  else
+    gzip -cd "$1" 2>/dev/null | head -c 8 > "$tmp"
+    prefix_len=$(wc -c < "$tmp" | tr -d ' ')
+    if [ "$prefix_len" -ge 4 ]; then
+      magic=$(head -c 4 "$tmp" | od -An -tx1 | tr -d ' \n')
+    fi
+    if [ "$magic" = 42414d01 ] && [ "$prefix_len" -eq 8 ]; then
+      if read -r b0 b1 b2 b3 < <(dd bs=1 skip=4 count=4 if="$tmp" 2>/dev/null | od -An -tu1) && [ -n "${b3:-}" ]; then
+        l_text=$(( b0 + b1 * 256 + b2 * 65536 + b3 * 16777216 ))
+        if [ "$l_text" -gt 0 ]; then
+          # Real binary BAM: extract exact l_text bytes after the 8-byte prefix without reading alignments.
+          # Checking got == l_text works identically when SIGPIPE is ignored and rejects truncated headers.
+          gzip -cd "$1" 2>/dev/null | { dd bs=1 count=8 of=/dev/null 2>/dev/null && head -c "$l_text"; } > "$tmp"
+          got=$(wc -c < "$tmp" | tr -d ' ')
+          if [ "$got" -eq "$l_text" ]; then
+            s=$(tr -d '\000' < "$tmp" | parse_rg_sm | LC_ALL=C sort -u | paste -sd, -)
+          fi
+        fi
+      fi
+    else
+      # Non-BAM gzipped SAM text header: require complete gzip decompression (exit 0).
+      if gzip -cd "$1" 2>/dev/null > "$tmp"; then
+        s=$(parse_rg_sm < "$tmp" | LC_ALL=C sort -u | paste -sd, -)
+      fi
+    fi
+  fi
   printf '%s' "${s:--}"
 )
 

@@ -169,6 +169,45 @@ fn state_json_gives_a_skipped_steps_reason_in_fixed_words() {
     );
 }
 
+/// The page reads the recorded alignment route as `og run state` does.
+#[test]
+fn state_json_checks_the_recorded_alignment_route() {
+    let w = Work::new("route");
+    make_root(&w);
+    let d = w.root().join("DEMO-ROUTE");
+    let now = state::now() as i64;
+    write(
+        &d.join("logs/run_status.tsv"),
+        &format!("meta\tstarted_epoch\t{now}\nstep\t02\tplanned\n"),
+    );
+    let mut table = "process\tsucceeded\tcached\tfailed\tignored\tunfinished\n".to_owned();
+    let catalogue = og_runlog::steps::read_steps(&repo().join("assets/steps.tsv")).unwrap();
+    for p in &catalogue.iter().find(|x| x.step == "02").unwrap().processes {
+        table += &format!("{p}\t{}\t0\t0\t0\t0\n", u8::from(p == "ALIGNMENT_PRECHECK"));
+    }
+    write(&d.join("nextflow/process_status.tsv"), &table);
+    write(
+        &d.join("nextflow/process_input.tsv"),
+        "sample\tinput\tgvcf\nDEMO-ROUTE\tbam\tno\n",
+    );
+    let srv = start(config(&w));
+    for (route, want) in [("bam", "done"), ("pending", "not finished")] {
+        write(
+            &d.join("nextflow/alignment-route.tsv"),
+            &format!(
+                "run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups\n\
+                 run\tDEMO-ROUTE\t{route}\t-\t-\t-\t-\t-\t-\t0\n"
+            ),
+        );
+        let v = get(srv.port(), "/runs/DEMO-ROUTE/state.json").json();
+        let steps = steps_of(&v);
+        assert!(
+            steps.contains(&("02".to_owned(), want.to_owned())),
+            "{route}: {steps:?}"
+        );
+    }
+}
+
 #[test]
 fn a_run_is_finished_while_pgp_run_finished_is_its_newest_message() {
     let w = Work::new("finished");

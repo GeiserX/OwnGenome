@@ -88,7 +88,7 @@ calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
 run_expect 2 missing_bam env INPUT=bam "${SCRIPTS}/run-all.sh" s2 female
 grep -qF "${GENOME_DIR}/s2/aligned/s2_sorted.bam" "${CASE_WORK}/missing_bam.out" || fail "missing BAM was not named"
 run_expect 2 invalid env INPUT=other "${launcher[@]}"
-output_has invalid 'INPUT must be auto, fastq, bam, or vcf'
+output_has invalid 'INPUT must be auto, fastq, bam, cram or vcf'
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$calls" ] || fail "Nextflow ran for an invalid or missing input"
 
 if grep -niE 'does not read a gVCF beside it|gVCF.*never (reads?|read)' "${REPO_ROOT}/docs/getting-started.md"; then
@@ -116,6 +116,12 @@ expect_sheet "${header},gvcf,gvcf_index" "${sample},,,${bam},${bam}.bai,${vcf},$
 cat > "${CASE_WORK}/validation-hook" <<'HOOK'
 #!/usr/bin/env bash
 case "$*" in
+  *"/pgp/input-validation.sh classify "*)
+    case "${BAM_CHR1_LENGTH:-248956422}" in
+      249250621) printf 'recover\tFirst difference: sequence 1 is chr1 (249250621 bp) in the BAM and chr1 (248956422 bp) in the reference.\n' ;;
+      248956422) echo match ;;
+      *) exit 2 ;;
+    esac ;;
   *"samtools view -H "*)
     printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:%s\n@RG\tID:fixture\tSM:s1\n' "${BAM_CHR1_LENGTH:-248956422}" ;;
   *"bcftools view -h "*)
@@ -125,7 +131,7 @@ case "$*" in
 esac
 HOOK
 chmod +x "${CASE_WORK}/validation-hook"
-validate=(env -u SKIP_VALIDATION "FAKE_DOCKER_RUN_HOOK=${CASE_WORK}/validation-hook")
+validate=(env -u SKIP_VALIDATION FAKE_CLASSIFY=hook "FAKE_DOCKER_RUN_HOOK=${CASE_WORK}/validation-hook")
 calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
 run_expect 0 fastq_wrong_build_bam "${validate[@]}" INPUT=fastq BAM_CHR1_LENGTH=249250621 "${launcher[@]}"
 expect_sheet "$header" "${sample},${r1},${r2},,,,,female"
@@ -142,14 +148,20 @@ output_has bam_wrong_build_vcf 'INPUT=bam: the existing VCF is not read, so it i
 
 calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
 published
+before=$(shasum -a 256 "$sheet" "$bam" "$bam.bai" "$vcf" "$vcf.tbi" "$gvcf" "$gvcf.tbi")
 run_expect 1 auto_wrong_build_bam "${validate[@]}" BAM_CHR1_LENGTH=249250621 "${launcher[@]}"
-output_has auto_wrong_build_bam '\[FAIL\].*BAM genome build: GRCh37/hg19'
+output_has auto_wrong_build_bam '\[FAIL\].*The VCF belongs to another or unverified alignment'
+[ "$before" = "$(shasum -a 256 "$sheet" "$bam" "$bam.bai" "$vcf" "$vcf.tbi" "$gvcf" "$gvcf.tbi")" ] || fail "auto modified the original inputs"
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$calls" ] || fail "Auto started Nextflow with a wrong-build BAM"
 
-# An explicit INPUT still checks the file it reads, and only skips the others.
+# A mismatch without companion calls can recover in an empty results folder.
+run_expect 0 bam_wrong_build_bam "${validate[@]}" INPUT=bam BAM_CHR1_LENGTH=249250621 FAKE_ALIGNMENT_ROUTE=miss \
+  "${launcher[@]}" --outdir "$CASE_WORK/empty"
+output_has bam_wrong_build_bam '\[WARN\].*automatic realignment'
+expect_sheet "$header" "${sample},,,${bam},${bam}.bai,,,female"
+[ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$((calls + 1))" ] || fail "explicit BAM launch count"
+grep -qx $'step\t02\tok' "$root/logs/run_status.tsv" || fail "missing recovery status"
 calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
-run_expect 1 bam_wrong_build_bam "${validate[@]}" INPUT=bam BAM_CHR1_LENGTH=249250621 "${launcher[@]}"
-output_has bam_wrong_build_bam '\[FAIL\].*BAM genome build: GRCh37/hg19'
 run_expect 1 vcf_nochr_vcf "${validate[@]}" INPUT=vcf VCF_CHR1=1 VCF_CHR1_LENGTH=249250621 "${launcher[@]}"
 output_has vcf_nochr_vcf '\[WARN\].*VCF uses chromosome aliases'
 output_has vcf_nochr_vcf '\[FAIL\].*VCF genome build: GRCh37/hg19'
