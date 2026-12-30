@@ -311,7 +311,6 @@ scripts/lib/common.sh	trimmed_mates_check	presence-skip	if [ ! -f "$r1" ] || [ !
 scripts/lib/common.sh	trimmed_reads_current	input-stamp	now=$(input_stamp "${d}/fastq/${s}_R1.fastq.gz" "${d}/fastq/${s}_R2.fastq.gz") || return 1
 scripts/lib/family-check.sh	move_family_results	contract-read:39	f="${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv" column='^partner_[ab]$'
 scripts/lib/family-check.sh	move_family_results	contract-read:48	f="${GENOME_DIR}/${s}/exomiser/${s}_exomiser.ped" column=
-scripts/lib/input-validation.sh	check_alignment	ot	if [ -n "$dict" ] && ! [ "$dict" -ot "$reference" ]; then
 scripts/lib/input-validation.sh	own_names	index-guard	if [ -e "$input.tbi" ] || [ -e "$input.csi" ]; then fail "could not index the private copy of $input"; fi
 scripts/lib/kept-result.sh	_kept_mtime	mtime-read	_kept_mtime() { stat -L -c '%Y' "$1" 2>/dev/null || stat -L -f '%m' "$1"; }
 scripts/lib/kept-result.sh	_kept_remake	contract-read:08	[ ! -s "${dir}/hla_optitype/${SAMPLE}_optitype_result.tsv" ] || set+="HLA_QC=true "
