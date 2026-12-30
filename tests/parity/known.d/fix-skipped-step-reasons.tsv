@@ -1,0 +1,10 @@
+# Intentional expectations after a skipped step gives its reason in fixed words.
+report-render	all-nf	all-nf.html	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+report-render	all-nf	all-nf.txt	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+report-render	c-nf	c-nf.html	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+report-render	c-nf	c-nf.txt	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+report-render	stale	stale.html	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+report-render	stale	stale.txt	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+summary-collect	all-nf	all-nf.json	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+summary-collect	c-nf	nf.json	a skipped opt-in step gives its reason in fixed words: opt-in, not selected
+summary-collect	stale	stale.json	a skipped opt-in step gives its reason in fixed words: opt-in, not selected

@@ -565,6 +565,29 @@ const LONG_READ_SKIPS: [(&str, &str); 2] = [
 /// The start of the line that says a step skipped a long-read BAM.
 const LONG_READS: &str = "not run: long reads";
 
+/// What the two steps write after the platforms.
+const LONG_READ_REASONS: [&str; 2] = [
+    "ExpansionHunter sizes repeats from short reads",
+    "TelomereHunter measures telomere content on short reads",
+];
+
+/// The line of a step that skipped a long-read BAM, when all of it is what the
+/// step writes about the long-read platforms; else only its start. The
+/// platform is text from the BAM's header.
+fn long_read_note(line: &str) -> &str {
+    let known = line
+        .strip_prefix(LONG_READS)
+        .and_then(|l| l.strip_prefix(" ("))
+        .and_then(|l| l.split_once("); "))
+        .is_some_and(|(platforms, why)| {
+            platforms
+                .split(", ")
+                .all(|p| matches!(p, "PL:PACBIO" | "PL:ONT"))
+                && LONG_READ_REASONS.contains(&why)
+        });
+    if known { line } else { LONG_READS }
+}
+
 /// ExpansionHunter and TelomereHunter measure short reads, so steps 09 and
 /// 10 skip a BAM whose read groups say PL:PACBIO or PL:ONT and write why
 /// ([`LONG_READ_SKIPS`]). A section with no file and that line gets the
@@ -613,7 +636,7 @@ fn long_read_skips(
             continue;
         };
         sec.state = State::Missing;
-        sec.note = Some(line.to_owned());
+        sec.note = Some(long_read_note(line).to_owned());
         if let Some(keys) = selected.as_deref_mut() {
             keys.retain(|k| *k != sec.spec.key);
         }
@@ -652,36 +675,21 @@ fn not_run(sections: &[Section], selected: &[&str], run: Option<&RunStatus>) -> 
         .collect()
 }
 
-/// How a skipped step reads in the list: "skipped", with a known kind of
-/// reason after it. `None` when the last run did not skip `step`. The reasons
-/// are a fixed list: one of no known kind reads "skipped" alone.
-fn skipped(run: Option<&RunStatus>, step: &str) -> Option<&'static str> {
-    let state = run?.steps.get(step)?.strip_prefix("skipped")?;
-    let why = state.trim_start().trim_start_matches('(');
-    let why = why.strip_suffix(')').unwrap_or(why);
-    let kind = |k: &str| {
-        why.strip_prefix(k)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', ',', ' ']))
-    };
-    Some(if kind("no BAM") {
-        "skipped: no BAM"
-    } else if kind("no gVCF") {
-        "skipped: no gVCF"
-    } else if kind("data not installed") {
-        "skipped: data not installed"
-    } else if kind("not run: exome") {
-        "skipped: not run on an exome"
-    } else if kind("not in TOOLS") {
-        "skipped: not in TOOLS"
-    } else if kind("opt-in") {
-        "skipped: opt-in, not selected"
-    } else if kind("genotyping array VCF") {
-        "skipped: genotyping array VCF"
-    } else if kind("waiting") {
-        "skipped: waiting for another person's results"
-    } else {
-        "skipped"
-    })
+/// How a skipped step reads in the list: "skipped", with its reason after it
+/// ([`og_runlog::files::shown_result`]). `None` when the last run did not
+/// skip `step`.
+fn skipped(run: Option<&RunStatus>, step: &str) -> Option<String> {
+    let result = og_runlog::files::shown_result(run?.steps.get(step)?);
+    let why = result.strip_prefix("skipped")?;
+    Some(
+        match why.strip_prefix(" (").and_then(|w| w.strip_suffix(')')) {
+            Some(why) => format!(
+                "skipped: {}",
+                why.strip_suffix(", old result kept").unwrap_or(why)
+            ),
+            None => "skipped".to_owned(),
+        },
+    )
 }
 
 /// What no step assessed for this sample; `array` when the sample VCF is a

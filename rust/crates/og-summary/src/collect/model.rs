@@ -259,7 +259,8 @@ pub struct RunStatus {
     pub started_epoch: Option<f64>,
     pub started_utc: Option<String>,
     pub declared_sex: Option<String>,
-    /// Each step's result word (`ok`, `skipped ...`, `failed (exit 1)`).
+    /// Each step's result (`ok`, `skipped (no BAM)`, `failed (exit 1)`), as
+    /// [`og_runlog::files::shown_result`] says it.
     pub steps: HashMap<String, String>,
 }
 
@@ -295,7 +296,8 @@ impl RunStatus {
                 ("meta", "started_utc") => st.started_utc = Some(c[2].to_owned()),
                 ("meta", "declared_sex") => st.declared_sex = Some(c[2].to_owned()),
                 ("step", step) => {
-                    st.steps.insert(step.to_owned(), c[2].to_owned());
+                    st.steps
+                        .insert(step.to_owned(), og_runlog::files::shown_result(c[2]));
                 }
                 _ => {}
             }

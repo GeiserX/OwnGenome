@@ -2704,11 +2704,91 @@ fn a_skipped_steps_reason_is_one_of_a_few_fixed_sentences() {
             "HLA typing (T1K) (skipped: no BAM)",
             "Coverage (mosdepth) (skipped: data not installed)",
             "(skipped: no gVCF)",
-            "Polygenic risk scores (skipped: waiting for another person",
+            "Polygenic risk scores (skipped: waiting for results from the family)",
             "Blood groups (predicted) (skipped)",
         ] {
             assert!(x.contains(word), "{word}: {x}");
         }
+        assert!(!x.to_lowercase().contains("planted-"), "{x}");
+    }
+}
+
+/// The note on a result of an earlier run and the note on what the ACMG card
+/// could not read give a skipped step's reason from the same fixed list.
+#[test]
+fn a_skipped_step_beside_an_old_result_gives_its_reason_from_the_fixed_list() {
+    use og_summary::collect::{Group, Input, post};
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("og-mcp-privacy-skip-notes-in");
+    let _ = std::fs::remove_dir_all(&dir);
+    let put = |rel: &str, text: &str, old: bool| {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        if old {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_546_300_800);
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(at).unwrap();
+        }
+    };
+    put(
+        "coverage/S1.mosdepth.summary.txt",
+        "chrom\tlength\tbases\tmean\tmin\tmax\ntotal\t1000000\t3000000\t3.00\t0\t90\n",
+        true,
+    );
+    put(
+        "couple/S1_couple_carrier.tsv",
+        "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n\
+         GJB2\tAR\tACMG\tGJB2 disease\tone_partner\tnone shared\tS1\ta-only\tB\t.\tx\n",
+        true,
+    );
+    put(
+        "clinvar/S1_clinvar_hits.vcf",
+        "##fileformat=VCFv4.2\n##PGP_CALL_FLOOR=GQ=20,DP=8\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n\
+         chr13\t32340300\t1\tC\tT\t.\tPASS\tGENEINFO=BRCA2:675;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT:GQ:DP:AD\t0/1:60:35:17,18\n",
+        false,
+    );
+    put(
+        "logs/run_status.tsv",
+        "meta\tstarted_epoch\t1577836800\nstep\t06\tok\n\
+         step\t16b\tskipped (data not installed: /srv/planted-folder/panel.bed)\n\
+         step\t23\tskipped (needs VEP, data not installed: /srv/planted-folder/info.txt)\n\
+         step\t39\tskipped (waiting: Planted-Partner has no ClinVar hits yet)\n",
+        false,
+    );
+    let collected = post::collect(&Input {
+        sample: "S1".into(),
+        sample_dir: dir.display().to_string(),
+        declared_sex: None,
+        assets: repo().join("assets").display().to_string(),
+        group: Group::All,
+        tables: repo().join("bin").display().to_string(),
+    })
+    .unwrap();
+    let text = pycompat::json::dumps(&collected, &pycompat::json::Dump::default()).unwrap();
+    let rendered = og_render::model::Summary::parse(&text).unwrap();
+    let g = genome("skip-notes", &serde_json::from_str(&text).unwrap(), SHOWN);
+    let reports = [
+        text,
+        og_render::text::report(&rendered).unwrap(),
+        og_render::html::report(&rendered).unwrap(),
+    ];
+    for x in &reports {
+        for word in [
+            "step 16b was skipped (data not installed)",
+            "step 23 (clinical filter) was skipped (needs VEP)",
+            "step 39 was skipped (waiting for results from the family)",
+        ] {
+            assert!(x.contains(word), "{word}: {x}");
+        }
+    }
+    let summary: Value = serde_json::from_str(&reports[0]).unwrap();
+    let couple = &summary["sections"]["couple"];
+    assert_eq!(couple["state"], "stale", "{couple}");
+    let note = couple["note"].as_str().unwrap();
+    assert!(note.contains("step 39 was skipped (waiting for"), "{note}");
+    let answer = call(&server(&g, &[]), "og_findings", json!({})).0;
+    for x in reports.iter().chain([&answer]) {
         assert!(!x.to_lowercase().contains("planted-"), "{x}");
     }
 }

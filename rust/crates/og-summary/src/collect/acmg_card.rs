@@ -24,7 +24,7 @@ use pycompat::json::Value;
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoHighImpact {
     /// The run status gives step 23's result (`failed (exit 1)`,
-    /// `skipped (needs VEP, ...)`, or `ok` with no clinical VCF left).
+    /// `skipped (needs VEP)`, or `ok` with no clinical VCF left).
     Step23(String),
     /// No run status names step 23 (a Nextflow report, a folder without
     /// `logs/run_status.tsv`).
