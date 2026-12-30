@@ -2,9 +2,10 @@
 //! report ends each row with a Viewer cell that opens the row's position,
 //! with the viewer note under the table. Moved from check 5 of
 //! tests/test_viewer.py, which went with the Python report and live server.
-//! Each card also says the links work only on the computer that holds the
-//! run, while the viewer runs: on main a link from a copied report just
-//! failed with a connection error.
+//! Each card also says that the links go to 127.0.0.1:8765 on the computer
+//! where the report is open, and work only while the viewer answers there
+//! (started there, or forwarded over ssh). Without the viewer, a link just
+//! fails with a connection error.
 //! A control strips the links from the same page: the check must then name
 //! every table, so it can fail.
 
@@ -251,6 +252,8 @@ fn every_findings_table_ends_each_row_with_a_viewer_link() {
                 .trim_end_matches('/')
         )
     );
+    // docs/viewer.md: a copy of the report on another computer can connect.
+    assert!(VIEWER_OFFLINE.contains("forward the port over ssh"));
 }
 
 #[test]
