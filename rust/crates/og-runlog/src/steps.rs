@@ -183,6 +183,18 @@ mod tests {
                 "ALIGN_MINIMAP2",
                 "CRAM_TO_BAM",
                 "ALIGNMENT_PRECHECK",
+                "PRIVATE_BAI",
+                "PROBE_CRAM_REF",
+                "FETCH_CRAM_REF",
+                "RECOVER_READS",
+                "REALIGN_INDEX",
+                "BWA_REALIGN_INDEX",
+                "REALIGN_FASTP",
+                "BWA_REALIGN_SAM",
+                "REALIGN_RG",
+                "FINALIZE_REALIGN",
+                "VERIFY_REALIGN",
+                "PUBLISH_REALIGN",
             ]
         );
         assert_eq!(s02.upstream, ["01b"]);
