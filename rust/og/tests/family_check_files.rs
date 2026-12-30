@@ -1343,8 +1343,41 @@ fn an_older_report_beside_a_summary_without_the_partner_stays_closed() {
         for p in &pages {
             assert!(site.get(p).contains(COUPLE), "{published} {p}: it passed");
         }
+        // The summary is saved again at this time, beside the same reports. A
+        // has passed in a family of their own, so its note is another one now.
+        // It still does not name the partner.
+        family_of_two(&root.join("famazul"), [A, K], "ok");
+        let again = work.join("again");
+        fs::create_dir(&again).unwrap();
+        for f in ["report.html", "report.txt", "search_index.json"] {
+            let f = format!("{A}_{f}");
+            fs::copy(dir.join(&f), again.join(&f)).unwrap();
+        }
+        let (old, json) = (new.join("summary.json"), again.join("summary.json"));
+        let elsewhere = work.join("elsewhere.html");
+        let args = ["report", "render", "--summary", path(&old), "--sample-dir"];
+        let more = [path(&dir), "--json", path(&json), "-o", path(&elsewhere)];
+        og(&[&args[..], &more].concat());
+        let saved = fs::read_to_string(&json).unwrap();
+        assert!(saved.contains(PASSED) && !saved.contains(REFUSED));
+        assert!(!saved.contains(B) && !saved.contains(COUPLE));
+        if published {
+            assert_eq!(save(&again), Some(0), "nobody is held");
+        } else {
+            put(dir.join("summary.json"), &saved);
+        }
+        for p in &pages {
+            assert!(site.get(p).contains(COUPLE), "{published} {p}: control");
+        }
         family_of_two(&other, [B, C], "mismatch");
-        assert!(site.get(&pages[0]).contains(CLOSED), "{published}");
+        for p in &pages {
+            let text = site.get(p);
+            assert!(text.contains(CLOSED), "{published} {p}: {text}");
+        }
+        assert!(site.get(&txt).contains(TEXT_CLOSED), "{published}");
+        if published {
+            assert_eq!(save(&again), Some(3), "nor such a mix");
+        }
         // A page that was made without the couple.
         if published {
             assert_eq!(save(&new), Some(0));

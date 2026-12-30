@@ -121,7 +121,7 @@ fn readings(pair: &str) -> Vec<(String, String)> {
 /// `dir`. The table's rows say it, or the report's heading; a table without a
 /// row is of the report beside it. The name alone counts only when nothing
 /// says it and it reads in one way. `None` when nothing says it, or not of
-/// one couple of that name.
+/// one couple of that name, or when the two files say it of different ones.
 pub fn couple_of_file(dir: &Path, name: &str) -> Option<(String, String)> {
     couple_of(name, |f| fs::read(dir.join(f)).ok())
 }
@@ -145,24 +145,28 @@ pub fn couple_of(name: &str, read: impl Fn(&str) -> Option<Vec<u8>>) -> Option<(
             .split_once(" and ")?;
         Some(BTreeSet::from([(a.to_owned(), b.to_owned())]))
     };
-    let rows = if table {
-        text(".tsv").and_then(|t| table_couples(&t))
-    } else {
-        Some(BTreeSet::new())
-    };
-    let said = match rows {
-        Some(rows) if rows.is_empty() => heading(),
-        rows => rows,
-    };
     let mut ways = readings(pair);
+    // One table is of one couple.
+    let of = |said: &BTreeSet<(String, String)>| {
+        let (a, b) = said.first().filter(|_| said.len() == 1)?;
+        let mut ways = ways.iter();
+        ways.find(|(x, y)| (x, y) == (a, b) || (x, y) == (b, a))
+            .cloned()
+    };
+    let (rows, heading) = (text(".tsv").and_then(|t| table_couples(&t)), heading());
+    if let (Some(rows), Some(heading)) = (&rows, &heading)
+        && !rows.is_empty()
+        && of(rows) != of(heading)
+    {
+        return None;
+    }
+    let said = match rows {
+        Some(rows) if table && !rows.is_empty() => Some(rows),
+        None if table => None,
+        _ => heading,
+    };
     match said {
-        // One table is of one couple.
-        Some(said) => {
-            ways.retain(|(a, b)| {
-                said.contains(&(a.clone(), b.clone())) || said.contains(&(b.clone(), a.clone()))
-            });
-            if said.len() == 1 { ways.pop() } else { None }
-        }
+        Some(said) => of(&said),
         None if ways.len() == 1 => ways.pop(),
         None => None,
     }

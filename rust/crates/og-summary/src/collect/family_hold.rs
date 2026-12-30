@@ -151,12 +151,14 @@ pub fn held(gate: &Gate, dir: &Path, summary: &Value) -> Option<Why> {
 
 /// Why a couple that was taken out of `summary` before can be held still. The
 /// partner's name went with it, so it counts as held while anyone is. A
-/// report of before, which can show the couple, then stays closed.
+/// report of before, which can show the couple, then stays closed. That is so
+/// also for a summary that was saved after the check had passed, and says so.
 fn lost(gate: &Gate, summary: &Value) -> Option<Why> {
     let old = text(summary, &["sections", "couple", "note"])?;
     let partner = text(summary, &["sections", "couple", "data", "partner"]);
     let mut whys = [Why::Refused, Why::NotFinished, Why::Left].into_iter();
     whys.find(|why| old == note(*why, "couple"))
+        .or((old == PASSED).then_some(Why::NotFinished))
         .filter(|_| partner.is_none() && gate.holds_any())
 }
 
@@ -520,6 +522,10 @@ mod tests {
         assert_eq!(super::held(&gate(), dir, &v), None);
         hold_now(&d.0, &mut v);
         assert_eq!(text(&v, &["sections", "couple", "note"]), Some(PASSED));
+        // Saved like this, it still does not say who the partner was.
+        check(&d, "fam1", &["B", "C"], "mismatch");
+        assert_eq!(super::held(&gate(), dir, &v), Some(Why::NotFinished));
+        assert_eq!(super::held(&gate(), dir, &other), None);
     }
 
     /// The check changes after each look but the last.
