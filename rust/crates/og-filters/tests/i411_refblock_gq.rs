@@ -15,7 +15,7 @@
 //! read depth of 10 or more (MIN_DP for a block, else DP), the floor of the
 //! PRS and imputation sites. A GQ 25 block over 3 reads is left out.
 
-use og_filters::refblock::{MIN_DP, MIN_GQ, Outcome, RefblockError, run};
+use og_filters::refblock::{MIN_DP, MIN_GQ, Outcome, RefblockError, run, run_vcf};
 
 const HEADER: &str = "##fileformat=VCFv4.2\n\
 ##INFO=<ID=END,Number=1,Type=Integer,Description=\"End position\">\n\
@@ -610,4 +610,142 @@ fn a_stream_record_without_a_filter_column_is_an_error() {
             format!("<stdin>:{line}: a record with {columns} columns, not 8 or more")
         );
     }
+}
+
+fn fill_vcf(records: &str, stream: &str, min_gq: i128) -> Run {
+    let dir = std::env::temp_dir().join(format!(
+        "og-i411-refblock-vcf-{}-{}",
+        std::process::id(),
+        std::thread::current()
+            .name()
+            .unwrap_or("t")
+            .replace("::", "-")
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let positions = dir.join("positions.vcf");
+    let calls = dir.join("calls.vcf");
+    std::fs::write(&positions, POSITIONS).unwrap();
+    std::fs::write(&calls, format!("{HEADER}{records}")).unwrap();
+    let mut out = Vec::new();
+    let result = run_vcf(
+        positions.to_str().unwrap(),
+        calls.to_str().unwrap(),
+        min_gq,
+        format!("{HEADER}{stream}").as_bytes(),
+        &mut out,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    Run {
+        out: String::from_utf8(out).unwrap(),
+        outcome: result.1,
+    }
+}
+
+/// A failed symbolic deletion described solely by INFO/SVLEN (without INFO/END)
+/// suppresses overlapping 0/0 reference calls up to POS + |SVLEN| in both
+/// `--input-kind gvcf` and `--input-kind vcf` modes, while a deletion ending
+/// one base short leaves the downstream reference call intact.
+#[test]
+fn failed_svlen_deletion_without_end_suppresses_downstream_reference_in_both_modes() {
+    let pass_ref = format!(
+        "{RS4244285}	.	G	.	0	PASS	.	GT:GQ:DP	0/0:50:30
+"
+    );
+    let svlen_only = "chr10	94781858	.	N	<DEL>	0	LowQual	SVLEN=1	GT:GQ:DP	0/1:50:30
+";
+    let with_end = "chr10	94781858	.	N	<DEL>	0	LowQual	END=94781859;SVLEN=1	GT:GQ:DP	0/1:50:30
+";
+    let one_short = "chr10	94781857	.	N	<DEL>	0	LowQual	SVLEN=1	GT:GQ:DP	0/1:50:30
+";
+
+    for (mode, run_mode) in [
+        ("gvcf", fill as fn(&str, &str, i128) -> Run),
+        ("vcf", fill_vcf as fn(&str, &str, i128) -> Run),
+    ] {
+        for (tag, del) in [("svlen-only", svlen_only), ("with-end", with_end)] {
+            let records = format!("{del}{pass_ref}");
+            let r = run_mode(&records, &pass_ref, MIN_GQ);
+            assert_eq!(
+                at_rs4244285(&r.out),
+                None,
+                "{mode}/{tag}: failed deletion must suppress 0/0 at 94781859"
+            );
+            assert_eq!(r.outcome.held_references, 1, "{mode}/{tag}");
+        }
+        let short_records = format!("{one_short}{pass_ref}");
+        let r = run_mode(&short_records, &pass_ref, MIN_GQ);
+        assert!(
+            at_rs4244285(&r.out).is_some(),
+            "{mode}: deletion ending at 94781858 must not suppress 94781859"
+        );
+    }
+}
+
+/// For a rejected multiallelic record listing both a point ALT and a symbolic
+/// deletion (`ALT=A,<DEL>`, `SVLEN=.,100`), the whole rejected record's span is
+/// suppressed for both `0/1` and `0/2` in both input modes.
+#[test]
+fn failed_multiallelic_svlen_record_suppresses_whole_span_for_0_1_and_0_2() {
+    let pass_ref = format!(
+        "{RS4244285}	.	G	.	0	PASS	.	GT:GQ:DP	0/0:50:30
+"
+    );
+    for (mode, run_mode) in [
+        ("gvcf", fill as fn(&str, &str, i128) -> Run),
+        ("vcf", fill_vcf as fn(&str, &str, i128) -> Run),
+    ] {
+        for gt in ["0/1", "0/2"] {
+            let failed = format!(
+                "chr10	94781858	.	N	A,<DEL>	0	LowQual	SVLEN=.,100	GT:GQ:DP	{gt}:50:30
+"
+            );
+            let records = format!("{failed}{pass_ref}");
+            let r = run_mode(&records, &pass_ref, MIN_GQ);
+            assert_eq!(
+                at_rs4244285(&r.out),
+                None,
+                "{mode}/{gt}: whole rejected multiallelic SVLEN span must suppress 94781859"
+            );
+            assert_eq!(r.outcome.held_references, 1, "{mode}/{gt}");
+        }
+    }
+}
+
+/// A failed SVLEN-only deletion overlapping any base of a multi-base PharmCAT
+/// target prevents generating a synthetic 0/0 fill from a surrounding gVCF
+/// reference block; a deletion ending one base before the target leaves the
+/// synthetic fill intact.
+#[test]
+fn failed_svlen_deletion_blocks_multibase_synthetic_fill() {
+    let block = "chr10	94942200	.	N	<*>	0	.	END=94942210	GT:GQ:MIN_DP	0/0:50:30
+";
+    let alone = fill(block, "", MIN_GQ);
+    assert_eq!(
+        alone.outcome.filled,
+        ["CYP2C9 chr10:94942205"],
+        "control block fills multi-base target"
+    );
+
+    // Ends at 94942200 + 6 = 94942206 (overlaps multi-base target 94942205..=94942206).
+    let overlaps = "chr10	94942200	.	N	<DEL>	0	LowQual	SVLEN=6	GT:GQ:DP	0/1:50:30
+";
+    for records in [format!("{block}{overlaps}"), format!("{overlaps}{block}")] {
+        let r = fill(&records, "", MIN_GQ);
+        assert!(
+            r.outcome.filled.is_empty(),
+            "failed SVLEN deletion must block multi-base synthetic fill: {:?}",
+            r.outcome.filled
+        );
+    }
+
+    // Ends at 94942200 + 4 = 94942204 (one base short of 94942205).
+    let short = "chr10	94942200	.	N	<DEL>	0	LowQual	SVLEN=4	GT:GQ:DP	0/1:50:30
+";
+    let r = fill(&format!("{block}{short}"), "", MIN_GQ);
+    assert_eq!(
+        r.outcome.filled,
+        ["CYP2C9 chr10:94942205"],
+        "1-base-short deletion must not block multi-base synthetic fill"
+    );
 }
