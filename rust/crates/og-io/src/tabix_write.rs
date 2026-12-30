@@ -308,26 +308,20 @@ fn info_value<'a>(info: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     Some(&info[at + n + 1..])
 }
 
-/// A symbolic ALT whose length is SVLEN (htslib's
-/// `svlen_on_ref_for_vcf_alt`): `<DEL>`, `<DUP>`, `<INV>`, `<CNV>`, or
-/// one of them with a `:` subtype.
-fn svlen_on_ref(alt: &[u8]) -> bool {
-    alt.len() >= 5
-        && alt[0] == b'<'
-        && matches!(alt[4], b'>' | b':')
-        && matches!(&alt[..4], b"<CNV" | b"<DEL" | b"<DUP" | b"<INV")
-        && alt[alt.len() - 1] == b'>'
-}
-
-/// A VCF line's sequence name and 0-based `[beg, end)`, by the rules of
-/// htslib 1.24's `tbx_parse1` (the htslib of the pipeline's pysam and
-/// bcftools); `None` for a line it cannot place. A NUL byte splits columns
-/// as a tab does, as in htslib. The flag says the POS was 0 or below and
-/// moved to the first base. `sv` is scratch space.
+/// A VCF line's sequence name and 0-based `[beg, end)`; `None` for a line
+/// it cannot place. A NUL byte splits columns as a tab does, as in htslib.
+/// The flag says the POS was 0 or below and moved to the first base. `sv` is
+/// scratch space.
 ///
-/// The end is the largest of: `INFO/END` when after POS, the REF length,
-/// the largest `|SVLEN|` of a `<DEL>`, `<DUP>`, `<INV>` or `<CNV>` ALT, and
-/// the largest sample `LEN` when an ALT is `<*>` or `<NON_REF>`.
+/// When `decimal` is `false` (standard [`build`]), this matches htslib 1.24's
+/// `tbx_parse1` (base-0 `strtoll`, `beg + |SVLEN|` so `POS=10 <DEL> SVLEN=5`
+/// gives `[9, 14)`). When `decimal` is `true` ([`build_decimal`] and
+/// [`build_decimal_csi`], used by [`crate::owned_index`]), `POS` and
+/// `INFO/END` are base-10 and symbolic `INFO/SVLEN` spans follow VCF 4.5
+/// (`beg + 1 + |SVLEN|`, so `POS=10 <DEL> SVLEN=5` gives `[9, 15)`), matching
+/// [`crate::tabix::interval`]. In both modes the end is the largest of
+/// `INFO/END` (when after POS), the REF span, the symbolic `INFO/SVLEN` span,
+/// and the largest sample `FORMAT/LEN` when an ALT is `<*>` or `<NON_REF>`.
 fn parse<'a>(
     line: &'a [u8],
     sv: &mut Vec<bool>,
@@ -339,6 +333,7 @@ fn parse<'a>(
     // caller's, so a line costs no allocation.
     sv.clear();
     let (mut alleles, mut use_svlen, mut getlen) = (0usize, false, false);
+    let mut alt_field: &[u8] = b"";
     let mut lenpos = None;
     let len = |f: &[u8]| i64::try_from(f.len()).unwrap_or(i64::MAX);
     for (i, field) in line.split(|&c| c == b'\t' || c == 0).enumerate() {
@@ -361,12 +356,13 @@ fn parse<'a>(
                 reflen = len(field);
             }
             5 => {
+                alt_field = field;
                 for alt in field.split(|&c| c == b',') {
                     if alleles >= 65536 {
                         break;
                     }
                     alleles += 1;
-                    let on_ref = svlen_on_ref(alt);
+                    let on_ref = crate::tabix::svlen_on_ref(alt);
                     sv.push(on_ref);
                     use_svlen |= on_ref;
                     getlen |= !on_ref && (alt == b"<*>" || alt == b"<NON_REF>");
@@ -381,21 +377,30 @@ fn parse<'a>(
                         end = e;
                     }
                 }
-                // SVLEN values pair with ALTs 1, 2, ...; the next value
-                // starts after the next comma anywhere in the field.
-                let mut rest = info_value(field, b"SVLEN=");
-                let mut d = 1;
-                while let Some(v) = rest
-                    && d < alleles
-                {
-                    let tmp = if use_svlen && sv.get(d).copied().unwrap_or(false) {
-                        atoll(v).saturating_abs()
-                    } else {
-                        1
-                    };
-                    svlen = svlen.max(tmp);
-                    rest = v.iter().position(|&c| c == b',').map(|k| &v[k + 1..]);
-                    d += 1;
+                if decimal {
+                    if beg >= 0 {
+                        let sv_end = crate::tabix::vcf_svlen_end(beg as u64, alt_field, field);
+                        if sv_end > 0 {
+                            end = end.max(i64::try_from(sv_end).unwrap_or(i64::MAX));
+                        }
+                    }
+                } else {
+                    // htslib 1.24 tbx_parse1: SVLEN values pair with ALTs 1, 2, ...;
+                    // the next value starts after the next comma anywhere in the field.
+                    let mut rest = info_value(field, b"SVLEN=");
+                    let mut d = 1;
+                    while let Some(v) = rest
+                        && d < alleles
+                    {
+                        let tmp = if use_svlen && sv.get(d).copied().unwrap_or(false) {
+                            atoll(v).saturating_abs()
+                        } else {
+                            1
+                        };
+                        svlen = svlen.max(tmp);
+                        rest = v.iter().position(|&c| c == b',').map(|k| &v[k + 1..]);
+                        d += 1;
+                    }
                 }
             }
             9 if getlen => match field.split(|&c| c == b':').position(|k| k == b"LEN") {
@@ -922,9 +927,9 @@ pub fn build(input: impl Read) -> io::Result<Index> {
     build_as(input, VCF_CONF, false, false)
 }
 
-/// [`build`], with POS and `INFO/END` read in base 10, as every VCF reader
-/// reads them ([`crate::tabix`] among them): `0133257521` is 133257521,
-/// never octal. For an index og reads through itself
+/// [`build`], with POS and `INFO/END` read in base 10 and VCF 4.5 symbolic
+/// `INFO/SVLEN` spans (including the last affected base after the anchor),
+/// matching [`crate::tabix::interval`]. For an index og reads through itself
 /// ([`crate::owned_index`]).
 pub fn build_decimal(input: impl Read) -> io::Result<Index> {
     build_as(input, VCF_CONF, true, false)
@@ -1188,8 +1193,8 @@ mod tests {
     }
 
     /// The data lines with their sequence and the 0-based interval the
-    /// reader of [`crate::tabix`] gives them (it reads END and REF only, so
-    /// its interval never ends after the one the index used).
+    /// reader of [`crate::tabix`] gives them, which matches `parse(..., true)`
+    /// (used by [`build_decimal`] and [`build_decimal_csi`]) on every record.
     fn records(text: &[u8]) -> Vec<(Vec<u8>, Vec<u8>, i64, i64)> {
         let conf = crate::tabix::Conf {
             preset: crate::tabix::Preset::Vcf,
@@ -1205,8 +1210,8 @@ mod tests {
             .filter(|l| !l.is_empty() && l[0] != b'#')
             .map(|l| {
                 let (s, b, e) = crate::tabix::interval(&conf, l).unwrap();
-                let (_, ib, ie, _) = parse(l, &mut Vec::new(), false).unwrap();
-                assert!(ib as u64 == b && ie as u64 >= e, "{l:?}");
+                let (_, ib, ie, _) = parse(l, &mut Vec::new(), true).unwrap();
+                assert_eq!((ib as u64, ie as u64), (b, e), "{l:?}");
                 (l.to_vec(), s.to_vec(), b as i64, e as i64)
             })
             .collect()
@@ -1428,6 +1433,47 @@ mod tests {
     }
 
     #[test]
+    fn a_decimal_build_matches_tabix_interval_on_vcf_4_5_svlen() {
+        let conf = crate::tabix::Conf {
+            preset: crate::tabix::Preset::Vcf,
+            zero_based: false,
+            col_seq: 1,
+            col_beg: 2,
+            col_end: 0,
+            meta: b'#',
+            skip: 0,
+        };
+        for (line, want) in [
+            (
+                "chr6\t18130750\t.\tN\t<DEL>\t50\tPASS\tSVLEN=24;SVCLAIM=DJ",
+                (18_130_749u64, 18_130_774u64),
+            ),
+            (
+                "chr6\t18130750\t.\tN\t<DEL>\t50\tPASS\tSVLEN=24;END=18130774;SVCLAIM=DJ",
+                (18_130_749, 18_130_774),
+            ),
+            (
+                "chr6\t18130750\t.\tN\t<DEL>\t50\tPASS\tSVLEN=-24",
+                (18_130_749, 18_130_774),
+            ),
+            (
+                "chr13\t48037700\t.\tT\tC,<DEL>\t50\tPASS\tSVLEN=.,100;SVCLAIM=.,DJ",
+                (48_037_699, 48_037_800),
+            ),
+            (
+                "chr1\t10\t.\tA\t<DEL>,<INV>\t.\t.\tSVLEN=-5;CIPOS=-1,80000",
+                (9, 15),
+            ),
+            ("chr1\t10\t.\tA\t<INS>\t.\t.\tSVLEN=900", (9, 10)),
+        ] {
+            let (_, ib, ie, _) = parse(line.as_bytes(), &mut Vec::new(), true).unwrap();
+            let (_, rb, re) = crate::tabix::interval(&conf, line.as_bytes()).unwrap();
+            assert_eq!((ib as u64, ie as u64), want, "writer {line}");
+            assert_eq!((rb, re), want, "reader {line}");
+        }
+    }
+
+    #[test]
     fn bins_are_htslibs() {
         assert_eq!(reg2bin(0, 1, N_LVLS), 4681);
         assert_eq!(reg2bin(16383, 16385, N_LVLS), 585);
@@ -1474,7 +1520,7 @@ mod tests {
         let (text, gz) = synthetic(7);
         let path = dir.join("synthetic.vcf.gz");
         std::fs::write(&path, &gz).unwrap();
-        let tbi = build(&gz[..]).unwrap().into_bytes();
+        let tbi = build_decimal(&gz[..]).unwrap().into_bytes();
         let (wrong, hits) = wrong_regions(&text, &path, &tbi, "good");
         assert!(hits > 10_000, "the regions found only {hits} lines");
         assert_eq!(wrong, 0, "{wrong} regions differ from a scan");

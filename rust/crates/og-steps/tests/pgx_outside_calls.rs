@@ -2055,6 +2055,101 @@ fn nudt15_simple_rule_intended_conservative_holds() {
     );
 }
 
+/// A symbolic `<DEL>` described by `INFO/SVLEN` without `INFO/END` must be
+/// returned by tabix overlap queries just like one with `INFO/END`, including
+/// its last deleted base after the anchor, while one ending one base short
+/// does not overlap the site.
+#[test]
+fn tpmt_and_nudt15_symbolic_deletion_with_svlen_without_end_holds_diplotype() {
+    let ref_3c = "18130687\t.\tT\tC\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+    let ref_3b = "18138997\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+    let ref_5 = "18147910\t.\tA\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t0/0:50:40,0:100";
+    let star8 = "18130762\t.\tC\tT\t50\tPASS\t.\tGT:GQ:PS\t0|1:50:100";
+
+    for (name, del_info, want) in [
+        (
+            "svlen-only-spans-site",
+            "SVLEN=24;SVCLAIM=DJ",
+            THIOPURINE_EVIDENCE,
+        ),
+        (
+            "svlen-with-end-spans-site",
+            "SVLEN=24;END=18130774;SVCLAIM=DJ",
+            THIOPURINE_EVIDENCE,
+        ),
+        ("negative-svlen-only", "SVLEN=-24", THIOPURINE_EVIDENCE),
+        (
+            "svlen-last-deleted-base-hits-site",
+            "SVLEN=12;SVCLAIM=DJ",
+            THIOPURINE_EVIDENCE,
+        ),
+        (
+            "svlen-one-base-short",
+            "SVLEN=11;SVCLAIM=DJ",
+            "Normal Metabolizer",
+        ),
+        (
+            "svlen-with-end-one-base-short",
+            "SVLEN=11;END=18130761;SVCLAIM=DJ",
+            "Normal Metabolizer",
+        ),
+    ] {
+        let del = format!("18130750\t.\tN\t<DEL>\t50\tPASS\t{del_info}\tGT:GQ:PS\t1|0:50:100");
+        assert_eq!(
+            thiopurine_records_phenotype(
+                &format!("tpmt-svlen-{name}"),
+                "TPMT",
+                "*1/*8",
+                TPMT_ALLELES,
+                "chr6",
+                170_805_979,
+                &[ref_3c, &del, star8, ref_3b, ref_5],
+            ),
+            want,
+            "TPMT *1/*8 {name}"
+        );
+    }
+
+    let star9_het = "48037782\t.\tAGGAGTC\tA\t50\tPASS\t.\tGT:GQ\t0/1:50";
+    for (name, del_info, want) in [
+        (
+            "svlen-only-spans-site",
+            "SVLEN=.,100;SVCLAIM=.,DJ",
+            THIOPURINE_EVIDENCE,
+        ),
+        (
+            "svlen-with-end-spans-site",
+            "SVLEN=.,100;END=48037800;SVCLAIM=.,DJ",
+            THIOPURINE_EVIDENCE,
+        ),
+        (
+            "svlen-last-deleted-base-hits-site",
+            "SVLEN=.,82;SVCLAIM=.,DJ",
+            THIOPURINE_EVIDENCE,
+        ),
+        (
+            "svlen-one-base-short",
+            "SVLEN=.,81;SVCLAIM=.,DJ",
+            "Intermediate Metabolizer",
+        ),
+    ] {
+        let del = format!("48037700\t.\tT\tC,<DEL>\t50\tPASS\t{del_info}\tGT:GQ\t0/2:50");
+        assert_eq!(
+            thiopurine_records_phenotype(
+                &format!("nudt15-svlen-{name}"),
+                "NUDT15",
+                "*1/*9",
+                NUDT15_STAR9,
+                "chr13",
+                114_364_328,
+                &[&del, star9_het],
+            ),
+            want,
+            "NUDT15 *1/*9 {name}"
+        );
+    }
+}
+
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
 const MARK: &str = "\u{1e}og-child\u{1e}";
 
