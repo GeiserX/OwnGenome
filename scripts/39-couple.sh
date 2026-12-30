@@ -189,31 +189,41 @@ else
   echo "No relationships.tsv in ${OUT}: the partners' relatedness is not measured (run step 38 first)."
 fi
 
-# partners_of TABLE: the two people of its first row, with a tab between them;
-# nothing when it has no row. Fails for a file that is no couple's table.
+# partners_of TABLE: the two people of its rows, with a tab between them; nothing
+# when it has no row. Fails with 1 for a file that is no couple's table, and
+# with 2 for one whose rows are not all of the same two people.
 partners_of() {
   awk -F'\t' '
     { sub(/\r+$/, "") }
     NR == 1 { sub(/^#+/, ""); for (i = 1; i <= NF; i++) { if ($i == "partner_a") a = i; if ($i == "partner_b") b = i }
               if (!a || !b) exit; next }
     /^[ \t]*$/ || /^#/ { next }
-    { print $a "\t" $b; exit }
-    END { exit !(a && b) }' "$1"
+    { who = $a "\t" $b; if ($a == "" || $b == "" || (said != "" && who != said)) mixed = 1; said = who }
+    END { if (!(a && b)) exit 1; if (mixed) exit 2; if (said != "") print said }' "$1"
 }
 # couples_of BASE: each couple that BASE.tsv or BASE.md can be the report of, in
 # the form of partners_of. A name with a `_` can be read in more than one way;
-# then a row of the table or the heading of the report decides, if there is one.
+# then the rows of the table or the heading of the report decide. Fails when the
+# two files, or the rows, are not of one couple of that name.
 couples_of() {
-  local base=$1 pair=${1##*/couple_} list="" said="" i
+  local base=$1 pair=${1##*/couple_} list="" said="" heading="" rc=0 i
   for ((i = 1; i < ${#pair} - 1; i++)); do
     if [ "${pair:i:1}" = _ ]; then list+="${pair:0:i}"$'\t'"${pair:i+1}"$'\n'; fi
   done
-  if [ "$(printf '%s' "$list" | wc -l)" -gt 1 ]; then
-    if [ -f "${base}.tsv" ]; then said=$(partners_of "${base}.tsv") || said=""; fi
-    if [ -z "$said" ] && [ -f "${base}.md" ]; then
-      said=$(sed -n $'1s/^# Couple carrier screen: \\([^ ]*\\) and \\([^ ]*\\)$/\\1\t\\2/p' "${base}.md")
-    fi
-    if [ -n "$said" ] && grep -qxF -- "$said" <<< "$list"; then list="${said}"$'\n'; fi
+  # No couple has a file of such a name.
+  [ -n "$list" ] || return 0
+  if [ -f "${base}.tsv" ]; then
+    said=$(partners_of "${base}.tsv") || rc=$?
+    [ "$rc" -lt 2 ] || return 1
+  fi
+  if [ -f "${base}.md" ]; then
+    heading=$(sed -n $'1s/^# Couple carrier screen: \\([^ ]*\\) and \\([^ ]*\\)$/\\1\t\\2/p' "${base}.md")
+    [ -z "$said" ] || [ -z "$heading" ] || [ "$said" = "$heading" ] || return 1
+  fi
+  said=${said:-$heading}
+  if [ -n "$said" ]; then
+    grep -qxF -- "$said" <<< "$list" || return 1
+    list="${said}"$'\n'
   fi
   printf '%s' "$list"
 }
@@ -225,7 +235,10 @@ for base in "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md; do
   [ -f "$base" ] || continue
   case "$base" in *.md) [ ! -f "${base%.md}.tsv" ] || continue ;; esac
   base=${base%.*}
-  couples=$(couples_of "$base")
+  couples=$(couples_of "$base") || {
+    echo "ERROR: step 39 cannot tell whose couple screen ${base##*/} is, so it moved nothing. Move its files out of the family's folder, and its copies out of the folders of the people it names, then run step 39 again." >&2
+    exit 1
+  }
   while IFS=$'\t' read -r a b; do
     for s in ${a:+"$a" "$b"}; do
       copy="${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv"

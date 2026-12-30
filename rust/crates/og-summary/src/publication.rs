@@ -6,6 +6,7 @@ use pycompat::json::{Dump, Value, dumps, loads};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 pub const SNAPSHOT: &str = "logs/run_snapshot.json";
 /// There while a publication replaces the reports. One that was cut short
@@ -204,7 +205,8 @@ fn publish(
     // The check is asked about what was just read, which is what is saved. It
     // can change while another publisher has the lock.
     let held = |gate: &Gate| shows_held(gate, dir, &fields);
-    let _lock = loop {
+    let mut locked = None;
+    for _ in 0..3 {
         if let Some(check) = check
             && check.settled(held)?.is_some()
         {
@@ -212,8 +214,13 @@ fn publish(
         }
         let lock = lock(dir)?;
         if check.is_none_or(|check| held(&Gate::read(check.root)).is_none()) {
-            break lock;
+            locked = Some(lock);
+            break;
         }
+    }
+    // A check that keeps changing is not finished.
+    let Some(_lock) = locked else {
+        return Ok(End::Held);
     };
     let mut saved = Publication::read(dir)?;
     if saved.as_ref().map_or(!standalone, |p| p.run_id() != id) {
@@ -288,11 +295,11 @@ const HELD: u8 = 3;
 
 /// Where a publisher asks for the relationship checks: the families are those
 /// under `root`, because a report task sees none of them. While a check is not
-/// finished it looks again for `wait` seconds, because a pipeline can still be
-/// copying its tables.
+/// finished it looks again until `end`, because a pipeline can still be
+/// copying its tables. That is one time for the whole publication.
 struct FamilyCheck<'a> {
     root: &'a Path,
-    wait: u64,
+    end: Instant,
 }
 
 impl FamilyCheck<'_> {
@@ -305,11 +312,10 @@ impl FamilyCheck<'_> {
                 format!("--results-root {}: {e}", self.root.display()),
             )
         })?;
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(self.wait);
         loop {
             match held(&Gate::read(self.root)) {
-                Some(Why::NotFinished) if std::time::Instant::now() < end => {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
+                Some(Why::NotFinished) if Instant::now() < self.end => {
+                    std::thread::sleep(Duration::from_secs(1));
                 }
                 why => return Ok(why),
             }
@@ -327,7 +333,9 @@ fn check_options(args: &[String]) -> Option<FamilyCheck<'_>> {
             _ => return None,
         }
     }
-    root.map(|root| FamilyCheck { root, wait })
+    // `None` also for a wait that no clock can count.
+    let end = Instant::now().checked_add(Duration::from_secs(wait))?;
+    root.map(|root| FamilyCheck { root, end })
 }
 
 /// Why the summary among the `fields` of a new publication of `dir` shows a
@@ -487,6 +495,18 @@ mod tests {
         fs::write(d.join("sex_check.tsv"), sexes).unwrap();
     }
 
+    #[test]
+    fn a_wait_that_no_clock_can_count_is_no_option() {
+        let options = |wait: &str| {
+            let args = ["--results-root", "/", "--wait", wait].map(str::to_owned);
+            check_options(&args).map(|check| check.end)
+        };
+        let left = options("60").unwrap() - Instant::now();
+        assert!(left > Duration::from_secs(50) && left <= Duration::from_secs(60));
+        assert!(options(&u64::MAX.to_string()).is_none());
+        assert!(options("-1").is_none());
+    }
+
     /// The check can refuse the family while this publisher waits for another
     /// one to end: the reports of before stay.
     #[test]
@@ -502,7 +522,8 @@ mod tests {
             let other = lock(&dir).unwrap();
             let end = std::thread::scope(|s| {
                 let run = s.spawn(|| {
-                    let check = FamilyCheck { root, wait: 0 };
+                    let end = Instant::now();
+                    let check = FamilyCheck { root, end };
                     publish(&dir, "r1", &stage, false, Some(&check)).unwrap()
                 });
                 // Long enough for its first look at the check. A slower one

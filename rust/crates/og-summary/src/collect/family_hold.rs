@@ -143,6 +143,34 @@ pub fn shows_held(gate: &Gate, dir: &Path, summary: &Value) -> Option<Why> {
 /// check holds their ranking or a couple of theirs, whether the summary has
 /// it or not.
 pub fn held(gate: &Gate, dir: &Path, summary: &Value) -> Option<Why> {
+    held_now(gate, dir, summary)
+        .into_iter()
+        .chain(lost(gate, summary))
+        .min()
+}
+
+/// Why a couple that was taken out of `summary` before can be held still. The
+/// partner's name went with it, so it counts as held while anyone is. A
+/// report of before, which can show the couple, then stays closed.
+fn lost(gate: &Gate, summary: &Value) -> Option<Why> {
+    let old = text(summary, &["sections", "couple", "note"])?;
+    let partner = text(summary, &["sections", "couple", "data", "partner"]);
+    let mut whys = [Why::Refused, Why::NotFinished, Why::Left].into_iter();
+    whys.find(|why| old == note(*why, "couple"))
+        .filter(|_| partner.is_none() && gate.holds_any())
+}
+
+/// Why the couple's own file of the person of `summary` is held. Without a
+/// partner's name it is held with everything of theirs.
+pub fn couple_held(gate: &Gate, dir: &Path, summary: &Value) -> Option<Why> {
+    match text(summary, &["sections", "couple", "data", "partner"]) {
+        Some(_) => reasons(gate, dir, summary)[0],
+        None => held(gate, dir, summary),
+    }
+}
+
+/// [`held`] by what the summary says itself.
+fn held_now(gate: &Gate, dir: &Path, summary: &Value) -> Option<Why> {
     let names = names(dir, summary);
     let any = names.iter().filter_map(|p| gate.couple(p, None));
     let reasons = reasons(gate, dir, summary);
@@ -150,7 +178,7 @@ pub fn held(gate: &Gate, dir: &Path, summary: &Value) -> Option<Why> {
 }
 
 /// Takes the held results out of `summary`. True when there was one.
-fn hold(gate: &Gate, dir: &Path, summary: &mut Value) -> bool {
+pub fn hold(gate: &Gate, dir: &Path, summary: &mut Value) -> bool {
     let reasons = reasons(gate, dir, summary);
     take(gate, dir, summary, reasons)
 }
@@ -158,8 +186,9 @@ fn hold(gate: &Gate, dir: &Path, summary: &mut Value) -> bool {
 /// Takes each result out that has a reason in `reasons`, in the order of
 /// [`SECTIONS`]. True when there was one.
 fn take(gate: &Gate, dir: &Path, summary: &mut Value, reasons: [Option<Why>; 2]) -> bool {
-    let passed =
-        held(gate, dir, summary).is_none() && names(dir, summary).iter().any(|p| gate.passed(p));
+    let passed = held_now(gate, dir, summary).is_none()
+        && names(dir, summary).iter().any(|p| gate.passed(p));
+    let couple_lost = lost(gate, summary).is_some();
     let Value::Object(o) = summary else {
         return false;
     };
@@ -179,7 +208,9 @@ fn take(gate: &Gate, dir: &Path, summary: &mut Value, reasons: [Option<Why>; 2])
                 matches!(sec.get("state"), Some(Value::Str(state)) if state == "unreadable");
             let new = match why {
                 Some(why) if result || unreadable => note(why, key),
-                None if passed && is_note(&old) => PASSED.to_owned(),
+                None if passed && is_note(&old) && !(key == "couple" && couple_lost) => {
+                    PASSED.to_owned()
+                }
                 _ => continue,
             };
             taken |= result;
@@ -237,34 +268,34 @@ pub fn folder_of(path: &Path, summary: &Value) -> Option<PathBuf> {
 /// check as it is when this returns, from a `gate` that is read already: the
 /// check can change while a summary is read. What one look holds stays held.
 /// True when there was a held result.
-pub fn hold_steady(mut gate: Gate, dir: &Path, summary: &mut Value) -> bool {
+pub fn hold_steady(gate: Gate, dir: &Path, summary: &mut Value) -> bool {
     let mut taken = false;
+    steady(gate, |gate| taken |= hold(gate, dir, summary));
+    taken
+}
+
+/// Calls `look` with `gate`, and again for as long as the check has changed
+/// since; after three times with the one that holds everything.
+pub fn steady(mut gate: Gate, mut look: impl FnMut(&Gate)) {
     for _ in 0..3 {
-        taken |= hold(&gate, dir, summary);
+        look(&gate);
         let again = gate.again();
         if again == gate {
-            return taken;
+            return;
         }
         gate = again;
     }
-    hold(&gate.shut(), dir, summary) || taken
+    look(&gate.shut());
 }
 
 /// [`hold_steady`] for a saved report. It can be read when the check of
 /// another family has started to hold the person. So a report made while
 /// anything of theirs is held gets no family result at all, also not one that
 /// may be shown now. True when it was made so ([`mark_page`]).
-pub fn hold_for_report(mut gate: Gate, dir: &Path, summary: &mut Value) -> bool {
+pub fn hold_for_report(gate: Gate, dir: &Path, summary: &mut Value) -> bool {
     let mut none = false;
-    for _ in 0..3 {
-        none |= hold_all(&gate, dir, summary);
-        let again = gate.again();
-        if again == gate {
-            return none;
-        }
-        gate = again;
-    }
-    hold_all(&gate.shut(), dir, summary)
+    steady(gate, |gate| none |= hold_all(gate, dir, summary));
+    none
 }
 
 /// Takes every family result out when one is held or could be; else [`hold`].
@@ -460,6 +491,55 @@ mod tests {
             &mut v
         ));
         assert_eq!(v, summary("X", "\"Y\""));
+    }
+
+    /// The partner alone is held, by a family without A. The summary without
+    /// the couple does not say who that was, and is no word that it may show.
+    #[test]
+    fn a_couple_that_was_taken_out_counts_as_held_while_anyone_is() {
+        let d = crate::testutil::Dir::new("family-hold-lost");
+        check(&d, "fam1", &["B", "C"], "mismatch");
+        check(&d, "fam2", &["A", "D"], "ok");
+        let (dir, mut v) = (Path::new("results"), summary("A", "\"B\""));
+        assert!(hold_now(&d.0, &mut v));
+        let t = words(&v);
+        assert!(!t.contains("PLANTC") && t.contains("PLANTR"), "{t}");
+        let gate = || Gate::read(&d.0);
+        assert_eq!(super::held(&gate(), dir, &v), Some(Why::Refused));
+        // A has passed in a family of their own: that says nothing about B.
+        assert!(!hold_now(&d.0, &mut v), "the ranking stays");
+        assert_eq!(text(&v, &["sections", "couple", "note"]), Some(REFUSED));
+        // A person whose couple was not taken out is as before.
+        let other = summary("A", "\"D\"");
+        assert_eq!(super::held(&gate(), dir, &other), None);
+        assert_eq!(couple_held(&gate(), dir, &other), None);
+        assert_eq!(couple_held(&gate(), dir, &v), Some(Why::Refused));
+        // A new report has no family result, and its page says so.
+        assert!(hold_for_report(gate(), dir, &mut v.clone()));
+        check(&d, "fam1", &["B", "C"], "ok");
+        assert_eq!(super::held(&gate(), dir, &v), None);
+        hold_now(&d.0, &mut v);
+        assert_eq!(text(&v, &["sections", "couple", "note"]), Some(PASSED));
+    }
+
+    /// The check changes after each look but the last.
+    #[test]
+    fn a_check_that_changes_is_looked_at_again() {
+        let d = crate::testutil::Dir::new("family-hold-steady");
+        check(&d, "fam", &["A", "B"], "ok");
+        for (changes, looks, shut) in [(0, 1, false), (2, 3, false), (3, 4, true)] {
+            check(&d, "fam", &["A", "B"], "ok");
+            let (mut n, mut last) = (0, false);
+            steady(Gate::read(&d.0), |gate| {
+                n += 1;
+                last = gate.person("X").is_some();
+                if n <= changes {
+                    d.put("fam/family_report.md", format!("Look {n}\n"));
+                }
+            });
+            assert_eq!((n, last), (looks, shut), "{changes}");
+            std::fs::remove_file(d.path("fam/family_report.md")).ok();
+        }
     }
 
     #[test]

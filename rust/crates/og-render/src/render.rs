@@ -122,6 +122,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
         }
     } else if a.detached {
         return Err("--detached goes with --summary".to_owned());
+    } else if a.results_root.is_some() {
+        // og summary collect asks the families beside the sample's folder.
+        return Err("--results-root goes with --summary".to_owned());
     }
     if a.summary.is_none() && (a.sample.is_none() || a.sample_dir.is_none()) {
         return Err("give --summary, or --sample and --sample-dir".to_owned());
