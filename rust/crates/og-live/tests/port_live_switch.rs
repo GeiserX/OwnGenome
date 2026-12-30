@@ -18,6 +18,10 @@
 //! 4. family.js: nothing from outside, no innerHTML, no eval or new
 //!    Function, and `node --check` reads it (node is needed on CI). A
 //!    control plants each fault in a copy.
+//! 5. a family folder that cannot be listed or entered: its name is in no
+//!    answer, also when the site has messages for it, and its children stay
+//!    children on every page;
+//! 6. a family whose name starts with `.` or `_` opens like any other one.
 
 mod util;
 
@@ -428,6 +432,150 @@ fn index_entry(port: u16, name: &str) -> Value {
         .find(|e| matches!(field(e, "name"), Some(Value::Str(n)) if n == name))
         .cloned()
         .unwrap_or_else(|| panic!("no {name} in /runs.json"))
+}
+
+/// Whether each of the four people is a child, by `/runs.json`.
+fn children(port: u16) -> [bool; 4] {
+    ["child_a", "father_a", "gf_a", "loner"].map(|name| {
+        let child = field(&index_entry(port, name), "child").cloned();
+        assert!(matches!(child, Some(Value::Bool(_))), "{name}: {child:?}");
+        child == Some(Value::Bool(true))
+    })
+}
+
+#[test]
+fn a_closed_family_is_in_no_answer_and_its_children_stay_children() {
+    let f = Fam::new("closed-family");
+    let dir = f.w.root().join("family_a");
+    let set = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+    let srv = start(f.config());
+    let port = srv.port();
+    let text = |path: &str| get(port, path).text();
+    assert!(text("/").contains("family_a") && text("/runs.json").contains("family_a"));
+    assert_eq!(children(port), [true, true, false, false]);
+    assert_eq!(
+        get(port, &format!("/runs/gf_a/finding/{NONSENSE}/")).status,
+        404
+    );
+    set(0o000);
+    let blocked = fs::read_dir(&dir).is_err();
+    set(0o755);
+    if !blocked {
+        eprintln!("[SKIP] chmod does not stop this user reading");
+        return;
+    }
+    // With 0o111 its files can be read by name, so it still says whom it lists.
+    for (mode, who) in [
+        (0o111, [true, true, true, false]),
+        (0o000, [true, true, true, true]),
+    ] {
+        for stored in [false, true] {
+            if stored {
+                store(&f.w, "family_a", &[STEP06_OK]);
+            }
+            set(mode);
+            let said = children(port);
+            let mut named = Vec::new();
+            let mut paths = vec![
+                "/".to_owned(),
+                "/runs.json".to_owned(),
+                "/metrics".to_owned(),
+            ];
+            for name in ["child_a", "father_a", "gf_a", "loner", "family_b"] {
+                for file in [
+                    "",
+                    "state.json",
+                    "snapshot.json",
+                    "results.json",
+                    "family.json",
+                ] {
+                    paths.push(format!("/runs/{name}/{file}"));
+                }
+            }
+            for path in &paths {
+                if text(path).contains("family_a") {
+                    named.push(path.as_str());
+                }
+            }
+            let own = [
+                "/runs/family_a/",
+                "/runs/family_a/state.json",
+                "/runs/family_a/family.json",
+                "/family/family_a/pedigree.svg",
+                "/family/family_a/relationships.tsv",
+            ]
+            .map(|path| get(port, path).status);
+            let state = get(port, "/runs/child_a/state.json").json();
+            let guess = get(port, &format!("/runs/gf_a/finding/{NONSENSE}/")).status;
+            set(0o755);
+            let _ = fs::remove_file(events_path(&f.w, "family_a"));
+            let at = format!("mode {mode:o}, stored {stored}");
+            assert!(named.is_empty(), "{at}: named by {named:?}");
+            assert_eq!(own, [404; 5], "{at}");
+            assert_eq!(said, who, "{at}");
+            assert_eq!(guess, 200, "{at}: an adult it may list is closed too");
+            let family = field(&state, "plugins").and_then(|p| field(p, "family"));
+            let unknown = family.and_then(|m| field(m, "unknown"));
+            assert_eq!(unknown, Some(&Value::Bool(true)), "{at}: {family:?}");
+        }
+    }
+    // One with a dot name that cannot be read counts for nothing.
+    let trash = f.w.root().join(".Trashes");
+    fs::create_dir_all(&trash).unwrap();
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o000)).unwrap();
+    let said = children(port);
+    fs::set_permissions(&trash, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(said, [true, true, false, false]);
+    assert!(text("/").contains("family_a"), "open again");
+}
+
+#[test]
+fn a_family_with_a_dot_or_underscore_name_opens() {
+    for name in [".fam_a", "_fam_a"] {
+        let f = Fam::new(&format!("name{name}"));
+        let dir = f.w.root().join(name);
+        fs::rename(f.w.root().join("family_a"), &dir).unwrap();
+        let srv = start(f.config());
+        let port = srv.port();
+        let url = format!("/runs/{name}/");
+        let index = get(port, "/runs.json").json();
+        let Some(Value::Array(families)) = field(&index, "families") else {
+            panic!("{index:?}")
+        };
+        let listed = |f: &Value| field(f, "url") == Some(&Value::Str(url.clone()));
+        assert!(families.iter().any(listed), "{name}: {families:?}");
+        assert!(get(port, "/").text().contains(&format!("href=\"{url}\"")));
+        assert_eq!(children(port), [true, true, false, false], "{name}");
+        for path in [
+            url.clone(),
+            format!("{url}state.json"),
+            format!("/family/{name}/pedigree.svg"),
+            format!("/family/{name}/relationships.tsv"),
+        ] {
+            assert_eq!(get(port, &path).status, 200, "{path}");
+        }
+        let member = get(port, "/runs/child_a/state.json").text();
+        assert!(member.contains(&url), "{member}");
+        // The check of step 38 counts as in any other family.
+        let refused = || {
+            let page = get(port, &format!("{url}family.json"));
+            assert_eq!(page.status, 200, "{}", page.text());
+            let page = page.json();
+            let check = field(&page, "state").and_then(|s| field(s, "check"));
+            check.and_then(|c| field(c, "refused")).cloned()
+        };
+        assert_eq!(refused(), Some(Value::Bool(false)), "{name}");
+        let table = dir.join("relationships.tsv");
+        let passed = fs::read_to_string(&table).unwrap();
+        write(&table, &passed.replacen("\tok\t", "\tmismatch\t", 1));
+        assert_eq!(refused(), Some(Value::Bool(true)), "{name}");
+        write(&table, &passed);
+        assert_eq!(refused(), Some(Value::Bool(false)), "{name}");
+        // Any other hidden folder is no run.
+        for path in ["/runs/.owngenome-live/", "/runs/.none/", "/runs/.../"] {
+            assert_eq!(get(port, path).status, 404, "{path}");
+        }
+    }
 }
 
 fn acts(entry: &Value) -> Option<Value> {

@@ -8,7 +8,7 @@ use rustix::fs::{FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 use std::fs::File;
 use std::io::Read;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 
 /// Why a file could not be read. A file that is missing, a link, not a
@@ -157,7 +157,9 @@ impl Root {
     /// `og_live`'s family reader, which skips a folder it cannot read; this
     /// scan, through the root's own descriptor, makes any such folder count
     /// as a family that cannot be read (fail closed). Returns the names of
-    /// the family folders it found, or `None` on any error.
+    /// the family folders it found, or `None` on any error. A folder with a
+    /// dot name is one too when it can be read; any other counts for nothing,
+    /// as in `og_live`'s list.
     pub fn family_folders(&self) -> Option<Vec<String>> {
         let dir = self.dir_of(&[]).ok()?;
         let mut names = Vec::new();
@@ -165,30 +167,11 @@ impl Root {
         for entry in entries.by_ref() {
             let entry = entry.ok()?;
             let name = entry.file_name().to_str().ok()?.to_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let st = rustix::fs::statat(&dir, name.as_str(), rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
-                .ok()?;
-            match FileType::from_raw_mode(st.st_mode) {
-                FileType::Directory => {}
-                // A link may point at a family folder this scan cannot see.
-                FileType::Symlink => return None,
-                _ => continue,
-            }
-            let sub = rustix::fs::openat(&dir, name.as_str(), DIR, Mode::empty()).ok()?;
-            let mut family = false;
-            for marker in og_pedigree::layout::MARKERS {
-                match rustix::fs::statat(&sub, marker, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
-                    Ok(m) if FileType::from_raw_mode(m.st_mode) == FileType::RegularFile => {
-                        rustix::fs::openat(&sub, marker, FILE, Mode::empty()).ok()?;
-                        family = true;
-                    }
-                    Ok(_) => return None,
-                    Err(e) if e == Errno::NOENT => {}
-                    Err(_) => return None,
-                }
-            }
+            let family = if name.starts_with('.') {
+                og_live::family::family_name(&name) && holds_family(&dir, &name) == Some(true)
+            } else {
+                holds_family(&dir, &name)?
+            };
             if family {
                 names.push(name);
             }
@@ -196,6 +179,32 @@ impl Root {
         names.sort();
         Some(names)
     }
+}
+
+/// Whether `name` in `dir` is a family's folder; `None` when that cannot be
+/// told.
+fn holds_family(dir: impl AsFd, name: &str) -> Option<bool> {
+    let st = rustix::fs::statat(&dir, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).ok()?;
+    match FileType::from_raw_mode(st.st_mode) {
+        FileType::Directory => {}
+        // A link may point at a family folder this scan cannot see.
+        FileType::Symlink => return None,
+        _ => return Some(false),
+    }
+    let sub = rustix::fs::openat(&dir, name, DIR, Mode::empty()).ok()?;
+    let mut family = false;
+    for marker in og_pedigree::layout::MARKERS {
+        match rustix::fs::statat(&sub, marker, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(m) if FileType::from_raw_mode(m.st_mode) == FileType::RegularFile => {
+                rustix::fs::openat(&sub, marker, FILE, Mode::empty()).ok()?;
+                family = true;
+            }
+            Ok(_) => return None,
+            Err(e) if e == Errno::NOENT => {}
+            Err(_) => return None,
+        }
+    }
+    Some(family)
 }
 
 #[cfg(test)]
@@ -266,6 +275,23 @@ mod tests {
         std::fs::write(r.join("FAM/members.tsv"), "sample\tfather\n").unwrap();
         let root = Root::open(&r).unwrap();
         assert_eq!(root.family_folders(), Some(vec!["FAM".to_owned()]));
+        // A dot name counts when the folder holds a family and can be read.
+        std::fs::create_dir_all(r.join(".cache")).unwrap();
+        symlink(d.join("outside"), r.join(".link")).unwrap();
+        for name in [".FAM", ".SHUT"] {
+            std::fs::create_dir_all(r.join(name)).unwrap();
+            std::fs::write(r.join(name).join("members.tsv"), "sample\tfather\n").unwrap();
+        }
+        let shut = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(r.join(".SHUT"), mode).unwrap();
+        };
+        shut(0o000);
+        let hidden = root.family_folders();
+        shut(0o700);
+        if !rustix::process::geteuid().is_root() {
+            assert_eq!(hidden, Some(vec![".FAM".to_owned(), "FAM".to_owned()]));
+        }
         // A folder the scan cannot open: every sample counts as a child.
         std::fs::create_dir_all(r.join("LOCKED")).unwrap();
         std::fs::set_permissions(r.join("LOCKED"), std::fs::Permissions::from_mode(0o000)).unwrap();

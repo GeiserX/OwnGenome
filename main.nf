@@ -98,6 +98,15 @@ def family_folder_error(folder, people) {
         "family with a person exchanged or renamed, move that folder away first." : null
 }
 
+// Why a new family cannot have this name, or null: its folder gets it too.
+def family_name_error(name) {
+    if (!(name ==~ /^[a-zA-Z0-9._-]+$/) || name.startsWith('-')) {
+        return "names the family's folder: use only a-z, A-Z, 0-9, '.', '_', '-', and do not start it with '-'."
+    }
+    name.startsWith('.') ? "names the family's folder, and a name that starts with '.' hides it: remove the dot, " +
+        "for example '${name.replaceFirst(/^[.-]+/, '') ?: 'family'}'." : null
+}
+
 workflow {
     // ─── Validate inputs ────────────────────────────────────────────────
     // Every parameter must be one nextflow_schema.json declares: Nextflow
@@ -570,22 +579,33 @@ workflow {
     def glnexus_preset = params.glnexus_preset
     if (pedigree) {
         def ped_lines = file(pedigree, checkIfExists: true).readLines().findAll { l -> l.trim() }
-        def ped_cols  = ped_lines ? ped_lines[0].replaceFirst(/^#/, '').split('\t').collect { c -> c.trim().toLowerCase() } : []
+        def ped_cols  = ped_lines ? ped_lines[0].replaceFirst(/^#+/, '').split('\t').collect { c -> c.trim().toLowerCase() } : []
         def si        = ped_cols.indexOf('sample')
         if (si < 0) {
             error "--pedigree ${pedigree}: the first line must be a header with a 'sample' column " +
                   "(sample, sex, father, mother, partner, tab separated, after an optional family column; see " +
                   "assets/pedigree.example.tsv and assets/families.example.tsv)."
         }
-        if (!(family_dir ==~ /^[a-zA-Z0-9._-]+$/) || family_dir.startsWith('-')) {
-            error "--family_name '${family_dir}' names the family's folder: use only a-z, A-Z, 0-9, '.', '_', '-', " +
-                  "and do not start it with '-'."
+        def twice = ped_cols.find { c -> c && ped_cols.count(c) > 1 }
+        if (twice) {
+            error "--pedigree ${pedigree}: the column '${twice}' is in the header twice: keep one."
+        }
+        def bad_folder = family_name_error(family_dir)
+        if (bad_folder) {
+            error "--family_name '${family_dir}' ${bad_folder}"
         }
         def ped_rows = ped_lines.drop(1).findAll { l -> !l.startsWith('#') }
             .collect { l -> l.split('\t', -1).collect { c -> c.trim() } }
         def fi = ped_cols.indexOf('family')
         if (fi >= 0) {
-            def families = ped_rows.collect { v -> fi < v.size() ? v[fi] : '' }.findAll { f -> f && f != '.' }.unique().sort()
+            // Every name in the file is checked, also of a family that does not run. An empty cell, '.', '0' and
+            // '-9' name none (og-pedigree's missing).
+            def families = ped_rows.collect { v -> fi < v.size() ? v[fi] : '' }
+                .findAll { f -> !(f in ['', '.', '0', '-9']) }.unique().sort()
+            def bad_name = families.find { f -> family_name_error(f) }
+            if (bad_name) {
+                error "--pedigree ${pedigree}: the family name '${bad_name}' ${family_name_error(bad_name)}"
+            }
             if (params.family_name && !families.contains(params.family_name)) {
                 error "--family_name ${params.family_name}: ${pedigree} has no such family; its families are: " +
                       "${families ? families.join(', ') : 'none'}."

@@ -141,11 +141,13 @@ pub fn family_hook(live: &Live, d: &Path) -> Value {
 
 /// On the page of sample `sample`: the families that list it, and whether
 /// its pages treat it as a child. With no readable family listing it while
-/// a family cannot be read, the answer is unknown, never "in no family".
+/// a family cannot be read, the answer is unknown, never "in no family". A
+/// family folder that cannot be listed or entered is not named.
 pub fn member_state(root: &Path, sample: &str) -> Value {
-    let fams = family::families(root);
-    let child = runs::child_of(&fams, sample);
+    let fams = family::known_families(root);
+    let child = fams.child(sample);
     let mine: Vec<Value> = fams
+        .open
         .iter()
         .filter(|f| match get(f, "members") {
             Some(Value::Array(ms)) => ms
@@ -213,11 +215,11 @@ pub const LIVE_NOTE: &str = "    <p class=\"viewer\">The Viewer column opens the
 
 // --- the routes ---------------------------------------------------------------------------
 
-/// `/runs/<name>/<tail>` with a valid run name: `(name, tail)`.
+/// `/runs/<name>/<tail>` with a name that a run or a family can have: the name.
 fn run_route<'p>(path: &'p str, tail: &str) -> Option<&'p str> {
     let rest = path.strip_prefix("/runs/")?;
     let name = rest.strip_suffix(tail)?;
-    runs::valid_run(name).then_some(name)
+    family::family_name(name).then_some(name)
 }
 
 /// Answers `path` when a plugin has a route for it: `Ok(true)` once
@@ -228,7 +230,7 @@ pub fn route(req: &mut Req<'_>, path: &str) -> io::Result<bool> {
     // family
     if let Some(rest) = path.strip_prefix("/family/")
         && let Some((name, f)) = rest.split_once('/')
-        && runs::valid_run(name)
+        && family::family_name(name)
         && runs::valid_run(f)
     {
         if !get_ {
@@ -386,7 +388,7 @@ fn family_json(req: &mut Req<'_>, name: &str) -> io::Result<()> {
 
 pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, String> {
     let st = family::family_state(name, d).map_err(|e| e.0)?;
-    let listed = live.runs();
+    let (listed, families) = live.listed();
     let (mut runs_o, mut candidates, mut summaries) =
         (IndexMap::new(), IndexMap::new(), IndexMap::new());
     let members = match get(&st, "members") {
@@ -418,7 +420,7 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
             .filter(|x| x.state.as_str() == "done")
             .count();
         let (mut n, mtime) = live.attention(&rd);
-        if live.gated(sample, &rd, &bst, Some(&listed)) {
+        if live.gated(sample, &rd, &bst, Some(&families)) {
             n = None;
         }
         runs_o.insert(
@@ -430,7 +432,7 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
                 ("done", Value::Int(done as i128)),
                 ("attention", n.unwrap_or(Value::Null)),
                 ("results", Value::Bool(mtime.is_some())),
-                ("child", Value::Bool(live.child(sample, Some(&listed)))),
+                ("child", Value::Bool(live.child(sample, Some(&families)))),
             ]),
         );
     }

@@ -300,6 +300,37 @@ impl Gate {
     }
 }
 
+/// One walk over a results folder: what is in it under a name that a family
+/// can have.
+pub struct Folders {
+    /// Those that can be listed and entered, by name.
+    pub open: Vec<(String, PathBuf)>,
+    /// The others, and the results folder itself when it cannot be read to
+    /// its end. As in [`Gate::read`], a dot name counts for nothing here.
+    pub closed: Vec<PathBuf>,
+}
+
+impl Folders {
+    pub fn of(root: &Path) -> Folders {
+        let mut closed = Vec::new();
+        let mut open = folders(root, &mut closed);
+        open.retain(|(name, dir)| {
+            let shut = shut(dir);
+            if shut && !name.starts_with('.') {
+                closed.push(dir.clone());
+            }
+            !shut
+        });
+        Folders { open, closed }
+    }
+}
+
+/// Whether `dir` is there and cannot be listed or entered.
+fn shut(dir: &Path) -> bool {
+    let no = |e: io::Error| !absent(&e);
+    fs::read_dir(dir).is_err_and(no) || fs::symlink_metadata(dir.join(MEMBERS)).is_err_and(no)
+}
+
 /// The folders under `root` that a family can have, with their names.
 fn folders(root: &Path, closed: &mut Vec<PathBuf>) -> Vec<(String, PathBuf)> {
     let entries = match fs::read_dir(root) {

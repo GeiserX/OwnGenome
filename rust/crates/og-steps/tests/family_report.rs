@@ -2299,6 +2299,12 @@ fn families_file() {
             "line 2: family name 'f/a' may hold only letters",
         ),
         (
+            "another family's name with a dot",
+            format!("{head}fa\tkid\tmale\t.\t.\t.\n.fb\tmum\tfemale\t.\t.\t.\n"),
+            "line 3: family name '.fb' may not start with '.', because that hides the family's folder: remove the \
+             dot, for example 'fb'",
+        ),
+        (
             "a family name equal to a sample",
             format!("{head}kid\tkid\tmale\t.\t.\t.\nkid\tmum\tfemale\t.\t.\t.\n"),
             "the family name 'kid' is also a person's name (line 2)",

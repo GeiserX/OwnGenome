@@ -112,6 +112,28 @@ pub fn bad_name(v: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
+/// Why a new family cannot have this name, which its folder gets too.
+fn family_name_error(name: &str) -> Option<String> {
+    if bad_name(name) {
+        return Some(format!(
+            "family name '{name}' may hold only letters, digits, '.', '_' and '-' and may not start with '-' \
+             (it names the family's folder)"
+        ));
+    }
+    let bare = name.trim_start_matches(['.', '-']);
+    let bare = if bare.is_empty() {
+        DEFAULT_FAMILY
+    } else {
+        bare
+    };
+    name.starts_with('.').then(|| {
+        format!(
+            "family name '{name}' may not start with '.', because that hides the family's folder: remove the \
+             dot, for example '{bare}'"
+        )
+    })
+}
+
 /// Text lines of a file as Python's `open(path)` reads them: universal
 /// newlines, strict UTF-8, each line without its ending.
 pub fn text_lines(path: &str) -> Result<Vec<String>, Die> {
@@ -154,6 +176,25 @@ pub fn read_pedigree(path: &str) -> Result<(Vec<Row>, Vec<String>), Die> {
     Ok(parse_pedigree(path, &text_lines(path)?))
 }
 
+/// The columns that a header line names, leading `#` dropped.
+fn columns(line: &str) -> Vec<String> {
+    line.trim_end_matches(['\r', '\n'])
+        .trim_start_matches('#')
+        .split('\t')
+        .map(|c| lower(strip(c, None)))
+        .collect()
+}
+
+/// A column that the header, the first line that is not blank, names twice.
+fn column_twice(path: &str, lines: &[String]) -> Option<String> {
+    let head = columns(lines.iter().find(|l| !strip(l, None).is_empty())?);
+    let twice = |c: &&String| head.iter().filter(|x| x == c).count() > 1;
+    let c = head.iter().filter(|c| !c.is_empty()).find(twice)?;
+    Some(format!(
+        "{path}: the column '{c}' is in the header twice: keep one"
+    ))
+}
+
 /// [`read_pedigree`] on lines already read; `path` names the file in messages.
 pub fn parse_pedigree(path: &str, lines: &[String]) -> (Vec<Row>, Vec<String>) {
     let (mut rows, mut errors) = (Vec::new(), Vec::new());
@@ -165,11 +206,7 @@ pub fn parse_pedigree(path: &str, lines: &[String]) -> (Vec<Row>, Vec<String>) {
             continue;
         }
         let Some(head) = &header else {
-            let head: Vec<String> = line
-                .trim_start_matches('#')
-                .split('\t')
-                .map(|c| lower(strip(c, None)))
-                .collect();
+            let head = columns(line);
             if !head.iter().any(|c| c == "sample") {
                 return (
                     Vec::new(),
@@ -446,7 +483,8 @@ pub type Families = IndexMap<Option<String>, Vec<Row>>;
 /// The families of a file's rows, and the problems found. The family column
 /// is filled on every row or on none; a person is in one family; the
 /// parents and partner a row names are in its own family; a family name
-/// follows the sample-name rule and is no person's name.
+/// follows the sample-name rule, does not start with a dot and is no person's
+/// name.
 pub fn split_families(rows: &[Row], path: &str) -> (Families, Vec<String>) {
     let single = |rows: &[Row]| -> Families {
         let mut f = Families::new();
@@ -476,11 +514,8 @@ pub fn split_families(rows: &[Row], path: &str) -> (Families, Vec<String>) {
             }
             continue;
         }
-        if bad_name(fam) {
-            errors.push(format!(
-                "{where_}: family name '{fam}' may hold only letters, digits, '.', '_' and '-' and may not start \
-                 with '-' (it names the family's folder)"
-            ));
+        if let Some(why) = family_name_error(fam) {
+            errors.push(format!("{where_}: {why}"));
             continue;
         }
         let s = r.field("sample");
@@ -548,13 +583,19 @@ pub fn split_families(rows: &[Row], path: &str) -> (Families, Vec<String>) {
 /// One family of a families file (or a pedigree): the family named, else
 /// the one `sample` is in, else the file's only family. The name is
 /// [`DEFAULT_FAMILY`] (or the `family` given) for a file without the
-/// family column; `None` with no rows when `sample` is in no family.
+/// family column; `None` with no rows when `sample` is in no family. The
+/// name given and every name in the file are checked first.
 pub fn family_rows(
     path: &str,
     family: Option<&str>,
     sample: Option<&str>,
 ) -> Result<(Option<String>, Vec<Row>), Die> {
-    let (rows, errors) = read_pedigree(path)?;
+    if let Some(why) = family.and_then(family_name_error) {
+        return Err(Die::one(why));
+    }
+    let lines = text_lines(path)?;
+    let (rows, mut errors) = parse_pedigree(path, &lines);
+    errors.extend(column_twice(path, &lines));
     if !errors.is_empty() {
         return Err(Die::new(errors));
     }
@@ -565,12 +606,6 @@ pub fn family_rows(
     let has_sample = |rs: &[Row], s: &str| rs.iter().any(|r| r.field("sample") == s);
     if let Some(rs) = fams.shift_remove(&None) {
         let name = family.unwrap_or(DEFAULT_FAMILY);
-        if bad_name(name) {
-            return Err(Die::one(format!(
-                "family name '{name}' may hold only letters, digits, '.', '_' and '-' and may not start with '-' \
-                 (it names the family's folder)"
-            )));
-        }
         for r in &rs {
             if r.field("sample") == name
                 || ["father", "mother", "partner"].iter().any(|k| {

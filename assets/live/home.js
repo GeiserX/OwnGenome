@@ -44,8 +44,7 @@
     if (!row.childNodes.length) { add(row, el('span', { 'class': 'dim' }, 'No finding in what was assessed; read the caveats')); }
     return row;
   }
-  // The runs whose results to act on stay closed on this page: a child in any family, and, while a family's
-  // members cannot be read, every run that no readable family lists (it may be that family's child).
+  // The runs whose results to act on stay closed on this page: those that runs.json marks as a child's.
   var closedRuns = {};
   function tile(m, fam, r, colour) {
     var div = el('div', { 'class': 'ptile person-card' + (r ? ' has-run' : ' norun') + (r && r.state === 'running' ? ' running' : ''),
@@ -144,15 +143,7 @@
       (followUp === 1 ? 'asks' : 'ask') + ' a clinician to confirm or follow up.' : '.';
     // A child of a family: results to act on stay closed on this page too (the report opens them).
     closedRuns = {};
-    var listed = {};
-    var rolesUnknown = fams.some(function (f) { return !f.members.length; });
-    fams.forEach(function (f) {
-      f.members.forEach(function (m) {
-        listed[m.sample] = true;
-        if (f.members.some(function (x) { return x.sample === m.father || x.sample === m.mother; })) { closedRuns[m.sample] = true; }
-      });
-    });
-    if (rolesUnknown) { runs.forEach(function (r) { if (!listed[r.name]) { closedRuns[r.name] = true; } }); }
+    runs.forEach(function (r) { if (r.child !== false) { closedRuns[r.name] = true; } });
     function closedTitle(r, f) { return closedRuns[r.name] && f.level === 'act' ? 'A result to act on, closed until opened on the report' : f.title; }
     // The line of a person and level in the attention list. A child's closed results to act on name none of them,
     // so the line says how many there are, as the headline counts them: "Two results to act on, closed ...".

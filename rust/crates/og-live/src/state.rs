@@ -14,7 +14,7 @@
 //!
 //! No path, task tag or parameter of a message reaches a page.
 
-use crate::family::{inside, realpath};
+use crate::family::{Families, family_name, inside, known_families, realpath};
 use crate::runs::{self, Run};
 use crate::server::{AccessLog, Config};
 use indexmap::IndexMap;
@@ -838,12 +838,19 @@ impl Live {
 
     /// Every run the site knows now.
     pub fn runs(&self) -> BTreeMap<String, Run> {
-        runs::list(&self.root, &self.store.known())
+        self.listed().0
+    }
+
+    /// The same, with the families it was made from.
+    pub fn listed(&self) -> (BTreeMap<String, Run>, Families) {
+        let families = known_families(&self.root);
+        let runs = runs::list(&self.root, &self.store.known(), &families);
+        (runs, families)
     }
 
     /// Run `name`, when it is a valid name of a run the site knows.
     pub fn run(&self, name: &str) -> Option<Run> {
-        if !runs::valid_run(name) {
+        if !family_name(name) {
             return None;
         }
         self.runs().remove(name)
@@ -1332,14 +1339,13 @@ impl Live {
         (o.and_then(|o| get(&o, "attention").cloned()), mtime)
     }
 
-    /// Whether `name`'s pages treat it as a child, over the families the
-    /// site lists now (or those of `runs`).
-    pub fn child(&self, name: &str, runs: Option<&BTreeMap<String, Run>>) -> bool {
-        let fams = match runs {
-            Some(r) => runs::families_of(r),
-            None => runs::families_of(&self.runs()),
-        };
-        runs::child_of(&fams, name)
+    /// Whether `name`'s pages treat it as a child, over every family there is
+    /// now (or `families`), also one that the site does not list.
+    pub fn child(&self, name: &str, families: Option<&Families>) -> bool {
+        match families {
+            Some(f) => f.child(name),
+            None => known_families(&self.root).child(name),
+        }
     }
 
     /// The overview of the same publication used for results.json.
@@ -1352,14 +1358,8 @@ impl Live {
     /// Whether `name`'s own page keeps its report closed: a child whose
     /// results hold a result to act on, counted from the summary its
     /// results.json reads (summary.json while that has none).
-    pub fn gated(
-        &self,
-        name: &str,
-        d: &Path,
-        st: &State<'_>,
-        runs: Option<&BTreeMap<String, Run>>,
-    ) -> bool {
-        if !self.child(name, runs) {
+    pub fn gated(&self, name: &str, d: &Path, st: &State<'_>, families: Option<&Families>) -> bool {
+        if !self.child(name, families) {
             return false;
         }
         let o = self
@@ -1369,11 +1369,12 @@ impl Live {
     }
 
     /// `/runs.json`: each run's progress, and the families with their
-    /// members, for the home page. No result beyond the attention count,
+    /// members, for the home page, and who is a child, as their own pages
+    /// decide it. No result beyond the attention count,
     /// the counts by level, the titles of the first findings and the lead;
     /// no path.
     pub fn runs_index(&self) -> Value {
-        let runs = self.runs();
+        let (runs, families) = self.listed();
         let keep: BTreeSet<PathBuf> = runs
             .values()
             .map(|r| r.folder(&self.root).join("summary.json"))
@@ -1407,6 +1408,8 @@ impl Live {
             item.insert("name".into(), s(name));
             item.insert("kind".into(), s(&r.kind));
             item.insert("url".into(), Value::Str(url));
+            let child = self.child(name, Some(&families));
+            item.insert("child".into(), Value::Bool(child));
             item.insert("state".into(), field("state"));
             item.insert("started_utc".into(), field("started_utc"));
             item.insert("last_heard_utc".into(), field("last_heard_utc"));
@@ -1422,7 +1425,7 @@ impl Live {
             // closed: when the summary its results.json reads, or the
             // overview above, has one, that summary's overview replaces it,
             // so the home page closes the child exactly when its page does.
-            if self.child(name, Some(&runs)) {
+            if child {
                 let so = self.summary_overview(name, &d, &st);
                 if so.is_some() && (has_act(so.as_ref()) || has_act(o.as_ref())) {
                     o = so;

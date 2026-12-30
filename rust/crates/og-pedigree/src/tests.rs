@@ -107,6 +107,50 @@ fn families_split_by_column() {
     assert!(!e.is_empty());
 }
 
+/// The name given and every name in the file are checked before a family is
+/// taken out of it.
+#[test]
+fn a_new_family_name_is_refused_wherever_it_stands() {
+    let dir = std::env::temp_dir().join(format!("og-pedigree-new-name-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p.tsv");
+    let path = file.to_str().unwrap();
+    let ask = |text: &str, family: Option<&str>| {
+        std::fs::write(path, text).unwrap();
+        family_rows(path, family, None).map_err(|d| d.lines.join("|"))
+    };
+    let dot = |name: &str, instead: &str| {
+        format!(
+            "family name '{name}' may not start with '.', because that hides the family's folder: remove the dot, \
+             for example '{instead}'"
+        )
+    };
+    let two = "family\tsample\ngood\tA\n.fa\tB\n";
+    let in_file = format!("{path} line 3: {}", dot(".fa", "fa"));
+    for family in [None, Some("good")] {
+        assert_eq!(ask(two, family).unwrap_err(), in_file, "{family:?}");
+    }
+    let one = "sample\nA\nB\n";
+    for (name, instead) in [(".fa", "fa"), ("..", "family"), (".-x", "x")] {
+        assert_eq!(ask(one, Some(name)).unwrap_err(), dot(name, instead));
+        assert_eq!(ask(two, Some(name)).unwrap_err(), dot(name, instead));
+    }
+    let slash = ask(two, Some("f/a")).unwrap_err();
+    assert!(slash.contains("may hold only letters"), "{slash}");
+    for (head, column) in [
+        ("sample\tSample", "sample"),
+        ("##family\tsample\tfamily", "family"),
+    ] {
+        let said = ask(&format!("{head}\nA\tB\tA\n"), None).unwrap_err();
+        let want = format!("{path}: the column '{column}' is in the header twice: keep one");
+        assert!(said.contains(&want), "{said}");
+    }
+    for name in ["_fa", "f.a", "0"] {
+        assert!(ask(one, Some(name)).is_ok(), "{name}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn family_name_collision_ignores_missing_relatives() {
     let dir = std::env::temp_dir().join(format!("og-pedigree-family-name-{}", std::process::id()));

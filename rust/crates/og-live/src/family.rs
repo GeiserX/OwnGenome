@@ -56,7 +56,7 @@ use std::time::SystemTime;
 
 use indexmap::IndexMap;
 use og_io::{Lines, Utf8};
-use og_pedigree::gate::{self, Answer, Gate, Why};
+use og_pedigree::gate::{self, Answer, Folders, Gate, Why};
 use og_pedigree::layout::{self, People};
 use og_pedigree::{PED_COLUMNS, run_mark};
 pub use og_summary::repeat_holds::hold_saved;
@@ -282,23 +282,21 @@ pub fn valid_name(n: &str) -> bool {
         && cs.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// The family folders under `root`, `(name, dir)` sorted by name.
+/// A name that a family's folder can have, those of earlier versions too: a
+/// run name, or one that starts with `.` or `_`.
+pub fn family_name(n: &str) -> bool {
+    !og_pedigree::bad_name(n) && !matches!(n, "." | "..")
+}
+
+/// The family folders under `root` that can be listed and entered,
+/// `(name, dir)` sorted by name.
 pub fn family_dirs(root: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(rd) = fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = rd
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .collect();
-    names.sort();
-    names
-        .into_iter()
-        .filter_map(|n| {
-            let d = root.join(&n);
-            (!n.starts_with('.') && valid_name(&n) && inside(&d, root) && is_family(&d))
-                .then_some((n, d))
-        })
-        .collect()
+    families_of(Folders::of(root).open, root)
+}
+
+fn families_of(mut dirs: Vec<(String, PathBuf)>, root: &Path) -> Vec<(String, PathBuf)> {
+    dirs.retain(|(_, d)| inside(d, root) && is_family(d));
+    dirs
 }
 
 // --- the family's files -----------------------------------------------------------------
@@ -2300,12 +2298,60 @@ pub fn site_page(name: &str, d: &Path, root: &Path, input: &Value) -> Result<Val
     Ok(out)
 }
 
-/// Each family folder under `root` as /runs.json lists it. `members` is []
-/// while the pedigree cannot be read; `unreadable` while family.json cannot
-/// be built from the folder.
+/// Each family folder under `root` as /runs.json lists it, without those that
+/// cannot be listed or entered. `members` is [] while the pedigree cannot be
+/// read; `unreadable` while family.json cannot be built from the folder.
 pub fn families(root: &Path) -> Vec<Value> {
+    known_families(root).open
+}
+
+/// The families under a results folder.
+pub struct Families {
+    /// Those a page may name ([`families`]).
+    pub open: Vec<Value>,
+    /// A folder that cannot be listed or entered can be a family's too. It
+    /// counts for who is a child, and no page may name it. Its members are []
+    /// unless its files can be read all the same.
+    pub closed: Vec<Value>,
+}
+
+impl Families {
+    /// Whether the pages of `sample` treat it as a child ([`child_of`]).
+    ///
+    /// [`child_of`]: crate::runs::child_of
+    pub fn child(&self, sample: &str) -> bool {
+        crate::runs::child_of(self.open.iter().chain(&self.closed), sample)
+    }
+
+    /// Whether `name` is that of a closed folder.
+    pub fn hides(&self, name: &str) -> bool {
+        let named = |f: &Value| matches!(get(f, "name"), Ok(Some(Value::Str(n))) if n == name);
+        self.closed.iter().any(named)
+    }
+}
+
+/// Every family folder under `root`, from one walk.
+pub fn known_families(root: &Path) -> Families {
     let gate = Gate::read(root);
-    family_dirs(root)
+    let folders = Folders::of(root);
+    let closed = folders
+        .closed
+        .iter()
+        .map(|d| {
+            let name = if d == root {
+                String::new()
+            } else {
+                folder_name(d)
+            };
+            let people = members_of(d).map(|p| people_rows(&p)).unwrap_or_default();
+            obj([
+                ("name", Value::Str(name)),
+                ("members", Value::Array(people)),
+                ("unreadable", Value::Bool(true)),
+            ])
+        })
+        .collect();
+    let open = families_of(folders.open, root)
         .into_iter()
         .map(|(n, d)| {
             let people = members_of(&d).map(|p| people_rows(&p)).unwrap_or_default();
@@ -2323,7 +2369,8 @@ pub fn families(root: &Path) -> Vec<Value> {
                 ("unreadable", Value::Bool(!readable)),
             ])
         })
-        .collect()
+        .collect();
+    Families { open, closed }
 }
 
 // --- the command line -------------------------------------------------------------------

@@ -3,19 +3,19 @@
 //!
 //! A run is a folder under the root that holds `logs/run_status.tsv`,
 //! `nextflow/` or `run_manifest.tsv` (a person's run), a run known only
-//! from its stored messages, or a family folder (`og live family`). Who is a
-//! child ([`child_of`]) is computed from the families' files on each
-//! request, failing closed while a family cannot be read.
+//! from its stored messages, or a family folder (`og live family`). A folder
+//! that cannot be listed or entered is no run, also when its messages are
+//! stored. Who is a child ([`child_of`]) is computed from the families' files
+//! on each request, failing closed while a family cannot be read.
 //!
 //! A run folder serves only what its report links to by a relative href,
 //! the files a plugin names ([`crate::plugins::RUN_GLOBS`]), and the one
 //! HTML file of a folder the report links (CPSR's report in `cpsr/`).
 //! Nothing that resolves out of the run folder or the root is served.
 
-use crate::family::{inside, realpath};
+use crate::family::{Families, inside, realpath};
 use crate::state::get;
 use crate::static_files::{normpath, unescape};
-use indexmap::IndexMap;
 use og_summary::publication::{Publication, SNAPSHOT};
 use og_summary::secondary_findings::{ANNOTSV_SPANS_MARKER, REPORT_MARKER};
 use pycompat::json::Value;
@@ -56,16 +56,6 @@ impl Run {
     pub fn is_family(&self) -> bool {
         self.kind == "family"
     }
-
-    /// The run as `/runs.json` and `child_of` read a family:
-    /// `{name, members, unreadable}`.
-    pub fn family_value(&self) -> Value {
-        let mut o = IndexMap::new();
-        o.insert("name".into(), Value::Str(self.name.clone()));
-        o.insert("members".into(), Value::Array(self.members.clone()));
-        o.insert("unreadable".into(), Value::Bool(self.unreadable));
-        Value::Object(o)
-    }
 }
 
 fn truthy(v: Option<&Value>) -> bool {
@@ -78,7 +68,8 @@ fn truthy(v: Option<&Value>) -> bool {
 /// treated as a child too (fail closed): every run while its members cannot
 /// be read (an empty member list), and the members it lists while another
 /// of its files cannot be read (`unreadable`).
-pub fn child_of(families: &[Value], name: &str) -> bool {
+pub fn child_of<'a>(families: impl IntoIterator<Item = &'a Value>, name: &str) -> bool {
+    let families: Vec<&Value> = families.into_iter().collect();
     let listed = |f: &Value| -> Vec<Value> {
         match get(f, "members") {
             Some(Value::Array(ms)) => ms
@@ -103,8 +94,9 @@ pub fn child_of(families: &[Value], name: &str) -> bool {
 }
 
 /// The runs under `root`, by name: the person runs' folders, then the runs
-/// known from `known` (their stored messages), then the family folders.
-pub fn list(root: &Path, known: &[String]) -> BTreeMap<String, Run> {
+/// known from `known` (their stored messages), then the family folders. The
+/// folders that cannot be listed or entered are left out.
+pub fn list(root: &Path, known: &[String], families: &Families) -> BTreeMap<String, Run> {
     let mut out = BTreeMap::new();
     let mut names: Vec<String> = fs::read_dir(root)
         .map(|rd| {
@@ -148,18 +140,19 @@ pub fn list(root: &Path, known: &[String]) -> BTreeMap<String, Run> {
             unreadable: false,
         });
     }
-    for f in crate::family::families(root) {
-        let Some(Value::Str(name)) = get(&f, "name") else {
+    out.retain(|name, _| !families.hides(name));
+    for f in &families.open {
+        let Some(Value::Str(name)) = get(f, "name") else {
             continue;
         };
-        if !valid_run(name) || out.contains_key(name) {
+        if out.contains_key(name) {
             continue;
         }
-        let dir = match get(&f, "dir") {
+        let dir = match get(f, "dir") {
             Some(Value::Str(d)) => Some(PathBuf::from(d)),
             _ => None,
         };
-        let members = match get(&f, "members") {
+        let members = match get(f, "members") {
             Some(Value::Array(m)) => m.clone(),
             _ => Vec::new(),
         };
@@ -168,24 +161,16 @@ pub fn list(root: &Path, known: &[String]) -> BTreeMap<String, Run> {
             Run {
                 name: name.clone(),
                 dir,
-                kind: match get(&f, "kind") {
+                kind: match get(f, "kind") {
                     Some(Value::Str(k)) => k.clone(),
                     _ => "other".into(),
                 },
                 members,
-                unreadable: truthy(get(&f, "unreadable")),
+                unreadable: truthy(get(f, "unreadable")),
             },
         );
     }
     out
-}
-
-/// The families among `runs`, as [`child_of`] reads them.
-pub fn families_of(runs: &BTreeMap<String, Run>) -> Vec<Value> {
-    runs.values()
-        .filter(|r| r.is_family())
-        .map(Run::family_value)
-        .collect()
 }
 
 /// The relative links of `<run>_report.html`: every `href="..."` up to a
@@ -356,6 +341,7 @@ pub(crate) fn filtered_report_exists(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use indexmap::IndexMap;
 
     fn fam(members: &[(&str, &str, &str)], unreadable: bool) -> Value {
         let ms = members
