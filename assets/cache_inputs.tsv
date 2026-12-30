@@ -11,6 +11,23 @@
 # input to its file, or empty when absent; an output into a staging folder
 # that cache_seal publishes from).
 step	run	kind	role	path
+03	extract	in	source	$REALIGN_SOURCE
+03	extract	res	target	$REALIGN_TARGET
+03	extract	res	target_fai	${REALIGN_TARGET}.fai
+03	extract	res-opt	decode	$REALIGN_DECODE
+03	extract	res-opt	decode_fai	${REALIGN_DECODE}.fai
+03	extract	out	pairs	$REALIGN_EXTRACT_MANIFEST
+03	finalize	in	source	$REALIGN_SOURCE
+03	finalize	res	target	$REALIGN_TARGET
+03	finalize	res	target_fai	${REALIGN_TARGET}.fai
+03	finalize	res-opt	decode	$REALIGN_DECODE
+03	finalize	res-opt	decode_fai	${REALIGN_DECODE}.fai
+03	finalize	in	pairs	$REALIGN_EXTRACT_MANIFEST
+03	finalize	in	index_proof	$REALIGN_INDEX_PROOF
+03	finalize	out	bam	$REALIGN_BAM
+03	finalize	out	bai	${REALIGN_BAM}.bai
+03	finalize	out	counts	$REALIGN_COUNTS
+03	finalize	out	manifest	$REALIGN_MANIFEST
 03a	call	in	alignment	$BAM
 03a	call	res	reference	$REF
 03a	call	res-opt	par	$MALE_PAR

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # DeepVariant — Variant calling (BAM to VCF and gVCF)
 # Usage: ./scripts/03-deepvariant.sh <sample_name> [male|female]
-# Input: sorted BAM + GRCh38 reference
+# Input: <sample>_sorted.bam[.bai] or <sample>_sorted.cram[.crai] and the target FASTA.
+# INPUT=bam|cram selects a source. CRAM_REF names its original indexed FASTA.
+# CRAM_REFGET=true permits digest-only downloads. REALIGN_ALIGNER=minimap2
+# or bwamem2 and REALIGN_TRIM=true apply only to mismatched short reads.
 # Output: <sample>.vcf.gz with SNPs and small indels (~5.5M variants per 30X
 #   WGS) and <sample>.g.vcf.gz, which also records the stretches where the
 #   sample matches the reference (steps 07, 14 and 25 read hom-ref genotypes
@@ -44,6 +47,7 @@
 #     (exit 2) when Docker cannot give the image a GPU. Unset: the CPU image.
 #     CUDA_VISIBLE_DEVICES, when set, is passed on and picks the GPUs.
 set -euo pipefail
+CACHE_RECIPE=1
 
 SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
@@ -51,6 +55,8 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/keep-user-files.sh
 . "$(dirname "$0")/lib/keep-user-files.sh"
+# shellcheck source=lib/realign.sh
+. "$PGP_ROOT/scripts/lib/realign.sh"
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 ALIGN_DIR=${ALIGN_DIR:-aligned}
@@ -71,6 +77,20 @@ DV_IMAGE=$DEEPVARIANT_IMAGE
 GPU_ARGS=()
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+CRAM="${BAM%.bam}.cram"
+case "${INPUT:-auto}" in
+  auto)
+    for pair in "$BAM" "$CRAM"; do
+      case $pair in *.bam) idx=$pair.bai ;; *) idx=$pair.crai ;; esac
+      if [[ ! -f $pair && ( -e $idx || -L $idx ) ]]; then realign_fail "Found an index without its alignment."; fi
+    done
+    if [[ ! -f $BAM || ( ! -f $BAM.bai && -f $CRAM && -f $CRAM.crai ) ]]; then
+      if [ -f "$CRAM" ]; then BAM=$CRAM; fi
+    fi ;;
+  cram) BAM=$CRAM ;;
+  bam) ;;
+  *) realign_fail "Step 03 accepts INPUT=auto, bam or cram." ;;
+esac
 REF="$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/${VCF_OUT_DIR}"
 VCF="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
@@ -125,7 +145,7 @@ if [ "$MODEL_TYPE" = WES ]; then
 fi
 
 echo "=== DeepVariant: ${SAMPLE} ==="
-echo "Input BAM: ${BAM}"
+echo "Input alignment: ${BAM}"
 echo "Model type: ${MODEL_TYPE}"
 echo "Reference: ${REF}"
 echo "Threads: ${THREADS}, memory: ${DV_MEM}"
@@ -146,7 +166,7 @@ esac
 echo "Output: ${VCF} and ${GVCF}"
 
 # Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "$PAR_BED"; do
+for f in "$BAM" "$REF" "$PAR_BED"; do
   if [ ! -f "$f" ]; then
     echo "ERROR: File not found: ${f}" >&2
     exit 1
@@ -162,9 +182,24 @@ if [ -s "$REF_DICT" ]; then dict_c=$(cpath "$REF_DICT"); fi
 # refuses a long-read BAM. PACBIO and ONT_R104 are the models for one.
 SHORT_READ_MODEL=""
 case "$MODEL_TYPE" in WGS|WES) SHORT_READ_MODEL=$MODEL_TYPE ;; esac
-run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/scripts/lib/input-validation.sh:/pgp-input-validation.sh:ro" \
-  "$SAMTOOLS_IMAGE" bash /pgp-input-validation.sh alignment "$(cpath "$BAM")" \
-  "$REF_FASTA_C" "${REF_FASTA_C}.fai" "$dict_c" "$SHORT_READ_MODEL"
+[ ! -L "$OUTPUT_DIR" ] || realign_fail "VCF_OUT_DIR cannot be a symlink."
+verdict=$(run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/scripts/lib/input-validation.sh:/pgp-input-validation.sh:ro" \
+  "$SAMTOOLS_IMAGE" bash /pgp-input-validation.sh classify "$(cpath "$BAM")" \
+  "$REF_FASTA_C" "${REF_FASTA_C}.fai" "$dict_c" "$SHORT_READ_MODEL" "$MODEL_TYPE")
+recovered=false
+case "$verdict" in
+  match)
+    if [[ $BAM == *.cram || ! -f $BAM.bai ]]; then realign_start match; fi ;;
+  $'recover\tFirst difference: '?*)
+    [[ $verdict != *$'\n'* && ${verdict#*$'\t'} != *$'\t'* ]] || realign_fail "Malformed alignment verdict."
+    [ -n "$SHORT_READ_MODEL" ] || realign_fail "Cannot recover long reads."
+    realign_calls_empty
+    echo "${verdict#*$'\t'}"
+    realign_start recover
+    recovered=true ;;
+  *) realign_fail "Missing or malformed alignment verdict." ;;
+esac
+echo "Calling from $BAM"
 
 # DeepVariant's ONT model is trained on R10.4 reads, and DeepVariant has no
 # model for older nanopore chemistry (R9.4.1): it would still write a VCF,
@@ -223,16 +258,25 @@ if $DV_GPU; then
 fi
 
 mkdir -p "$OUTPUT_DIR"
-cleanup() { rm -rf "$TMP_DIR" "${PART}".*; }
-cleanup
+if $recovered; then
+  realign_calls_empty
+  call_stage=$(mktemp -d "$OUTPUT_DIR/.calls.XXXXXXXX")
+  PART="$call_stage/$SAMPLE.part"
+  TMP_DIR="$call_stage/deepvariant_tmp"
+fi
+cleanup() {
+  if $recovered; then rm -rf "$call_stage"; else rm -rf "$TMP_DIR" "${PART}".*; fi
+  if [ -n "$CONTAINER_LOCK" ]; then realign_cleanup; fi
+}
+if ! $recovered; then rm -rf "$TMP_DIR" "${PART}".*; fi
 trap cleanup EXIT
 mkdir -p "$TMP_DIR"
 
-OUT_C=$(cpath "$OUTPUT_DIR")
+OUT_C=$(cpath "${PART%/*}")
 DV_ARGS=(
   --model_type="${MODEL_TYPE}"
   --ref="${REF_FASTA_C}"
-  --reads="/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+  --reads="$(cpath "$BAM")"
   --output_vcf="${OUT_C}/${SAMPLE}.part.vcf.gz"
   --output_gvcf="${OUT_C}/${SAMPLE}.part.g.vcf.gz"
   --intermediate_results_dir="${OUT_C}/deepvariant_tmp"
@@ -273,9 +317,22 @@ bash "${PGP_ROOT}/scripts/lib/input-validation.sh" record-pair DeepVariant \
 # The old indexes go first, so an index never sits next to a file it was not
 # built from. The gVCF goes before the VCF: run-all.sh takes a VCF with its
 # index as a finished call, so the VCF pair is the last thing to appear.
-rm -f "${VCF}.tbi" "${GVCF}.tbi" "${GVCF}.pair.tsv"
-put_new "${PART}.g.vcf.gz" "$GVCF" "${PART}.g.vcf.gz.tbi" "${GVCF}.tbi" "${PART}.vcf.gz" "$VCF" \
-  "${PART}.g.vcf.gz.pair.tsv" "${GVCF}.pair.tsv" "${PART}.vcf.gz.tbi" "${VCF}.tbi"
+if $recovered; then
+  realign_calls_empty
+  parts=(g.vcf.gz g.vcf.gz.tbi g.vcf.gz.pair.tsv vcf.gz vcf.gz.tbi)
+  for ext in "${parts[@]}"; do
+    _record "$PART.$ext" "$call_stage/$SAMPLE.$ext"
+  done
+  take_name --new "$call_stage/.og-written.sha256" "$OUTPUT_DIR/.og-written.sha256"
+  for ext in "${parts[@]}"; do
+    take_name --new "$PART.$ext" "$OUTPUT_DIR/$SAMPLE.$ext"
+  done
+  OUT_C=$(cpath "$OUTPUT_DIR")
+else
+  rm -f "${VCF}.tbi" "${GVCF}.tbi" "${GVCF}.pair.tsv"
+  put_new "${PART}.g.vcf.gz" "$GVCF" "${PART}.g.vcf.gz.tbi" "${GVCF}.tbi" "${PART}.vcf.gz" "$VCF" \
+    "${PART}.g.vcf.gz.pair.tsv" "${GVCF}.pair.tsv" "${PART}.vcf.gz.tbi" "${VCF}.tbi"
+fi
 
 echo "=== DeepVariant complete ==="
 echo "VCF:  ${VCF}"
