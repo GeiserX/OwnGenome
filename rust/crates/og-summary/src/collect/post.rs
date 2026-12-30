@@ -234,6 +234,7 @@ pub(super) fn collect_folder(input: &Input, folder: Folder) -> Result<Value, Str
         });
     let declared_sex = declared(input, &folder, qc_declared(&a));
     post_c(input, &folder, &mut c, &others(&b), declared_sex.as_deref());
+    super::older::mark_selected_report(&mut c, &b, folder.run.as_ref());
     let cyp2d6 = group_b::cyp2d6(input, &folder.index, &b);
     let mut sections = in_order(a.into_iter().chain(b).chain(c).collect());
     let selected = super::sections::selected_no_result(
@@ -535,6 +536,12 @@ fn others(b: &[Section]) -> Others {
     };
     Others {
         cpic: sec("cpic").map(|s| s.state),
+        cpic_ugt1a1: sec("cpic")
+            .filter(|s| s.state == State::Ok)
+            .and_then(|s| match &s.data {
+                Some(Data::Cpic(c)) => c.verified_ugt1a1(),
+                _ => None,
+            }),
         traits: None,
         pypgx: sec("pypgx")
             .filter(|s| live(s))

@@ -53,12 +53,25 @@
      "type": "array",
      "items": {
       "type": "object",
-      "required": ["file", "date", "step", "result"],
+      "required": [
+       "file",
+       "date",
+       "step",
+       "result"
+      ],
       "properties": {
-       "file": {"type": "string"},
-       "date": {"type": "string"},
-       "step": {"type": "string"},
-       "result": {"type": "string"}
+       "file": {
+        "type": "string"
+       },
+       "date": {
+        "type": "string"
+       },
+       "step": {
+        "type": "string"
+       },
+       "result": {
+        "type": "string"
+       }
       }
      }
     },
@@ -86,11 +99,39 @@
   },
   "clinical_assessment": {
    "type": "object",
-   "required": ["version", "outcome", "witness"],
+   "required": [
+    "version",
+    "outcome",
+    "witness"
+   ],
    "properties": {
-    "version": {"enum": [1, 2, 3, 4, 5, 6, 7]},
-    "outcome": {"enum": ["hom", "hemi", "trans", "unphased", "unclear"]},
-    "witness": {"type": "array", "items": {"type": "string"}, "maxItems": 2}
+    "version": {
+     "enum": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ]
+    },
+    "outcome": {
+     "enum": [
+      "hom",
+      "hemi",
+      "trans",
+      "unphased",
+      "unclear"
+     ]
+    },
+    "witness": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 2
+    }
    }
   },
   "carrier_row": {
@@ -700,6 +741,19 @@
            "description": "Genes whose call rests on positions PharmCAT never read; written only when there is one.",
            "type": "integer",
            "minimum": 1
+          },
+          "undocumented_checked": {
+           "type": "boolean"
+          },
+          "undocumented_held": {
+           "type": "boolean"
+          },
+          "recommendations_sha256": {
+           "type": "string",
+           "pattern": "^[0-9a-f]{64}$"
+          },
+          "pgx_sanitized": {
+           "type": "boolean"
           }
          }
         }
@@ -1243,6 +1297,9 @@
            "additionalProperties": {
             "type": "string"
            }
+          },
+          "pgx_sanitized": {
+           "type": "boolean"
           }
          }
         }
@@ -2690,6 +2747,9 @@
        ]
       }
      }
+    },
+    "pgx_sanitized": {
+     "type": "boolean"
     }
    }
   },

@@ -111,16 +111,19 @@ pub fn lines(text: &str) -> impl Iterator<Item = io::Result<&str>> {
     text.split_inclusive('\n').map(Ok)
 }
 
-/// `json.load(open(path))`, with Python's message on a failure.
-pub fn load_json(path: &str) -> Result<Value, PyErr> {
-    let text = read_text(path)?;
+/// `json.load(open(path))`, returning the exact raw bytes read alongside the
+/// parsed JSON so callers can hash the exact bytes they parsed.
+pub fn load_json_with_bytes(path: &str) -> Result<(Vec<u8>, Value), PyErr> {
+    let bytes = std::fs::read(path).map_err(|e| os_error(&e, path))?;
+    let raw = std::str::from_utf8(&bytes).map_err(|e| decode_error(&bytes, &e))?;
+    let text = universal_newlines(raw);
     if text.starts_with('\u{feff}') {
         return Err(PyErr::new(
             "JSONDecodeError",
             "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)",
         ));
     }
-    json::loads(&text).map_err(|e| match e {
+    let val = json::loads(&text).map_err(|e| match e {
         json::JsonError::Decode(what, at) => {
             // Python counts code points, and the column from the last newline.
             let before = &text[..at.min(text.len())];
@@ -136,7 +139,13 @@ pub fn load_json(path: &str) -> Result<Value, PyErr> {
             )
         }
         other => PyErr::new(other.exception(), other.to_string()),
-    })
+    })?;
+    Ok((bytes, val))
+}
+
+/// `json.load(open(path))`, with Python's message on a failure.
+pub fn load_json(path: &str) -> Result<Value, PyErr> {
+    load_json_with_bytes(path).map(|(_, v)| v)
 }
 
 /// A `csv.Error` as Python words it (no line number).

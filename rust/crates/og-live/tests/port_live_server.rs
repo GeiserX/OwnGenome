@@ -1108,7 +1108,8 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
           "cpsr":{"state":"ok","data":{"classification":{"Pathogenic":1},"call_floor_dp":10,"low_confidence":0,"plp":[
             {"gene":"BRCA1","variant":"chr1:102 A>C","final":"Pathogenic"}
           ]}},
-          "cpic":{"state":"ok","data":{"non_normal":1,"ambiguous":0,"not_called":0,"warnings":[],"genes":[
+          "pharmcat":{"state":"ok","data":{"undocumented_checked":true,"undocumented_held":false,"version":"3.4.0","html_report":true,"html_report_sha256":"92584bedc259a4f7424de759c9f5728064ff3c19d179de553fb9487330325010"}},
+          "cpic":{"state":"ok","data":{"undocumented_checked":true,"undocumented_held":false,"non_normal":1,"ambiguous":0,"not_called":0,"warnings":[],"genes":[
             {"gene":"RYR1","diplotype":"fixture","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"}
           ]}}
         }
@@ -1169,6 +1170,7 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
         concat!(
             "<meta name=\"owngenome-secondary-findings\" content=\"false\">\n",
             "<meta name=\"owngenome-annotsv-spans-filtered\" content=\"true\">\n",
+            "<meta name=\"owngenome-pgx-undocumented-guarded\" content=\"true\">\n",
             "<p>Cancer predisposition (BRCA1)</p>",
             "<a href=\"clinvar/hits.tsv\">ClinVar table</a>",
             "<a href=\"recheck/state.json\">Raw recheck</a>",
@@ -1212,10 +1214,23 @@ fn live_results_collect_cpic_from_an_in_sample_link() {
     let w = Work::new("collect-linked-cpic");
     let run = w.root().join(RUN);
     write(&run.join("logs/run_status.tsv"), "step\t27\tok\n");
-    write(
-        &run.join(format!("staged/{RUN}_phenotypes.tsv")),
-        "Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\tMalignant Hyperthermia Susceptibility\tnon-normal\n",
+    let phen = "Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\tMalignant Hyperthermia Susceptibility\tnon-normal\n";
+    let report = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+    let rec = "Synthetic recommendations.\n";
+    let proof = og_summary::pgx_holds::format_cpic_proof(
+        report.as_bytes(),
+        phen.as_bytes(),
+        rec.as_bytes(),
+        None,
+        false,
     );
+    write(&run.join(format!("pharmcat/{RUN}.report.json")), report);
+    write(&run.join(format!("staged/{RUN}_phenotypes.tsv")), phen);
+    write(
+        &run.join(format!("staged/{RUN}_cpic_recommendations.txt")),
+        rec,
+    );
+    write(&run.join(format!("staged/{RUN}_cpic.proof")), &proof);
     std::os::unix::fs::symlink("staged", run.join("cpic")).unwrap();
 
     let mut cfg = config(&w);

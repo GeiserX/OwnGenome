@@ -142,3 +142,7 @@ On an exome step 32 does not run, and the section "CYP2C19 Marker Check Without 
 - [Valproate (Depakote) label on DailyMed](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=08a65cf4-7749-4ceb-6895-8f4805e2b01f) (POLG and urea cycle contraindications)
 - [Mycophenolate (CellCept) label on DailyMed](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=37241e87-4af4-4dc3-a1aa-ea6f20d8dc40) (HGPRT deficiency)
 - [FDA: drugs that interact with CYP enzymes](https://www.fda.gov/drugs/drug-interactions-labeling/healthcare-professionals-fdas-examples-drugs-interact-cyp-enzymes-and-transporter-systems) (strong and moderate inhibitors)
+
+## Undocumented PharmCAT variations and step-27 proof
+
+PharmCAT 3.4.0 can replace called non-catalog ALT alleles with the reference allele on six genes (`CYP2C19`, `CYP2C9`, `CYP2D6`, `CYP3A5`, `SLCO1B1`, `TPMT`) while flagging `hasUndocumentedVariations` in its JSON report. Step 27 holds any gene with undocumented-variation evidence as `Unknown/Unknown` (`not called`), withholds single-position fallbacks and combined-genotype drug guidance that depend on it, and writes `cpic/<sample>_cpic.proof` binding the exact SHA-256 digests of the PharmCAT report, phenotype table, recommendations text, optional PyPGx comparison, and CYP2C19 review flag. Step 07 also writes `<sample>.report.pair.tsv` binding the JSON and HTML reports from the same PharmCAT invocation so `og summary`, `og report`, and `og live` withhold raw PharmCAT HTML whenever any gene is held or the pair cannot be verified.

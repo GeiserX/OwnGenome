@@ -19,7 +19,7 @@ fn summary(sections: &str, top: &str) -> Summary {
 fn html_shows_a_cpic_warning_even_when_every_call_is_normal() {
     let s = summary(
         r#""cpic": {"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {
-        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "undocumented_checked": true, "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
         "genes": [{"gene": "CYP2C19", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}],
         "warnings": ["Synthetic drug contraindication warning"]}}"#,
         "null",
@@ -41,7 +41,7 @@ fn both_reports_keep_what_a_phenoconversion_is_not_for() {
     let s = summary(
         &format!(
             r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
-        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "undocumented_checked": true, "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
         "genes": [{{"gene": "CYP2D6", "diplotype": "*1/*2", "phenotype": "Normal Metabolizer", "status": "normal"}}],
         "warnings": ["{}"]}}}}"#,
             warning
@@ -59,7 +59,7 @@ fn both_reports_keep_what_a_phenoconversion_is_not_for() {
 fn reports_count_and_name_a_cpic_call_with_unread_positions() {
     let s = summary(
         r#""cpic": {"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {
-        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0, "incomplete": 1,
+        "undocumented_checked": true, "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0, "incomplete": 1,
         "genes": [{"gene": "CYP2C19", "diplotype": "*1/*1",
             "phenotype": "Normal Metabolizer [incomplete: positions not read: rs4244285]",
             "status": "incomplete"}], "warnings": []}}"#,
@@ -323,7 +323,7 @@ fn reports_show_a_derived_vkorc1_genotype_with_its_derivation() {
     let s = summary(
         &format!(
             r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
-        "parse_failed": false, "non_normal": 1, "ambiguous": 0, "not_called": 0,
+        "undocumented_checked": true, "parse_failed": false, "non_normal": 1, "ambiguous": 0, "not_called": 0,
         "genes": [{{"gene": "VKORC1", "diplotype": "rs9923231 reference (C)/rs9923231 variant (T)",
             "phenotype": "{derived}", "status": "non-normal"}}], "warnings": []}}}}"#
         ),
@@ -359,7 +359,7 @@ fn legacy_and_retired_pypgx_calls_keep_their_caveat_in_both_reports() {
     let s = summary(
         &format!(
             r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
-        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 2,
+        "undocumented_checked": true, "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 2,
         "genes": [{{"gene": "CYP2C19", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}}],
         "warnings": [{warnings}]}}}}"#
         ),
@@ -379,4 +379,74 @@ fn legacy_and_retired_pypgx_calls_keep_their_caveat_in_both_reports() {
         // pypgx's legacy label for *6/*35 is not on either page.
         assert!(!report.contains("Poor Metabolizer"), "{report}");
     }
+}
+
+#[test]
+fn unverified_legacy_cpic_summary_holds_calls_withholds_links_and_marks_guarded_html() {
+    let s = summary(
+        r#""pharmcat": {"state": "ok", "source": "pharmcat/TEST.report.json", "data": {
+            "version": "3.4.0", "html_report": true
+        }},
+        "cpic": {"state": "ok", "source": "cpic/TEST_phenotypes.tsv", "data": {
+            "parse_failed": false, "non_normal": 1, "ambiguous": 0, "not_called": 0,
+            "genes": [{"gene": "TPMT", "diplotype": "*1/*3A", "phenotype": "Intermediate Metabolizer", "status": "non-normal"}],
+            "warnings": ["PharmCAT and pypgx (step 32) disagree on TPMT: PharmCAT called *1/*3A (Intermediate Metabolizer), pypgx called *1/*1 (Normal Metabolizer)."]
+        }}"#,
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    assert!(!txt.contains("Intermediate Metabolizer"), "{txt}");
+    assert!(!page.contains("Intermediate Metabolizer"), "{page}");
+    assert!(!page.contains("pharmcat/TEST.report.html"), "{page}");
+    assert!(
+        !page.contains("cpic/TEST_cpic_recommendations.txt"),
+        "{page}"
+    );
+    assert!(
+        page.contains(og_summary::pgx_holds::PGX_REPORT_MARKER),
+        "{page}"
+    );
+    assert!(
+        !page.contains(og_summary::pgx_holds::PGX_VERIFIED_MARKER),
+        "{page}"
+    );
+
+    let idx = og_render::index::build(s.root(), None, &[], &mut Vec::new()).expect("index");
+    assert!(og_summary::pgx_holds::search_index_allowed(&idx), "{idx:?}");
+}
+
+#[test]
+fn verified_held_vs_clean_pgx_summary_gates_pharmcat_html_and_emits_verified_marker() {
+    let make = |held: bool| {
+        let sha_field = if held {
+            ""
+        } else {
+            r#", "html_report_sha256": "0000000000000000000000000000000000000000000000000000000000000000""#
+        };
+        summary(
+            &format!(
+                r#""pharmcat": {{"state": "ok", "source": "pharmcat/TEST.report.json", "data": {{
+                    "undocumented_checked": true, "undocumented_held": {held}, "version": "3.4.0", "html_report": true{sha_field}
+                }}}},
+                "cpic": {{"state": "ok", "source": "cpic/TEST_phenotypes.tsv", "data": {{
+                    "undocumented_checked": true, "undocumented_held": {held},
+                    "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 1,
+                    "genes": [{{"gene": "TPMT", "diplotype": "Unknown/Unknown", "phenotype": "Indeterminate (PharmCAT undocumented variation)", "status": "not called"}}],
+                    "warnings": []
+                }}}}"#
+            ),
+            "null",
+        )
+    };
+    let held_page = html::report(&make(true)).expect("held HTML");
+    assert!(held_page.contains(og_summary::pgx_holds::PGX_REPORT_MARKER));
+    assert!(held_page.contains(og_summary::pgx_holds::PGX_VERIFIED_MARKER));
+    assert!(held_page.contains("cpic/TEST_cpic_recommendations.txt"));
+    assert!(!held_page.contains("pharmcat/TEST.report.html"));
+
+    let clean_page = html::report(&make(false)).expect("clean HTML");
+    assert!(clean_page.contains(og_summary::pgx_holds::PGX_REPORT_MARKER));
+    assert!(clean_page.contains(og_summary::pgx_holds::PGX_VERIFIED_MARKER));
+    assert!(clean_page.contains("pharmcat/TEST.report.html"));
 }

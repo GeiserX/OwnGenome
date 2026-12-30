@@ -47,6 +47,7 @@ OUTPUT="${OUTDIR}/${SAMPLE}_cpic_recommendations.txt"
 COMPARISON="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pharmcat_comparison.tsv"
 RUN_FILE="${OUTDIR}/${SAMPLE}_cpic.run"
 withdraw_results "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON" "$RUN_FILE"
+withdraw_results "${OUTDIR}/${SAMPLE}_cpic.proof"
 
 # Match the standalone summary: compare both output layouts. An older
 # report cannot resolve a tie between different reports at the newest time.

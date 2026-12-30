@@ -215,6 +215,7 @@ fn empty_index(root: &Value) -> Value {
     m.insert("generated_utc".to_owned(), field("generated_utc"));
     m.insert("terms".to_owned(), Value::Object(indexmap::IndexMap::new()));
     og_summary::secondary_findings::mark_filtered_sidecar(&mut m, root);
+    og_summary::pgx_holds::mark_guarded_sidecar(&mut m);
     Value::Object(m)
 }
 

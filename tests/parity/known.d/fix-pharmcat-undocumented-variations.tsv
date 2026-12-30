@@ -1,0 +1,235 @@
+pgx-parse	ambiguous	out/AMBIGUOUS_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	ambiguous	out/AMBIGUOUS_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	bad-pypgx	out/BAD_PYPGX_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	contra-bad-hits	out/CONTRA_BAD_HITS_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	contra-bad-table	out/CONTRA_BAD_TABLE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	contra-no-hits	out/CONTRA_NO_HITS_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	contra-none	out/CONTRA_NONE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	contra-on-list	out/CONTRA_ON_LIST_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	contra-plp	out/CONTRA_PLP_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	contra-short-row	out/CONTRA_SHORT_ROW_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	docs-example	out/EXAMPLE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	docs-example	out/EXAMPLE_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	empty-genes	out/EMPTY_GENES_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	example-vkorc1-ga	out/EXAMPLE_VKORC1_GA_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	example-vkorc1-ga	out/EXAMPLE_VKORC1_GA_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	fallbacks	out/FALLBACKS_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	fallbacks	out/FALLBACKS_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	hg002-3.2.0	out/HG002_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	hg002-3.2.0	out/HG002_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	hg002-3.4.0	out/HG002_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	hg002-3.4.0	out/HG002_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	indeterminate-disagree	out/INDETERMINATE_DISAGREE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	indeterminate-disagree	out/INDETERMINATE_DISAGREE_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	indeterminate-mixed	out/INDETERMINATE_MIXED_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	indeterminate-mixed	out/INDETERMINATE_MIXED_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	indeterminate-none	out/INDETERMINATE_NONE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	indeterminate-none	out/INDETERMINATE_NONE_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	indeterminate-one	out/INDETERMINATE_ONE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	indeterminate-two-differ	out/INDETERMINATE_TWO_DIFFER_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	indeterminate-two-differ	out/INDETERMINATE_TWO_DIFFER_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	indeterminate-two-same	out/INDETERMINATE_TWO_SAME_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	labels	out/LABELS_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	labels	out/LABELS_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	layout-gene-results	out/LAYOUT_GENE_RESULTS_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	layout-list	out/LAYOUT_LIST_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	layout-nested	out/LAYOUT_NESTED_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	layout-recommendation	out/LAYOUT_RECOMMENDATION_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	match-label	out/MATCH_LABEL_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	match-phenotype	out/MATCH_PHENOTYPE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	missing-report	out/MISSING_REPORT_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	no-gene-section	out/NO_GENE_SECTION_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	not-json	out/NOT_JSON_cpic_recommendations.txt	Step 27 replaces raw PharmCAT HTML report pointers with neutral clinical-testing wording when guidance is incomplete, missing, or unparsed.
+pgx-parse	outside-calls	out/OUTSIDE_CALLS_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	outside-no-table	out/OUTSIDE_NO_TABLE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-bad-table	out/PHENO_BAD_TABLE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-boosted	out/PHENO_BOOSTED_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-cyp2c9-cyp3a5	out/PHENO_CYP2C9_CYP3A5_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-differ	out/PHENO_DIFFER_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-empty	out/PHENO_EMPTY_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-missing-list	out/PHENO_MISSING_LIST_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-moderate	out/PHENO_MODERATE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-moderate-two	out/PHENO_MODERATE_TWO_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-nan	out/PHENO_NAN_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-no-score	out/PHENO_NO_SCORE_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-none-listed	out/PHENO_NONE_LISTED_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-not-called	out/PHENO_NOT_CALLED_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-separator	out/PHENO_SEPARATOR_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-strong	out/PHENO_STRONG_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pheno-weak	out/PHENO_WEAK_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	pypgx	out/PYPGX_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	single-position	out/SINGLE_POSITION_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	single-position-missing	out/SINGLE_POSITION_MISSING_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+pgx-parse	single-position-ref	out/SINGLE_POSITION_REF_cpic.proof	Step 27 writes a SHA-256 undocumented-variation proof sidecar binding report.json, phenotypes.tsv, recommendations.txt, optional comparison TSV, and cyp2c19_review.
+report-charts	a-escape	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-failed	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-full	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-missing	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-no-painting	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-numbers	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-painting	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-partial	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-prs-raw	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-prs-sex	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-since	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-stale	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-unreadable	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	a-y-calls	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	all-bad	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	c-float--inf	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	c-float-inf	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	c-float-nan	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	c-full	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	cb-bad	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	cb-probable	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-consumer-reasons	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-consumer-stale	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sexloss-chrx	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sexloss-detected	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sexloss-failed	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sexloss-gain-stale	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sexloss-not-estimated	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sexloss-odd	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sv-mixed	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-charts	s-sv-stale	stdout	Section state counts reflect fail-closed unreadable CPIC sections when step-27 undocumented-variation proof is absent.
+report-render	a-escape	a-escape.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-escape	a-escape.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-escape	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-failed	a-failed.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-failed	a-failed.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-failed	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-full	a-full.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-full	a-full.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-full	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-missing	a-missing.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-missing	a-missing.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-missing	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-no-painting	a-no-painting.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-no-painting	a-no-painting.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-no-painting	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-numbers	a-numbers.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-numbers	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-painting	a-painting.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-painting	a-painting.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-painting	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-partial	a-partial.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-partial	a-partial.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-partial	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-prs-raw	a-prs-raw.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-prs-raw	a-prs-raw.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-prs-raw	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-prs-sex	a-prs-sex.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-prs-sex	a-prs-sex.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-prs-sex	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-since	a-since.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-since	a-since.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-since	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-stale	a-stale.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-stale	a-stale.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-stale	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-unreadable	a-unreadable.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-unreadable	a-unreadable.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-unreadable	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-y-calls	a-y-calls.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-y-calls	a-y-calls.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	a-y-calls	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-bad	all-bad.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-bad	all-bad.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-bad	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-failed	all-failed.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-failed	all-failed.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-inf	all-inf.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-inf	all-inf.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	all-nf	all-nf.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-float--inf	c-float--inf.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-float--inf	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-float-inf	c-float-inf.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-float-inf	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-float-nan	c-float-nan.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-float-nan	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-full	c-full.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	c-full	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-bad	cb-bad.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-bad	cb-bad.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-bad	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-failed	cb-failed.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-failed	cb-failed.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-full	cb-full.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-nf	cb-nf.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-no-assets	cb-no-assets.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-probable	cb-probable.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-probable	cb-probable.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-probable	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-quoted-interval	cb-quoted-interval.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-quoted-smn	cb-quoted-smn.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	cb-unicode-contig	cb-unicode-contig.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-clinical-escape	m-clinical-escape.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-clinical-failed	m-clinical-failed.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-clinical-stale	m-clinical-stale.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-clinical-unreadable	m-clinical-unreadable.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-clinvar-many	m-clinvar-many.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-clinvar-none	m-clinvar-none.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-couple	m-couple.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-couple-empty	m-couple-empty.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-cpsr-none	m-cpsr-none.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-cpsr-noown	m-cpsr-noown.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-genome-ok	m-genome-ok.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-genome-stale	m-genome-stale.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-pgx-calls	m-pgx-calls.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-pgx-ok	m-pgx-ok.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-pgx-stale	m-pgx-stale.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-pgx-states	m-pgx-states.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-sf-notes	m-sf-notes.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-since-clinical	m-since-clinical.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-slivar-phase	m-slivar-phase.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	m-slivar-unphased	m-slivar-unphased.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-consumer-reasons	s-consumer-reasons.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-consumer-reasons	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-consumer-stale	s-consumer-stale.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-consumer-stale	s-consumer-stale.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-consumer-stale	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-chrx	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-detected	s-sexloss-detected.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-detected	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-failed	s-sexloss-failed.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-failed	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-gain-stale	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-not-estimated	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-odd	s-sexloss-odd.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sexloss-odd	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sv-mixed	s-sv-mixed.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sv-mixed	s-sv-mixed.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sv-mixed	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sv-stale	s-sv-stale.html	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sv-stale	s-sv-stale.txt	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+report-render	s-sv-stale	stdout	Report renderer applies read-time PGx undocumented-variation holds, gates raw PharmCAT HTML links, and emits PGx guard provenance meta tags.
+summary-collect	all	all.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	all-bad	all-bad.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	all-history	all-history.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	all-inf	all-inf.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	all-nf	all-nf.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	c-float--inf	float--inf.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	c-float-inf	float-inf.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	c-float-nan	float-nan.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	c-full	full.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-bad	cb-bad.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-full	cb-full.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-nf	cb-nf.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-no-assets	cb-no-assets.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-probable	cb-probable.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	Summary collector verifies PharmCAT undocumented-variation state, report/HTML pairing, and step-27 proof sidecar, failing closed on unproven CPIC outputs.

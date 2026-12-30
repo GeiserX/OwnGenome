@@ -67,15 +67,15 @@ no_hits_read() { if grep -qE -- '--clinvar(-hits)? |sample1_clinvar_hits' "$FAKE
 C="${S}/clinvar/sample1"
 R06=("${C}_clinvar_hits.vcf" "${C}_clinvar_hits.tsv" "${C}_clinvar_conflicting.tsv" "${C}_clinvar_cdna_check.tsv"
   "${C}_clinvar_cdna_scan.tsv" "${C}_clinvar_deep_intronic.tsv" "${C}_pass.vcf.gz" "${C}_pass.vcf.gz.tbi" "${C}_clinvar_run.tsv")
-R07=("${S}/vcf/sample1.report.json" "${S}/vcf/sample1.report.html" "${S}/vcf/sample1.pharmcat_run.tsv")
+R07=("${S}/vcf/sample1.report.json" "${S}/vcf/sample1.report.html" "${S}/vcf/sample1.report.pair.tsv" "${S}/vcf/sample1.pharmcat_run.tsv")
 # shellcheck disable=SC2034 # R06 to R27 are read by name (${!n}) below
 {
 R11=("${S}/vcf/sample1_roh.txt" "${S}/vcf/sample1_roh_summary.txt")
 R17=("${S}/cpsr/sample1.cpsr.grch38.html" "${S}/cpsr/sample1.cpsr.grch38.classification.tsv.gz" "${S}/cpsr/sample1_cpsr_cdna_check.tsv")
 R23=("${S}/clinical/sample1_clinical.vcf.gz" "${S}/clinical/sample1_clinical.vcf.gz.tbi" "${S}/clinical/sample1_clinical_summary.tsv"
   "${S}/clinical/sample1_clinvar_pathogenic.vcf.gz" "${S}/clinical/sample1_cadd_high.vcf.gz")
-R27=("${S}/cpic/sample1_cpic_recommendations.txt" "${S}/cpic/sample1_phenotypes.tsv" "${S}/cpic/sample1_cpic.run"
-  "${S}/pypgx/sample1_pharmcat_comparison.tsv")
+R27=("${S}/cpic/sample1_cpic_recommendations.txt" "${S}/cpic/sample1_phenotypes.tsv" "${S}/cpic/sample1_cpic.proof"
+  "${S}/cpic/sample1_cpic.run" "${S}/pypgx/sample1_pharmcat_comparison.tsv")
 }
 printf 'sample\tfather\tmother\tsex\tphenotype\tpartner\nsample1\t0\t0\tmale\t1\tsample2\nsample2\t0\t0\tfemale\t1\tsample1\n' > "${G}/pedigree.tsv"
 

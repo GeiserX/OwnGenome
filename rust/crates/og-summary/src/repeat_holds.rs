@@ -299,6 +299,7 @@ pub fn notes(data: &Value) -> Vec<&'static str> {
 /// record is in no list but `unsized`, when it has no call. Every reader of a
 /// saved summary calls it.
 pub fn hold_saved(summary: &mut Value) {
+    crate::pgx_holds::hold_saved(summary);
     let Some(data) = ["sections", "expansions", "data"]
         .iter()
         .try_fold(summary, |v, k| match v {

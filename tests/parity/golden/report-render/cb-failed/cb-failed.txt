@@ -29,7 +29,7 @@
 
 ## CYP2D6 across callers
 ---
-  PharmCAT (step 36's call)  failed (step 27)
+  PharmCAT (step 36's call)  not run
   pypgx                      failed (step 32)
   Cyrius                     failed (step 21)
   pypgx and Cyrius agree: fewer than two usable calls

@@ -3642,7 +3642,7 @@ fn a_combined_recommendation_is_held_while_the_other_gene_is_incomplete() {
     assert!(!b.contains("Synthetic joint recommendation"), "{b}");
     assert!(
         b.contains(
-            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232). See the PharmCAT HTML report."
+            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232). Confirm with clinical testing."
         ),
         "{b}"
     );
@@ -3655,7 +3655,7 @@ fn a_combined_recommendation_is_held_while_the_other_gene_is_incomplete() {
     );
     assert!(
         b.contains(
-            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15's own call, which is incomplete here (positions not read: rs116855232). See the PharmCAT HTML report."
+            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15's own call, which is incomplete here (positions not read: rs116855232). Confirm with clinical testing."
         ),
         "{b}"
     );
@@ -4145,5 +4145,1510 @@ fn an_inhibitor_without_its_own_recommendation_is_not_sent_to_the_genotype_pheno
     assert!(
         drug_list(&sec, "CYP2C19").is_none_or(|l| !l.contains("voriconazole")),
         "{sec}"
+    );
+}
+
+// --- PharmCAT undocumented-variation holds ------------------------------------------
+
+#[test]
+fn pharmcat_undocumented_variation_holds_gene_and_joint_guidance_but_keeps_independent_dpwg() {
+    let work = Scratch::new("undoc-joint-dpwg");
+    // Complete 0-unread object-shaped TPMT *1/*3A + NUDT15 *1/*3:
+    // - TPMT has hasUndocumentedVariations=true (and treatUndocumentedVariationsAsReference=true)
+    // - azathioprine [CPIC] is combined (TPMT + NUDT15) -> held on BOTH TPMT and NUDT15
+    // - mercaptopurine [DPWG] depends ONLY on NUDT15 -> preserved on NUDT15
+    // - TPMT-only static drugs are NOT printed when held-only
+    let make_doc = |tpmt_undoc: bool| {
+        loads(&format!(
+            r#"{{
+              "pharmcatVersion": "3.4.0",
+              "genes": {{
+                "CPIC": {{
+                  "TPMT": {{
+                    "geneSymbol": "TPMT",
+                    "callSource": "MATCHER",
+                    "hasUndocumentedVariations": {tpmt_undoc},
+                    "treatUndocumentedVariationsAsReference": {tpmt_undoc},
+                    "sourceDiplotypes": [{{
+                      "label": "*1/*3A",
+                      "phenotypes": ["Intermediate Metabolizer"]
+                    }}],
+                    "variants": [
+                      {{"chromosome":"chr6","position":18130687,"dbSnpId":"rs1142345","call":"T|C","alleles":["*3A"]}},
+                      {{"chromosome":"chr6","position":18130694,"dbSnpId":"rs1800460","call":"C|T","alleles":["*3A"]}},
+                      {{"chromosome":"chr6","position":18139214,"dbSnpId":"rs1800462","call":"C|G","alleles":["*2"],"hasUndocumentedVariations":{tpmt_undoc}}}
+                    ],
+                    "relatedDrugs": [{{"name":"azathioprine"}},{{"name":"thioguanine"}}]
+                  }},
+                  "NUDT15": {{
+                    "geneSymbol": "NUDT15",
+                    "callSource": "MATCHER",
+                    "hasUndocumentedVariations": false,
+                    "sourceDiplotypes": [{{
+                      "label": "*1/*3",
+                      "phenotypes": ["Intermediate Metabolizer"]
+                    }}],
+                    "variants": [
+                      {{"chromosome":"chr13","position":48045719,"dbSnpId":"rs116855232","call":"C|T","alleles":["*3"]}}
+                    ],
+                    "relatedDrugs": [{{"name":"azathioprine"}},{{"name":"mercaptopurine"}}]
+                  }}
+                }}
+              }},
+              "drugs": {{
+                "CPIC Guideline Annotation": {{
+                  "azathioprine": {{
+                    "messages": [
+                      {{
+                        "ruleName": "shared-aza-note",
+                        "message": "Synthetic shared azathioprine TPMT *1/*3A note."
+                      }},
+                      {{
+                        "ruleName": "clean-nudt-aza-note",
+                        "message": "Synthetic clean NUDT15-scoped azathioprine note.",
+                        "matches": {{"gene": "NUDT15"}}
+                      }}
+                    ],
+                    "guidelines": [{{
+                      "annotations": [{{
+                        "drugRecommendation": "Synthetic combined TPMT+NUDT15 azathioprine advice.",
+                        "classification": "Strong",
+                        "implications": {{
+                          "TPMT": "Intermediate Metabolizer",
+                          "NUDT15": "Intermediate Metabolizer"
+                        }},
+                        "genotypes": [{{
+                          "diplotypes": [
+                            {{"gene":"TPMT","label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}},
+                            {{"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}
+                          ]
+                        }}]
+                      }}]
+                    }}]
+                  }},
+                  "thioguanine": {{
+                    "messages": [
+                      {{
+                        "ruleName": "shared-tg-note",
+                        "message": "Synthetic shared thioguanine TPMT *1/*3A note."
+                      }},
+                      {{
+                        "ruleName": "clean-nudt-tg-note",
+                        "message": "Synthetic clean NUDT15-scoped thioguanine note.",
+                        "matches": {{"gene": "NUDT15"}}
+                      }}
+                    ],
+                    "guidelines": [{{
+                      "annotations": [
+                        {{
+                          "drugRecommendation": "Synthetic separate TPMT thioguanine advice.",
+                          "classification": "Strong",
+                          "implications": {{"TPMT": "Intermediate Metabolizer"}},
+                          "genotypes": [{{
+                            "diplotypes": [
+                              {{"gene":"TPMT","label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}}
+                            ]
+                          }}]
+                        }},
+                        {{
+                          "drugRecommendation": "Synthetic separate NUDT15 thioguanine advice.",
+                          "classification": "Strong",
+                          "implications": {{"NUDT15": "Intermediate Metabolizer"}},
+                          "genotypes": [{{
+                            "diplotypes": [
+                              {{"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}
+                            ]
+                          }}]
+                        }}
+                      ]
+                    }}]
+                  }}
+                }},
+                "DPWG Guideline Annotation": {{
+                  "azathioprine": {{
+                    "messages": [{{
+                      "ruleName": "dpwg-aza-note",
+                      "message": "Synthetic clean DPWG azathioprine note."
+                    }}],
+                    "guidelines": [{{
+                      "annotations": [{{
+                        "drugRecommendation": "Synthetic independent DPWG NUDT15 azathioprine advice.",
+                        "classification": "Moderate",
+                        "implications": {{
+                          "NUDT15": "Intermediate Metabolizer"
+                        }},
+                        "genotypes": [{{
+                          "diplotypes": [
+                            {{"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}
+                          ]
+                        }}]
+                      }}]
+                    }}]
+                  }},
+                  "mercaptopurine": {{
+                    "guidelines": [{{
+                      "annotations": [{{
+                        "drugRecommendation": "Synthetic independent DPWG NUDT15 mercaptopurine advice.",
+                        "classification": "Moderate",
+                        "implications": {{
+                          "NUDT15": "Intermediate Metabolizer"
+                        }},
+                        "genotypes": [{{
+                          "diplotypes": [
+                            {{"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}
+                          ]
+                        }}]
+                      }}]
+                    }}]
+                  }}
+                }}
+              }}
+            }}"#
+        ))
+        .unwrap()
+    };
+
+    // Baseline control (no undocumented variation): combined CPIC, separate CPIC,
+    // shared drug-level notes, and clean gene-scoped notes all emit.
+    let base = plain(&work, "BASE", &make_doc(false));
+    assert_eq!(base.rc, 0);
+    assert_eq!(cell(&base.rows, "TPMT", 1), "*1/*3A");
+    assert_eq!(cell(&base.rows, "TPMT", 3), "non-normal");
+    assert!(
+        base.rec
+            .contains("Synthetic combined TPMT+NUDT15 azathioprine advice."),
+        "{}",
+        base.rec
+    );
+    assert!(
+        base.rec
+            .contains("Synthetic shared azathioprine TPMT *1/*3A note."),
+        "{}",
+        base.rec
+    );
+    assert!(
+        base.rec
+            .contains("Synthetic shared thioguanine TPMT *1/*3A note."),
+        "{}",
+        base.rec
+    );
+    assert!(
+        base.rec
+            .contains("Synthetic clean NUDT15-scoped thioguanine note."),
+        "{}",
+        base.rec
+    );
+    assert!(
+        base.rec.contains("also named by DPWG: mercaptopurine"),
+        "{}",
+        base.rec
+    );
+
+    // Undocumented variation on TPMT:
+    // - combined CPIC azathioprine is withheld on BOTH genes; shared azathioprine note is suppressed
+    // - separate NUDT15 CPIC thioguanine survives with its clean NUDT15-scoped note,
+    //   while the unscoped shared thioguanine drug note is suppressed across annotations
+    // - independent DPWG azathioprine on the SAME drug survives under NUDT15 alongside mercaptopurine
+    let held = plain(&work, "HELD", &make_doc(true));
+    assert_eq!(held.rc, 0);
+    assert_eq!(cell(&held.rows, "TPMT", 1), "Unknown/Unknown");
+    assert_eq!(
+        cell(&held.rows, "TPMT", 2),
+        "Indeterminate (PharmCAT undocumented variation: rs1800462)"
+    );
+    assert_eq!(cell(&held.rows, "TPMT", 3), "not called");
+    assert_eq!(cell(&held.rows, "NUDT15", 1), "*1/*3");
+    assert_eq!(cell(&held.rows, "NUDT15", 3), "non-normal");
+    assert!(
+        !held
+            .rec
+            .contains("Synthetic combined TPMT+NUDT15 azathioprine advice."),
+        "{}",
+        held.rec
+    );
+    assert!(
+        !held
+            .rec
+            .contains("Synthetic shared azathioprine TPMT *1/*3A note."),
+        "{}",
+        held.rec
+    );
+    assert!(
+        !held
+            .rec
+            .contains("Synthetic shared thioguanine TPMT *1/*3A note."),
+        "{}",
+        held.rec
+    );
+    assert!(
+        held.rec
+            .contains("Synthetic separate NUDT15 thioguanine advice."),
+        "{}",
+        held.rec
+    );
+    assert!(
+        held.rec
+            .contains("Synthetic clean NUDT15-scoped thioguanine note."),
+        "{}",
+        held.rec
+    );
+    assert!(!held.rec.contains("PharmCAT HTML report"), "{}", held.rec);
+    assert!(
+        held.rec
+            .contains("also named by DPWG: azathioprine, mercaptopurine"),
+        "{}",
+        held.rec
+    );
+    assert!(
+        held.rec.contains("Synthetic clean DPWG azathioprine note."),
+        "{}",
+        held.rec
+    );
+    assert!(
+        held.rec
+            .contains("NOTE: TPMT: PharmCAT result withheld due to undocumented variation"),
+        "{}",
+        held.rec
+    );
+    // Proof file written with TPMT listed as undocumented and cyp2c19_review=false.
+    let proof = fs::read_to_string(work.0.join("HELD/HELD_cpic.proof")).unwrap();
+    assert!(proof.contains("version\tundocumented-v1\n"), "{proof}");
+    assert!(proof.contains("cyp2c19_review\tfalse\n"), "{proof}");
+    assert!(proof.contains("recommendations\t"), "{proof}");
+}
+
+#[test]
+fn pharmcat_undocumented_blocks_single_position_fallback_and_caps_site_list_at_three() {
+    let work = Scratch::new("undoc-fallback-cap");
+    // 1) CYP4F2 no-call with undocumented variation -> NO single-position fallback (control T/A passes).
+    let make_cyp4f2 = |undoc: bool| {
+        loads(&format!(
+            r#"{{
+              "pharmcatVersion": "3.4.0",
+              "genes": {{
+                "CYP4F2": {{
+                  "geneSymbol": "CYP4F2",
+                  "callSource": "MATCHER",
+                  "hasUndocumentedVariations": {undoc},
+                  "sourceDiplotypes": [{{"label": "Unknown/Unknown", "phenotypes": ["No Result"]}}],
+                  "variants": [
+                    {{"chromosome":"chr19","position":15879621,"dbSnpId":"rs2108622","call":"C/T","hasUndocumentedVariations":{undoc}}}
+                  ]
+                }},
+                "VKORC1": {{
+                  "geneSymbol": "VKORC1",
+                  "callSource": "MATCHER",
+                  "hasUndocumentedVariations": {undoc},
+                  "sourceDiplotypes": [{{"label": "Unknown/Unknown", "phenotypes": ["No Result"]}}],
+                  "variants": [
+                    {{"chromosome":"chr16","position":31096368,"dbSnpId":"rs9923231","call":"C/T","hasUndocumentedVariations":{undoc}}}
+                  ]
+                }},
+                "CYP2C19": {{
+                  "geneSymbol": "CYP2C19",
+                  "callSource": "MATCHER",
+                  "hasUndocumentedVariations": false,
+                  "sourceDiplotypes": [{{"label": "*1/*1", "phenotypes": ["Normal Metabolizer"]}}]
+                }}
+              }}
+            }}"#
+        ))
+        .unwrap()
+    };
+    let clean = plain(&work, "FB_CLEAN", &make_cyp4f2(false));
+    assert_eq!(clean.rc, 0);
+    assert!(
+        clean.rec.contains("single-position fallback"),
+        "{}",
+        clean.rec
+    );
+    let blocked = plain(&work, "FB_BLOCK", &make_cyp4f2(true));
+    assert_eq!(blocked.rc, 0);
+    assert!(
+        !blocked.rec.contains("single-position fallback"),
+        "{}",
+        blocked.rec
+    );
+    assert!(!blocked.rec.contains("Warfarin (CPIC)"), "{}", blocked.rec);
+    assert_eq!(cell(&blocked.rows, "CYP4F2", 3), "not called");
+    assert_eq!(cell(&blocked.rows, "VKORC1", 3), "not called");
+
+    // 2) 4 undocumented sites cap at UNREAD_SHOWN = 3 ("rs1, rs2, rs3, and 1 more").
+    let four = loads(
+        r#"{
+          "pharmcatVersion": "3.4.0",
+          "genes": {
+            "SLCO1B1": {
+              "geneSymbol": "SLCO1B1",
+              "callSource": "MATCHER",
+              "hasUndocumentedVariations": true,
+              "sourceDiplotypes": [{"label":"*1/*1","phenotypes":["Normal Function"]}],
+              "variants": [
+                {"chromosome":"chr12","position":10,"dbSnpId":"rs4","call":"A/G","hasUndocumentedVariations":true},
+                {"chromosome":"chr12","position":20,"dbSnpId":"rs1","call":"A/G","hasUndocumentedVariations":true},
+                {"chromosome":"chr12","position":30,"dbSnpId":"rs3","call":"A/G","hasUndocumentedVariations":true},
+                {"chromosome":"chr12","position":40,"dbSnpId":"rs2","call":"A/G","hasUndocumentedVariations":true}
+              ]
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let r = plain(&work, "FOUR", &four);
+    assert_eq!(r.rc, 0);
+    assert_eq!(
+        cell(&r.rows, "SLCO1B1", 2),
+        "Indeterminate (PharmCAT undocumented variation: rs1, rs2, rs3 and 1 more)"
+    );
+}
+
+#[test]
+fn pharmcat_undocumented_handles_all_four_layouts_and_sole_flag_only_gene() {
+    let work = Scratch::new("undoc-layouts");
+    let cases = [
+        (
+            "NESTED",
+            r#"{"pharmcatVersion":"3.4.0","genes":{"CPIC":{"TPMT":{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}}"#,
+        ),
+        (
+            "FLAT",
+            r#"{"pharmcatVersion":"3.4.0","genes":{"TPMT":{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#,
+        ),
+        (
+            "LIST",
+            r#"{"pharmcatVersion":"3.4.0","geneResults":[{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}]}"#,
+        ),
+        (
+            "ARR_SRC",
+            r#"{"pharmcatVersion":"3.4.0","genes":{"CPIC":[{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}]}}"#,
+        ),
+        (
+            "SOLE_FLAG",
+            r#"{"pharmcatVersion":"3.4.0","genes":{"TPMT":{"geneSymbol":"TPMT","hasUndocumentedVariations":true}}}"#,
+        ),
+    ];
+    for (name, json) in cases {
+        let r = plain(&work, name, &loads(json).unwrap());
+        assert_eq!(r.rc, 0, "{name}");
+        assert_eq!(cell(&r.rows, "TPMT", 1), "Unknown/Unknown", "{name}");
+        assert_eq!(cell(&r.rows, "TPMT", 3), "not called", "{name}");
+        assert!(
+            cell(&r.rows, "TPMT", 2).starts_with("Indeterminate (PharmCAT undocumented variation"),
+            "{name}: {}",
+            cell(&r.rows, "TPMT", 2)
+        );
+    }
+
+    // Parse-failure output uses neutral wording (no "PharmCAT HTML report") and removes stale proof.
+    let fail_dir = work.0.join("PARSE_FAIL");
+    fs::create_dir_all(&fail_dir).unwrap();
+    let stale_proof = fail_dir.join("PARSE_FAIL_cpic.proof");
+    fs::write(&stale_proof, "stale proof\n").unwrap();
+    let bad = loads(r#"{"pharmcatVersion":"3.4.0","genes":{}}"#).unwrap();
+    let rf = plain(&work, "PARSE_FAIL", &bad);
+    assert_eq!(rf.rc, 1);
+    assert!(!rf.rec.contains("PharmCAT HTML report"), "{}", rf.rec);
+    assert!(
+        !stale_proof.exists(),
+        "stale proof must be removed on failure"
+    );
+}
+
+#[test]
+fn pharmcat_undocumented_cyp2c19_review_and_single_note_across_pypgx_modes() {
+    let work = Scratch::new("undoc-cyp2c19-pypgx");
+    // CYP2C19 core-marker review + undocumented variation:
+    // - must emit CYP2C19_REVIEW + 3-sentence CYP2C19_REVIEW_WARNING + cyp2c19_review=true in proof
+    // - must NEVER mark comparison as Yes/Matched for normal OR non-normal PyPGx
+    // - must preserve all 7 comparison columns
+    // - must emit at most ONE NOTE per held gene across all PyPGx modes
+    let doc = loads(
+        r#"{
+          "pharmcatVersion": "3.4.0",
+          "genes": {
+            "CYP2C19": {
+              "geneSymbol": "CYP2C19",
+              "callSource": "MATCHER",
+              "hasUndocumentedVariations": true,
+              "sourceDiplotypes": [{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}],
+              "variants": [
+                {"chromosome":"chr10","position":94781859,"dbSnpId":"rs4244285","call":"G/A","hasUndocumentedVariations":true}
+              ]
+            },
+            "TPMT": {
+              "geneSymbol": "TPMT",
+              "callSource": "MATCHER",
+              "hasUndocumentedVariations": true,
+              "sourceDiplotypes": [{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+
+    for (case, pypgx_rows) in [
+        ("C19_NONE", None),
+        (
+            "C19_NORM",
+            Some(vec![
+                ("CYP2C19", "*1/*1", "Normal Metabolizer"),
+                ("TPMT", "*1/*1", "Normal Metabolizer"),
+            ]),
+        ),
+        (
+            "C19_NONNORM",
+            Some(vec![
+                ("CYP2C19", "*1/*2", "Intermediate Metabolizer"),
+                (
+                    "TPMT",
+                    "Indeterminate",
+                    "Indeterminate (thiopurine diplotype evidence)",
+                ),
+            ]),
+        ),
+    ] {
+        let r = run_report(
+            &work,
+            case,
+            &doc,
+            &Opts {
+                pypgx: pypgx_rows,
+                ..Opts::default()
+            },
+        );
+        assert_eq!(r.rc, 0, "{case}");
+        assert_eq!(cell(&r.rows, "CYP2C19", 1), "Unknown/Unknown", "{case}");
+        assert_eq!(
+            cell(&r.rows, "CYP2C19", 2),
+            og_pgx::report::CYP2C19_REVIEW,
+            "{case}"
+        );
+        assert_eq!(cell(&r.rows, "CYP2C19", 3), "not called", "{case}");
+        assert!(
+            r.rec.contains(og_pgx::report::CYP2C19_REVIEW_WARNING),
+            "{case}: {}",
+            r.rec
+        );
+        let tpmt_notes = r
+            .rec
+            .lines()
+            .filter(|l| l.trim_start().starts_with("NOTE:") && l.contains("TPMT"))
+            .count();
+        assert_eq!(tpmt_notes, 1, "{case}: duplicate TPMT NOTE in {}", r.rec);
+        let proof = fs::read_to_string(work.0.join(format!("{case}/{case}_cpic.proof"))).unwrap();
+        assert!(proof.contains("cyp2c19_review\ttrue\n"), "{case}: {proof}");
+        if case == "C19_NONE" {
+            assert!(r.comp.is_empty(), "{case}: expected no comparison rows");
+        } else {
+            let c19_rows: Vec<&Vec<String>> = r
+                .comp
+                .iter()
+                .filter(|row| row.first().map(String::as_str) == Some("CYP2C19"))
+                .collect();
+            assert_eq!(
+                c19_rows.len(),
+                1,
+                "{case}: expected 1 CYP2C19 row: {:?}",
+                r.comp
+            );
+            let row = c19_rows[0];
+            assert_eq!(row.len(), 7, "{case}: expected 7 columns, got {row:?}");
+            assert_eq!(row[0], "CYP2C19", "{case}: {row:?}");
+            assert_eq!(row[1], "Unknown/Unknown", "{case}: {row:?}");
+            assert_eq!(row[3], "unresolved", "{case}: Match col: {row:?}");
+            assert_eq!(row[4], "unresolved", "{case}: Called_by col: {row:?}");
+            assert_eq!(row[5], og_pgx::report::CYP2C19_REVIEW, "{case}: {row:?}");
+            if case == "C19_NORM" {
+                assert_eq!(
+                    row[2], "Indeterminate",
+                    "{case}: normal pypgx must be suppressed: {row:?}"
+                );
+                assert_eq!(row[6], og_pgx::report::CYP2C19_REVIEW, "{case}: {row:?}");
+            } else {
+                assert_eq!(
+                    row[2], "*1/*2",
+                    "{case}: non-normal pypgx retained: {row:?}"
+                );
+                assert_eq!(row[6], "Intermediate Metabolizer", "{case}: {row:?}");
+            }
+        }
+    }
+}
+
+/// Malformed structured undocumented-variation fields (`hasUndocumentedVariations: null`
+/// or `"true"`, non-array `variants`) must never disable holding or pass strict validation,
+/// even beside clean sibling genes, while genuine `false`, absent fields, and valid `OUTSIDE`
+/// semantics remain distinct.
+#[test]
+fn step27_holds_and_rejects_malformed_undocumented_evidence_fields() {
+    let work = Scratch::new("undoc-malformed-fields");
+    for (tag, tpmt_extra) in [
+        (
+            "null-flag-with-msg",
+            r#""hasUndocumentedVariations":null,"messages":[{"message":"Undocumented variation replaced with reference"}]"#,
+        ),
+        ("string-true-flag", r#""hasUndocumentedVariations":"true""#),
+        (
+            "non-array-variants",
+            r#""hasUndocumentedVariations":false,"variants":{"bad":1}"#,
+        ),
+        (
+            "bad-treat-as-ref",
+            r#""treatUndocumentedVariationsAsReference":"yes""#,
+        ),
+    ] {
+        let doc_str = format!(
+            r#"{{
+              "genes": {{
+                "CPIC": {{
+                  "TPMT": {{
+                    "geneSymbol": "TPMT",
+                    "callSource": "MATCHER",
+                    {tpmt_extra},
+                    "sourceDiplotypes": [{{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}}]
+                  }},
+                  "SLCO1B1": {{
+                    "geneSymbol": "SLCO1B1",
+                    "callSource": "MATCHER",
+                    "hasUndocumentedVariations": false,
+                    "sourceDiplotypes": [{{"label":"*1/*1","phenotypes":["Normal Function"]}}]
+                  }}
+                }}
+              }}
+            }}"#
+        );
+        let doc: Value = pycompat::json::loads(&doc_str).unwrap();
+        assert!(
+            og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+            "{tag}: strict validator must reject malformed evidence beside clean sibling"
+        );
+        let r = plain(&work, tag, &doc);
+        assert_eq!(r.rc, 0, "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 1), "Unknown/Unknown", "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 3), "not called", "{tag}");
+        assert!(
+            cell(&r.rows, "TPMT", 2).starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX),
+            "{tag}: {}",
+            cell(&r.rows, "TPMT", 2)
+        );
+        assert_eq!(cell(&r.rows, "SLCO1B1", 1), "*1/*1", "{tag}");
+    }
+
+    // Valid OUTSIDE gene with gene-level false + variant-level true stays clean and valid.
+    let valid_outside: Value = pycompat::json::loads(
+        r#"{
+          "genes": {
+            "CPIC": {
+              "CYP2D6": {
+                "geneSymbol": "CYP2D6",
+                "callSource": "OUTSIDE",
+                "hasUndocumentedVariations": false,
+                "sourceDiplotypes": [{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}],
+                "variants": [{"chromosome":"chr22","position":42128945,"dbSnpId":"rs3892097","hasUndocumentedVariations":true}]
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let v = og_pgx::report::validate_pharmcat_report(&valid_outside).unwrap();
+    assert!(v.undocumented_genes.is_empty(), "{v:?}");
+}
+
+/// A held `OUTSIDE` gene (step 36 passed CYP2D6 *1/*4, PharmCAT OUTSIDE entry has
+/// `hasUndocumentedVariations: true`) keeps outside provenance so step 27 emits the
+/// neutral hold note and NEVER warns that the outside call is missing from the report.
+#[test]
+fn step27_held_outside_gene_keeps_provenance_without_missing_call_warning() {
+    let work = Scratch::new("undoc-held-outside");
+    let doc: Value = pycompat::json::loads(
+        r#"{
+          "genes": {
+            "CPIC": {
+              "CYP2D6": {
+                "geneSymbol": "CYP2D6",
+                "callSource": "OUTSIDE",
+                "hasUndocumentedVariations": true,
+                "sourceDiplotypes": [{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let r = run_report(
+        &work,
+        "OUTSIDE_HELD",
+        &doc,
+        &Opts {
+            consensus: Some(vec![("CYP2D6", "*1/*4", "yes")]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(r.rc, 0);
+    assert_eq!(cell(&r.rows, "CYP2D6", 1), "Unknown/Unknown");
+    assert_eq!(cell(&r.rows, "CYP2D6", 3), "not called");
+    assert!(
+        r.rec
+            .contains("NOTE: CYP2D6: PharmCAT result withheld due to undocumented variation"),
+        "{}",
+        r.rec
+    );
+    assert!(
+        !r.rec.contains("has no outside call for CYP2D6"),
+        "held outside gene must not trigger missing-call warning: {}",
+        r.rec
+    );
+    assert!(
+        !r.rec.contains("missing from this PharmCAT report"),
+        "held outside gene must not appear as missing in Uncallable Genes: {}",
+        r.rec
+    );
+    assert!(
+        r.rec.contains("withheld due to undocumented variation"),
+        "{}",
+        r.rec
+    );
+
+    // Flag-only OUTSIDE entry (lacking sourceDiplotypes) must also preserve
+    // outside provenance: 1 neutral hold note, zero missing-call warning.
+    let flag_only: Value = pycompat::json::loads(
+        r#"{
+          "genes": {
+            "CPIC": {
+              "CYP2D6": {
+                "geneSymbol": "CYP2D6",
+                "callSource": "OUTSIDE",
+                "hasUndocumentedVariations": true
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let rf = run_report(
+        &work,
+        "OUTSIDE_FLAG_ONLY",
+        &flag_only,
+        &Opts {
+            consensus: Some(vec![("CYP2D6", "*1/*4", "yes")]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(rf.rc, 0);
+    assert_eq!(cell(&rf.rows, "CYP2D6", 1), "Unknown/Unknown");
+    assert_eq!(cell(&rf.rows, "CYP2D6", 3), "not called");
+    let hold_notes = rf
+        .rec
+        .lines()
+        .filter(|l| l.trim_start().starts_with("NOTE:") && l.contains("CYP2D6"))
+        .count();
+    assert_eq!(hold_notes, 1, "{}", rf.rec);
+    assert!(
+        !rf.rec.contains("has no outside call for CYP2D6"),
+        "flag-only held outside gene must not trigger missing-call warning: {}",
+        rf.rec
+    );
+    assert!(
+        !rf.rec.contains("missing from this PharmCAT report"),
+        "flag-only held outside gene must not appear missing in Uncallable Genes: {}",
+        rf.rec
+    );
+
+    // Duplicate unanimous OUTSIDE entries (one flag-only, one called *1/*4)
+    // reconcile through `GeneCall::conflicting` before the hold applies; both
+    // orders must preserve OUTSIDE provenance (1 hold note, no missing-call warning).
+    let dup_a = r#"{
+      "genes": {
+        "CPIC": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "OUTSIDE",
+            "hasUndocumentedVariations": true
+          }
+        },
+        "DPWG": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "OUTSIDE",
+            "sourceDiplotypes": [{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]
+          }
+        }
+      }
+    }"#;
+    let dup_b = r#"{
+      "genes": {
+        "CPIC": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "OUTSIDE",
+            "sourceDiplotypes": [{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]
+          }
+        },
+        "DPWG": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "OUTSIDE",
+            "hasUndocumentedVariations": true
+          }
+        }
+      }
+    }"#;
+    for (tag, raw) in [
+        ("DUP_OUTSIDE_FLAG_FIRST", dup_a),
+        ("DUP_OUTSIDE_CALL_FIRST", dup_b),
+    ] {
+        let doc: Value = pycompat::json::loads(raw).unwrap();
+        let rd = run_report(
+            &work,
+            tag,
+            &doc,
+            &Opts {
+                consensus: Some(vec![("CYP2D6", "*1/*4", "yes")]),
+                ..Opts::default()
+            },
+        );
+        assert_eq!(rd.rc, 0, "{tag}");
+        assert_eq!(cell(&rd.rows, "CYP2D6", 1), "Unknown/Unknown", "{tag}");
+        assert_eq!(cell(&rd.rows, "CYP2D6", 3), "not called", "{tag}");
+        let notes = rd
+            .rec
+            .lines()
+            .filter(|l| l.trim_start().starts_with("NOTE:") && l.contains("CYP2D6"))
+            .count();
+        assert_eq!(notes, 1, "{tag}: {}", rd.rec);
+        assert!(
+            !rd.rec.contains("has no outside call for CYP2D6"),
+            "{tag}: unanimous OUTSIDE duplicate must not claim outside call missing: {}",
+            rd.rec
+        );
+        assert!(
+            !rd.rec.contains("missing from this PharmCAT report"),
+            "{tag}: unanimous OUTSIDE duplicate must not appear missing: {}",
+            rd.rec
+        );
+    }
+
+    // Mixed-source controls in BOTH assignments (OUTSIDE+MATCHER and MATCHER+OUTSIDE):
+    // keep the hold and non-unanimous source state, warn that the outside call could
+    // not be confirmed due to conflicting call-source entries, and NEVER falsely claim
+    // PharmCAT ran without the outside call or that it is missing.
+    let mixed_outside_first = r#"{
+      "genes": {
+        "CPIC": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "OUTSIDE",
+            "hasUndocumentedVariations": true
+          }
+        },
+        "DPWG": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "MATCHER",
+            "sourceDiplotypes": [{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]
+          }
+        }
+      }
+    }"#;
+    let mixed_matcher_first = r#"{
+      "genes": {
+        "CPIC": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "MATCHER",
+            "hasUndocumentedVariations": true
+          }
+        },
+        "DPWG": {
+          "CYP2D6": {
+            "geneSymbol": "CYP2D6",
+            "callSource": "OUTSIDE",
+            "sourceDiplotypes": [{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]
+          }
+        }
+      }
+    }"#;
+    for (tag, raw) in [
+        ("DUP_MIXED_OUTSIDE_FIRST", mixed_outside_first),
+        ("DUP_MIXED_MATCHER_FIRST", mixed_matcher_first),
+    ] {
+        let doc: Value = pycompat::json::loads(raw).unwrap();
+        let rm = run_report(
+            &work,
+            tag,
+            &doc,
+            &Opts {
+                consensus: Some(vec![("CYP2D6", "*1/*4", "yes")]),
+                ..Opts::default()
+            },
+        );
+        assert_eq!(rm.rc, 0, "{tag}");
+        assert_eq!(cell(&rm.rows, "CYP2D6", 1), "Unknown/Unknown", "{tag}");
+        assert_eq!(cell(&rm.rows, "CYP2D6", 3), "not called", "{tag}");
+        assert!(
+            cell(&rm.rows, "CYP2D6", 2).starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX),
+            "{tag}: {}",
+            cell(&rm.rows, "CYP2D6", 2)
+        );
+        let passed_lines: Vec<&str> = rm
+            .rec
+            .lines()
+            .filter(|l| l.contains("CYP2D6") && l.contains("passed to PharmCAT"))
+            .collect();
+        assert_eq!(
+            passed_lines.len(),
+            1,
+            "{tag}: expected one passed-to-PharmCAT status line: {}",
+            rm.rec
+        );
+        assert!(
+            passed_lines[0].contains("conflicting call-source entries")
+                && passed_lines[0].contains("outside call could not be confirmed"),
+            "{tag}: status line must report conflicting call-source entries: {}",
+            passed_lines[0]
+        );
+        let conflict_warnings: Vec<&str> = rm
+            .rec
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| {
+                l.starts_with("WARNING:")
+                    && l.contains("CYP2D6")
+                    && l.contains("conflicting call-source entries")
+                    && l.contains("outside call could not be confirmed")
+            })
+            .collect();
+        assert_eq!(
+            conflict_warnings.len(),
+            1,
+            "{tag}: expected exactly one CYP2D6 conflict WARNING line: {}",
+            rm.rec
+        );
+        assert!(
+            !rm.rec.contains("has no outside call for CYP2D6")
+                && !rm.rec.contains("ran without it")
+                && !rm.rec.contains("missing from this PharmCAT report")
+                && !rm.rec.contains("does not list it as an outside call"),
+            "{tag}: mixed-source hold must not falsely claim PharmCAT ran without or missed the outside call: {}",
+            rm.rec
+        );
+    }
+
+    // Pure MATCHER-only control (zero OUTSIDE entries): still warns that PharmCAT has no outside call.
+    let matcher_only: Value = pycompat::json::loads(
+        r#"{
+          "genes": {
+            "CPIC": {
+              "CYP2D6": {
+                "geneSymbol": "CYP2D6",
+                "callSource": "MATCHER",
+                "hasUndocumentedVariations": true
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let rmo = run_report(
+        &work,
+        "PURE_MATCHER_NO_OUTSIDE",
+        &matcher_only,
+        &Opts {
+            consensus: Some(vec![("CYP2D6", "*1/*4", "yes")]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(rmo.rc, 0);
+    assert_eq!(cell(&rmo.rows, "CYP2D6", 3), "not called");
+    assert!(
+        rmo.rec.contains("has no outside call for CYP2D6"),
+        "matcher-only control must keep missing-outside warning: {}",
+        rmo.rec
+    );
+}
+
+/// Withdrawing a TPMT annotation via an unconfirmed OUTSIDE implication-only
+/// dependency (`implications: ["CYP2D6: Synthetic dependency"]`) must NOT let
+/// the shared unscoped drug note escape through a separate clean NUDT15
+/// annotation on the same drug, while NUDT15's independent advice and clean
+/// gene-scoped note survive.
+#[test]
+fn step27_withdrawn_implication_annotation_still_blocks_shared_drug_note() {
+    let work = Scratch::new("undoc-withdraw-implication-note");
+    let doc: Value = pycompat::json::loads(
+        r#"{
+          "pharmcatVersion": "3.4.0",
+          "genes": {
+            "CPIC": {
+              "TPMT": {
+                "geneSymbol": "TPMT",
+                "callSource": "MATCHER",
+                "hasUndocumentedVariations": true,
+                "sourceDiplotypes": [{"label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}]
+              },
+              "NUDT15": {
+                "geneSymbol": "NUDT15",
+                "callSource": "MATCHER",
+                "hasUndocumentedVariations": false,
+                "sourceDiplotypes": [{"label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}]
+              },
+              "CYP2D6": {
+                "geneSymbol": "CYP2D6",
+                "callSource": "OUTSIDE",
+                "hasUndocumentedVariations": false,
+                "sourceDiplotypes": [{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]
+              }
+            }
+          },
+          "drugs": {
+            "CPIC Guideline Annotation": {
+              "thioguanine": {
+                "messages": [
+                  {
+                    "ruleName": "shared-tg-note",
+                    "message": "Synthetic shared thioguanine TPMT *1/*3A note."
+                  },
+                  {
+                    "ruleName": "clean-nudt-tg-note",
+                    "message": "Synthetic clean NUDT15-scoped thioguanine note.",
+                    "matches": {"gene": "NUDT15"}
+                  }
+                ],
+                "guidelines": [{
+                  "annotations": [
+                    {
+                      "drugRecommendation": "Synthetic TPMT thioguanine advice with CYP2D6 implication.",
+                      "classification": "Strong",
+                      "implications": ["CYP2D6: Synthetic dependency"],
+                      "genotypes": [{
+                        "diplotypes": [
+                          {"gene":"TPMT","label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}
+                        ]
+                      }]
+                    },
+                    {
+                      "drugRecommendation": "Synthetic separate NUDT15 thioguanine advice.",
+                      "classification": "Strong",
+                      "implications": {"NUDT15": "Intermediate Metabolizer"},
+                      "genotypes": [{
+                        "diplotypes": [
+                          {"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}
+                        ]
+                      }]
+                    }
+                  ]
+                }]
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    // No consensus table -> OUTSIDE CYP2D6 is unconfirmed and withdrawn.
+    let r = plain(&work, "WITHDRAWN", &doc);
+    assert_eq!(r.rc, 0);
+    assert_eq!(cell(&r.rows, "TPMT", 3), "not called");
+    assert_eq!(cell(&r.rows, "NUDT15", 3), "non-normal");
+    assert!(
+        r.rec
+            .contains("Synthetic separate NUDT15 thioguanine advice."),
+        "{}",
+        r.rec
+    );
+    assert!(
+        r.rec
+            .contains("Synthetic clean NUDT15-scoped thioguanine note."),
+        "{}",
+        r.rec
+    );
+    assert!(
+        !r.rec
+            .contains("Synthetic shared thioguanine TPMT *1/*3A note."),
+        "shared drug note leaked after implication-only withdrawal: {}",
+        r.rec
+    );
+}
+
+/// Source containers with metadata (e.g. `genes.CPIC.messages: []`) beside
+/// nested gene entries (`genes.CPIC.TPMT`) must never hide an undocumented
+/// flag from either `parse_genes` or `validate_pharmcat_report`, in either
+/// key or collection order.
+#[test]
+fn step27_ambiguous_source_metadata_container_cannot_hide_nested_undocumented_gene() {
+    let work = Scratch::new("undoc-ambig-source-meta");
+    let order_a = r#"{
+      "genes": {
+        "CPIC": {
+          "messages": [],
+          "TPMT": {"geneSymbol":"TPMT","hasUndocumentedVariations":true}
+        }
+      },
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ]
+    }"#;
+    let order_b = r#"{
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ],
+      "genes": {
+        "CPIC": {
+          "TPMT": {"geneSymbol":"TPMT","hasUndocumentedVariations":true},
+          "messages": []
+        }
+      }
+    }"#;
+    for (tag, raw) in [("GENES_FIRST", order_a), ("RESULTS_FIRST", order_b)] {
+        let doc: Value = pycompat::json::loads(raw).unwrap();
+        assert!(
+            og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+            "{tag}: ambiguous container with metadata must fail strict validation"
+        );
+        let r = plain(&work, tag, &doc);
+        assert_eq!(r.rc, 0, "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 1), "Unknown/Unknown", "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 3), "not called", "{tag}");
+        assert!(
+            cell(&r.rows, "TPMT", 2).starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX),
+            "{tag}: {}",
+            cell(&r.rows, "TPMT", 2)
+        );
+    }
+
+    // Source metadata beside null or scalar children (`"TPMT": null` / `"TPMT": "bad"`)
+    // in either key/collection order must fail strict validation and prevent the clean
+    // `geneResults` scalar call from standing.
+    let null_a = r#"{
+      "genes": {
+        "CPIC": {
+          "messages": [],
+          "TPMT": null
+        }
+      },
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ]
+    }"#;
+    let null_b = r#"{
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ],
+      "genes": {
+        "CPIC": {
+          "TPMT": null,
+          "messages": []
+        }
+      }
+    }"#;
+    let scalar_a = r#"{
+      "genes": {
+        "CPIC": {
+          "messages": [],
+          "TPMT": "bad"
+        }
+      },
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ]
+    }"#;
+    let scalar_b = r#"{
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ],
+      "genes": {
+        "CPIC": {
+          "TPMT": "bad",
+          "messages": []
+        }
+      }
+    }"#;
+    for (tag, raw) in [
+        ("NULL_GENES_FIRST", null_a),
+        ("NULL_RESULTS_FIRST", null_b),
+        ("SCALAR_GENES_FIRST", scalar_a),
+        ("SCALAR_RESULTS_FIRST", scalar_b),
+    ] {
+        let doc: Value = pycompat::json::loads(raw).unwrap();
+        assert!(
+            og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+            "{tag}: source metadata beside null/scalar child must fail strict validation"
+        );
+        let r = plain(&work, tag, &doc);
+        assert_eq!(r.rc, 0, "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 1), "conflicting entries", "{tag}");
+        assert_eq!(
+            cell(&r.rows, "TPMT", 3),
+            "not called",
+            "{tag}: clean scalar TPMT must not stand beside null/scalar source child"
+        );
+    }
+}
+
+/// An outer gene object (`genes.TPMT`) carrying its own undocumented flag or
+/// defining-variant flag alongside a nested object with `messages` (`metadata`)
+/// must still be held in step 27 and fail strict collector validation.
+#[test]
+fn step27_outer_gene_with_nested_metadata_keeps_undocumented_hold() {
+    let work = Scratch::new("undoc-outer-gene-nested-meta");
+    let gene_flag = r#"{
+      "genes": {
+        "TPMT": {
+          "geneSymbol": "TPMT",
+          "callSource": "MATCHER",
+          "hasUndocumentedVariations": true,
+          "sourceDiplotypes": [{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}],
+          "metadata": {"messages": []}
+        }
+      }
+    }"#;
+    let variant_flag = r#"{
+      "genes": {
+        "TPMT": {
+          "geneSymbol": "TPMT",
+          "callSource": "MATCHER",
+          "hasUndocumentedVariations": false,
+          "sourceDiplotypes": [{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}],
+          "variants": [
+            {"chromosome":"chr6","position":18139214,"dbSnpId":"rs1800462","call":"C|G","hasUndocumentedVariations":true}
+          ],
+          "metadata": {"messages": []}
+        }
+      }
+    }"#;
+    for (tag, raw, expect_site) in [
+        ("OUTER_GENE_FLAG", gene_flag, None),
+        ("OUTER_VARIANT_FLAG", variant_flag, Some("rs1800462")),
+    ] {
+        let doc: Value = pycompat::json::loads(raw).unwrap();
+        assert!(
+            og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+            "{tag}: ambiguous outer gene with nested metadata must fail strict validation"
+        );
+        let r = plain(&work, tag, &doc);
+        assert_eq!(r.rc, 0, "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 1), "Unknown/Unknown", "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 3), "not called", "{tag}");
+        assert!(
+            cell(&r.rows, "TPMT", 2).starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX),
+            "{tag}: {}",
+            cell(&r.rows, "TPMT", 2)
+        );
+        if let Some(site) = expect_site {
+            assert!(
+                cell(&r.rows, "TPMT", 2).contains(site),
+                "{tag}: expected site {site} in {}",
+                cell(&r.rows, "TPMT", 2)
+            );
+        }
+    }
+}
+
+/// When PharmCAT only has a held gene and PyPGx has a readable call for it,
+/// the comparison section must NOT print the false sentence denying that a
+/// PyPGx call exists, while keeping the single gene hold note.
+#[test]
+fn step27_held_only_gene_with_pypgx_call_omits_no_pypgx_call_denial() {
+    let work = Scratch::new("undoc-held-pypgx-text");
+    let doc: Value = pycompat::json::loads(
+        r#"{
+          "genes": {
+            "CPIC": {
+              "TPMT": {
+                "geneSymbol": "TPMT",
+                "callSource": "MATCHER",
+                "hasUndocumentedVariations": true,
+                "sourceDiplotypes": [{"label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}]
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let r = run_report(
+        &work,
+        "HELD_PYPGX",
+        &doc,
+        &Opts {
+            pypgx: Some(vec![("TPMT", "*1/*3A", "Intermediate Metabolizer")]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(r.rc, 0);
+    let tpmt_notes = r
+        .rec
+        .lines()
+        .filter(|l| l.trim_start().starts_with("NOTE:") && l.contains("TPMT"))
+        .count();
+    assert_eq!(tpmt_notes, 1, "{}", r.rec);
+    assert_eq!(r.comp.len(), 1, "{:?}", r.comp);
+    assert_eq!(r.comp[0][0], "TPMT", "{:?}", r.comp);
+    assert_eq!(r.comp[0][3], "unresolved", "{:?}", r.comp);
+    assert!(
+        !r.rec
+            .contains("No gene that PharmCAT could not call has a pypgx call"),
+        "comparison section falsely denied existing pypgx call: {}",
+        r.rec
+    );
+    assert!(
+        r.rec.contains("No additional comparison warnings"),
+        "{}",
+        r.rec
+    );
+}
+
+/// Known source keys that directly name a gene in `geneSymbol` or `gene`
+/// (e.g. `genes.CPIC = {"geneSymbol":"TPMT","hasUndocumentedVariations":true}`),
+/// unlisted source names (`"FDA Label"`, `"CustomSource"`) carrying metadata beside
+/// `null`/scalar/array children, and unnamed wrappers inside source arrays or
+/// top-level `genes` arrays must ALL fail strict validation and never allow a
+/// clean `geneResults` scalar call to stand.
+#[test]
+fn step27_structural_malformed_genes_layouts_cannot_leak_clean_gene_results() {
+    let work = Scratch::new("undoc-structural-layouts");
+
+    // 1. Known source key directly naming a gene (`geneSymbol` and `gene`), both orders.
+    for (field_name, field_tag) in [("geneSymbol", "SYM"), ("gene", "GENE")] {
+        let a = format!(
+            r#"{{
+              "pharmcatVersion": "3.4.0",
+              "genes": {{
+                "CPIC": {{"{field_name}":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true}}
+              }},
+              "geneResults": [
+                {{"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}}
+              ]
+            }}"#
+        );
+        let b = format!(
+            r#"{{
+              "pharmcatVersion": "3.4.0",
+              "geneResults": [
+                {{"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}}
+              ],
+              "genes": {{
+                "CPIC": {{"{field_name}":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true}}
+              }}
+            }}"#
+        );
+        for (ord, raw) in [("GENES_FIRST", a), ("RESULTS_FIRST", b)] {
+            let tag = format!("SRC_DIRECT_{field_tag}_{ord}");
+            let doc: Value = pycompat::json::loads(&raw).unwrap();
+            assert!(
+                og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+                "{tag}: direct gene under known source key must fail strict validation"
+            );
+            let r = plain(&work, &tag, &doc);
+            assert_eq!(r.rc, 0, "{tag}");
+            assert_eq!(cell(&r.rows, "TPMT", 1), "Unknown/Unknown", "{tag}");
+            assert_eq!(cell(&r.rows, "TPMT", 3), "not called", "{tag}");
+            assert!(
+                cell(&r.rows, "TPMT", 2).starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX),
+                "{tag}: {}",
+                cell(&r.rows, "TPMT", 2)
+            );
+        }
+    }
+
+    // 2. Unlisted source names (`FDA Label` with space and arbitrary `CustomSource`)
+    //    holding metadata beside null, scalar, or array children, in both orders.
+    for (src_name, src_tag) in [("FDA Label", "FDA_SPACE"), ("CustomSource", "CUSTOM")] {
+        for (val_json, val_tag) in [("null", "NULL"), (r#""bad""#, "SCALAR"), ("[]", "ARRAY")] {
+            let a = format!(
+                r#"{{
+                  "pharmcatVersion": "3.4.0",
+                  "genes": {{
+                    "{src_name}": {{"messages": [], "TPMT": {val_json}}}
+                  }},
+                  "geneResults": [
+                    {{"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}}
+                  ]
+                }}"#
+            );
+            let b = format!(
+                r#"{{
+                  "pharmcatVersion": "3.4.0",
+                  "geneResults": [
+                    {{"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}}
+                  ],
+                  "genes": {{
+                    "{src_name}": {{"TPMT": {val_json}, "messages": []}}
+                  }}
+                }}"#
+            );
+            for (ord, raw) in [("GENES_FIRST", a), ("RESULTS_FIRST", b)] {
+                let tag = format!("UNLISTED_{src_tag}_{val_tag}_{ord}");
+                let doc: Value = pycompat::json::loads(&raw).unwrap();
+                assert!(
+                    og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+                    "{tag}: unlisted source with metadata + {val_tag} child must fail strict validation"
+                );
+                let r = plain(&work, &tag, &doc);
+                assert_eq!(r.rc, 0, "{tag}");
+                assert_eq!(cell(&r.rows, "TPMT", 1), "conflicting entries", "{tag}");
+                assert_eq!(cell(&r.rows, "TPMT", 3), "not called", "{tag}");
+            }
+        }
+    }
+
+    // 3. Unnamed wrappers inside source array (`genes.CPIC: [...]`) and top-level
+    //    `genes: [...]` array must fail strict validation and hold flagged TPMT,
+    //    while legitimate directly named list items still validate and parse cleanly.
+    let src_arr_wrap_a = r#"{
+      "pharmcatVersion": "3.4.0",
+      "genes": {
+        "CPIC": [{"messages": [], "TPMT": {"geneSymbol":"TPMT","hasUndocumentedVariations":true}}]
+      },
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ]
+    }"#;
+    let src_arr_wrap_b = r#"{
+      "pharmcatVersion": "3.4.0",
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ],
+      "genes": {
+        "CPIC": [{"TPMT": {"geneSymbol":"TPMT","hasUndocumentedVariations":true}, "messages": []}]
+      }
+    }"#;
+    let top_arr_wrap_a = r#"{
+      "pharmcatVersion": "3.4.0",
+      "genes": [{"messages": [], "TPMT": {"geneSymbol":"TPMT","hasUndocumentedVariations":true}}],
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ]
+    }"#;
+    let top_arr_wrap_b = r#"{
+      "pharmcatVersion": "3.4.0",
+      "geneResults": [
+        {"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}
+      ],
+      "genes": [{"TPMT": {"geneSymbol":"TPMT","hasUndocumentedVariations":true}, "messages": []}]
+    }"#;
+    for (tag, raw) in [
+        ("SRC_ARR_WRAP_A", src_arr_wrap_a),
+        ("SRC_ARR_WRAP_B", src_arr_wrap_b),
+        ("TOP_ARR_WRAP_A", top_arr_wrap_a),
+        ("TOP_ARR_WRAP_B", top_arr_wrap_b),
+    ] {
+        let doc: Value = pycompat::json::loads(raw).unwrap();
+        assert!(
+            og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+            "{tag}: unnamed array wrapper must fail strict validation"
+        );
+        let r = plain(&work, tag, &doc);
+        assert_eq!(r.rc, 0, "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 1), "Unknown/Unknown", "{tag}");
+        assert_eq!(cell(&r.rows, "TPMT", 3), "not called", "{tag}");
+        assert!(
+            cell(&r.rows, "TPMT", 2).starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX),
+            "{tag}: {}",
+            cell(&r.rows, "TPMT", 2)
+        );
+    }
+
+    // Legitimate directly named source-array item control still passes strict validation.
+    let direct_arr: Value = pycompat::json::loads(
+        r#"{
+          "pharmcatVersion": "3.4.0",
+          "genes": {
+            "CPIC": [{
+              "geneSymbol": "TPMT",
+              "callSource": "MATCHER",
+              "hasUndocumentedVariations": false,
+              "sourceDiplotypes": [{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]
+            }]
+          }
+        }"#,
+    )
+    .unwrap();
+    assert!(
+        og_pgx::report::validate_pharmcat_report(&direct_arr).is_ok(),
+        "legitimate directly named source-array item must pass strict validation"
+    );
+    let r_ok = plain(&work, "DIRECT_ARR_OK", &direct_arr);
+    assert_eq!(r_ok.rc, 0);
+    assert_eq!(cell(&r_ok.rows, "TPMT", 1), "*1/*1");
+    assert_eq!(cell(&r_ok.rows, "TPMT", 3), "normal");
+}
+
+/// List items with missing or blank `geneSymbol`/`gene` in `geneResults`,
+/// top-level `genes` lists, or source arrays (`genes.CPIC: [...]`) must NEVER
+/// produce an `"UNKNOWN"` or blank normal row; when no usable gene remains,
+/// step 27 must return its empty-parse failure.
+#[test]
+fn step27_unnamed_or_blank_list_items_never_emit_placeholder_normal_row() {
+    let work = Scratch::new("undoc-unnamed-list-items");
+
+    let cases = [
+        (
+            "GR_MISSING",
+            r#"{"geneResults":[{"callSource":"MATCHER","hasUndocumentedVariations":true,"diplotype":"*1/*1","phenotype":"Normal Metabolizer"}]}"#,
+        ),
+        (
+            "GR_BLANK",
+            r#"{"geneResults":[{"gene":"   ","callSource":"MATCHER","hasUndocumentedVariations":true,"diplotype":"*1/*1","phenotype":"Normal Metabolizer"}]}"#,
+        ),
+        (
+            "TOP_LIST_MISSING",
+            r#"{"genes":[{"callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}]}"#,
+        ),
+        (
+            "TOP_LIST_BLANK",
+            r#"{"genes":[{"geneSymbol":" \t ","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}]}"#,
+        ),
+        (
+            "SRC_ARR_MISSING",
+            r#"{"genes":{"CPIC":[{"callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}]}}"#,
+        ),
+        (
+            "SRC_ARR_BLANK",
+            r#"{"genes":{"CPIC":[{"geneSymbol":"","gene":"   ","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}]}}"#,
+        ),
+    ];
+
+    for (tag, raw) in cases {
+        let doc: Value = pycompat::json::loads(raw).unwrap();
+        assert!(
+            og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+            "{tag}: unnamed/blank list item must fail strict validation"
+        );
+        let r = plain(&work, tag, &doc);
+        assert_ne!(
+            r.rc, 0,
+            "{tag}: unnamed-only list must return empty-parse failure, not rc=0; rows={:?}",
+            r.rows
+        );
+        assert!(
+            r.rows.is_empty(),
+            "{tag}: must not emit any placeholder or blank row: {:?}",
+            r.rows
+        );
+    }
+
+    // Beside a valid sibling gene, an unnamed flagged list item must still emit
+    // no UNKNOWN/blank row while strict validation rejects the report.
+    let beside_clean: Value = pycompat::json::loads(
+        r#"{
+          "geneResults": [
+            {"callSource":"MATCHER","hasUndocumentedVariations":true,"diplotype":"*1/*1","phenotype":"Normal Metabolizer"},
+            {"gene":"NUDT15","callSource":"MATCHER","hasUndocumentedVariations":false,"diplotype":"*1/*3","phenotype":"Intermediate Metabolizer"}
+          ]
+        }"#,
+    )
+    .unwrap();
+    assert!(og_pgx::report::validate_pharmcat_report(&beside_clean).is_err());
+    let rb = plain(&work, "BESIDE_CLEAN", &beside_clean);
+    assert_eq!(rb.rc, 0);
+    assert_eq!(rb.rows.len(), 1, "only NUDT15 row: {:?}", rb.rows);
+    assert_eq!(cell(&rb.rows, "NUDT15", 1), "*1/*3");
+    assert!(
+        !rb.rows.iter().any(|row| {
+            let g = row.first().map(String::as_str).unwrap_or("").trim();
+            g.is_empty() || g.eq_ignore_ascii_case("UNKNOWN")
+        }),
+        "must not emit UNKNOWN/blank row beside clean sibling: {:?}",
+        rb.rows
     );
 }

@@ -255,20 +255,184 @@ pub fn run_files(name: &str, d: Option<&Path>) -> BTreeSet<String> {
     }
 }
 
+pub(crate) fn is_cpic_recommendations_rel(rel: &str) -> bool {
+    rel.to_ascii_lowercase()
+        .ends_with("_cpic_recommendations.txt")
+}
+
+pub(crate) fn is_pharmcat_html_rel(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    lower == "pharmcat"
+        || (lower.starts_with("pharmcat/") && lower.ends_with(".html"))
+        || lower.ends_with(".report.html")
+        || lower.ends_with("_pharmcat.html")
+}
+
+pub(crate) fn summary_for_pgx_gate<'a>(
+    dir: &Path,
+    publication: Option<&'a Publication>,
+) -> Option<Cow<'a, Value>> {
+    if let Some(saved) = publication {
+        return saved.value("summary").map(Cow::Borrowed);
+    }
+    let path = dir.join("summary.json");
+    if !path.is_file() || !inside(&path, dir) {
+        return None;
+    }
+    let raw = fs::read_to_string(path).ok()?;
+    pycompat::json::loads(&raw).ok().map(Cow::Owned)
+}
+
+fn dir_has_pgx_files(dir: &Path) -> bool {
+    let any_matching = |sub: &str, matches: &dyn Fn(&str) -> bool| -> bool {
+        let folder = dir.join(sub);
+        if !folder.is_dir() || !inside(&folder, dir) {
+            return false;
+        }
+        let Ok(rd) = fs::read_dir(&folder) else {
+            return false;
+        };
+        rd.flatten().any(|entry| {
+            let Ok(fname) = entry.file_name().into_string() else {
+                return false;
+            };
+            if fname.starts_with('.') || !matches(&fname) {
+                return false;
+            }
+            let p = entry.path();
+            p.is_file() && inside(&p, dir)
+        })
+    };
+    any_matching("pharmcat", &|f| {
+        f.ends_with(".json") || f.ends_with(".html")
+    }) || any_matching("vcf", &|f| {
+        f.ends_with(".report.json")
+            || f.ends_with(".report.html")
+            || ((f.ends_with(".json") || f.ends_with(".html"))
+                && f.to_ascii_lowercase().contains("pharmcat"))
+    }) || any_matching("cpic", &|f| {
+        f.ends_with("_phenotypes.tsv") || f.ends_with("_cpic_recommendations.txt")
+    }) || any_matching("pypgx", &|f| f.ends_with("_pharmcat_comparison.tsv"))
+}
+
+pub(crate) fn run_has_pgx_content(
+    _name: &str,
+    dir: &Path,
+    page: Option<&str>,
+    publication: Option<&Publication>,
+) -> bool {
+    if summary_for_pgx_gate(dir, publication)
+        .as_deref()
+        .is_some_and(og_summary::pgx_holds::summary_mentions_pgx)
+    {
+        return true;
+    }
+    if dir_has_pgx_files(dir) {
+        return true;
+    }
+    page.is_some_and(|html| {
+        og_summary::pgx_holds::html_page_has_pgx_output(html)
+            || report_links(html)
+                .iter()
+                .any(|rel| is_cpic_recommendations_rel(rel) || is_pharmcat_html_rel(rel))
+    })
+}
+
+pub(crate) fn pgx_page_allowed(
+    name: &str,
+    dir: &Path,
+    page: &str,
+    publication: Option<&Publication>,
+) -> bool {
+    if !run_has_pgx_content(name, dir, Some(page), publication) {
+        return true;
+    }
+    if !og_summary::pgx_holds::has_pgx_report_marker(page.as_bytes()) {
+        return false;
+    }
+    let links = report_links(page);
+    let has_pharmcat_link = links.iter().any(|rel| is_pharmcat_html_rel(rel));
+    let has_cpic_link = links.iter().any(|rel| is_cpic_recommendations_rel(rel));
+    if let Some(saved) = publication {
+        let Some(summary) = saved.value("summary") else {
+            return false;
+        };
+        if og_summary::pgx_holds::summary_has_unheld_unverified_pgx(summary) {
+            return false;
+        }
+        if has_pharmcat_link && !og_summary::pgx_holds::pharmcat_html_allowed(summary) {
+            return false;
+        }
+        if has_cpic_link && !og_summary::pgx_holds::cpic_undocumented_checked(summary) {
+            return false;
+        }
+        return true;
+    }
+    if has_pharmcat_link || has_cpic_link {
+        let summary = summary_for_pgx_gate(dir, None);
+        if has_pharmcat_link
+            && !summary
+                .as_deref()
+                .is_some_and(og_summary::pgx_holds::pharmcat_html_allowed)
+        {
+            return false;
+        }
+        if has_cpic_link
+            && !summary
+                .as_deref()
+                .is_some_and(og_summary::pgx_holds::cpic_undocumented_checked)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn report_pending_reason(
+    name: &str,
+    dir: &Path,
+    publication: Option<&Publication>,
+) -> Option<&'static str> {
+    let hide = !crate::state::secondary_findings_enabled(dir);
+    if hide && !filtered_report_exists(name, dir, publication) {
+        return Some(og_summary::secondary_findings::REPORT_PENDING);
+    }
+    if let Some(page) = report_page(name, dir, publication)
+        && !pgx_page_allowed(name, dir, &page, publication)
+    {
+        return Some(og_summary::pgx_holds::PGX_REPORT_PENDING);
+    }
+    None
+}
+
 pub(crate) fn publication_files(
     name: &str,
     dir: &Path,
     publication: Option<&Publication>,
 ) -> BTreeSet<String> {
     let hide = !crate::state::secondary_findings_enabled(dir);
-    let Some(page) = report_page(name, dir, publication)
-        .filter(|page| !hide || opted_out_report_allowed(page.as_bytes(), publication))
-    else {
+    let Some(page) = report_page(name, dir, publication).filter(|page| {
+        (!hide || opted_out_report_allowed(page.as_bytes(), publication))
+            && pgx_page_allowed(name, dir, page, publication)
+    }) else {
         return BTreeSet::new();
     };
     let mut links = report_links(&page);
     if hide {
         links.retain(|rel| !og_summary::secondary_findings::raw_result(rel));
+    }
+    let summary = summary_for_pgx_gate(dir, publication);
+    if !summary
+        .as_deref()
+        .is_some_and(og_summary::pgx_holds::cpic_undocumented_checked)
+    {
+        links.retain(|rel| !is_cpic_recommendations_rel(rel));
+    }
+    if !summary
+        .as_deref()
+        .is_some_and(og_summary::pgx_holds::pharmcat_html_allowed)
+    {
+        links.retain(|rel| !is_pharmcat_html_rel(rel));
     }
     links
 }
@@ -395,5 +559,41 @@ mod tests {
 <a href="x&amp;y.tsv">e</a><a href="mailto:a@b">m</a><a href=".">d</a>"##;
         let got: Vec<String> = report_links(html).into_iter().collect();
         assert_eq!(got, ["a b.txt", "clinvar/hits.tsv", "cpsr", "x&y.tsv"]);
+    }
+
+    #[test]
+    fn dir_has_pgx_files_matches_expected_artifact_families_and_ignores_unrelated() {
+        let base = std::env::temp_dir().join(format!("og-live-pgx-disk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let check = |tag: &str, rel: &str| {
+            let d = base.join(tag);
+            let p = d.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, b"x").unwrap();
+            dir_has_pgx_files(&d)
+        };
+        for (tag, rel) in [
+            ("pc-json", "pharmcat/S.report.json"),
+            ("pc-html", "pharmcat/alt.report.html"),
+            ("vcf-alt-json", "vcf/alternate.report.json"),
+            ("vcf-alt-html", "vcf/alternate.report.html"),
+            ("vcf-pc-json", "vcf/sample_pharmcat.json"),
+            ("vcf-pc-html", "vcf/sample_pharmcat.html"),
+            ("cpic-phen", "cpic/S_phenotypes.tsv"),
+            ("cpic-rec", "cpic/S_cpic_recommendations.txt"),
+            ("pypgx-comp", "pypgx/S_pharmcat_comparison.tsv"),
+        ] {
+            assert!(check(tag, rel), "{tag} ({rel}) must be detected as PGx");
+        }
+        for (tag, rel) in [
+            ("cpic-ds", "cpic/.DS_Store"),
+            ("pc-ds", "pharmcat/.DS_Store"),
+            ("vcf-plain", "vcf/S.vcf.gz"),
+            ("pypgx-summary", "pypgx/S_pypgx_summary.tsv"),
+            ("cpic-other", "cpic/notes.txt"),
+        ] {
+            assert!(!check(tag, rel), "{tag} ({rel}) must NOT trigger PGx gate");
+        }
+        let _ = fs::remove_dir_all(&base);
     }
 }

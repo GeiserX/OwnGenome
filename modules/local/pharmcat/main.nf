@@ -125,8 +125,9 @@ process PHARMCAT {
     tuple val(meta), path(preprocessed_vcf), path(outside_calls), path(mito_vcf), path(bam), path(bai)
 
     output:
-    tuple val(meta), path("*.report.html"),  emit: html_report
-    tuple val(meta), path("*.report.json"),  emit: json_report
+    tuple val(meta), path("*.report.html"),     emit: html_report
+    tuple val(meta), path("*.report.json"),     emit: json_report
+    tuple val(meta), path("*.report.pair.tsv"), emit: pair_proof, optional: true
     tuple val(meta), path("*.match.json"),   emit: match_json, optional: true
     tuple val(meta), path("*.phenotype.json"), emit: phenotype_json, optional: true
     path "versions.yml",                     emit: versions
@@ -183,6 +184,18 @@ process PHARMCAT {
         -bf ${meta.id} \\
         -reporterJson \\
         -reporterHtml
+
+    if [ -s "${meta.id}.report.json" ] && [ -s "${meta.id}.report.html" ]; then
+        JSON_SZ=\$(wc -c < "${meta.id}.report.json" | tr -d ' ')
+        HTML_SZ=\$(wc -c < "${meta.id}.report.html" | tr -d ' ')
+        JSON_SHA=\$(sha256sum "${meta.id}.report.json" | awk '{print \$1}')
+        HTML_SHA=\$(sha256sum "${meta.id}.report.html" | awk '{print \$1}')
+        printf 'version\tpharmcat-pair-v1\njson\t%s\t%s\nhtml\t%s\t%s\n' \\
+            "\$JSON_SZ" "\$JSON_SHA" "\$HTML_SZ" "\$HTML_SHA" > "${meta.id}.report.pair.tsv.part" \\
+            && mv -f "${meta.id}.report.pair.tsv.part" "${meta.id}.report.pair.tsv"
+    else
+        rm -f "${meta.id}.report.pair.tsv"
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

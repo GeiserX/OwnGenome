@@ -98,9 +98,7 @@ stale() { grep -q "STALE: from an earlier run.*step $1 was" "$2"; }
 # --- the results of a sequenced VCF, 30 days old ------------------------------------------
 mkdir -p "${S}/pharmcat" "${S}/cpic"
 cp "${REPO_ROOT}/tests/fixtures/pharmcat/report-3.4.0.json" "${S}/pharmcat/sample1.report.json"
-printf 'Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*4/*4\tPoor Metabolizer\tnon-normal\n' \
-  > "${S}/cpic/sample1_phenotypes.tsv"
-printf 'Gene\tDrug\tRecommendation\nCYP2D6\tcodeine\tAvoid codeine use\n' > "${S}/cpic/sample1_cpic_recommendations.tsv"
+"${OG:-${REPO_ROOT}/bin/og}" pgx cpic-report --sample sample1 --report "${S}/pharmcat/sample1.report.json" --outdir "${S}/cpic" > /dev/null
 touch -d '30 days ago' "${S}/pharmcat/"* "${S}/cpic/"*
 PROCESS_STATUS=$(table "$DONE" "$DONE" "$DONE") run 0 sequenced
 want sequenced 07 ok

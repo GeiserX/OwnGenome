@@ -179,6 +179,8 @@ pub enum CallSource {
     Matcher,
     /// `OUTSIDE`: another tool gave the call.
     Outside,
+    /// Entries for this gene disagreed on `callSource`, with at least one `OUTSIDE`.
+    Conflicting,
     /// `NONE`, no `callSource`, or a value this reader does not know. The
     /// report does not say the call is PharmCAT's own, so it is not read as
     /// one.
@@ -235,10 +237,35 @@ pub struct GeneCall {
     /// define an allele (see [`unread_positions`]). An allele defined there
     /// could not be called, so the call may hide it.
     pub unread: Vec<String>,
+    /// True when PharmCAT flagged an undocumented variation on this gene
+    /// (including `treatUndocumentedVariationsAsReference` silent reference replacement).
+    pub undocumented: bool,
+    /// Defining-site labels flagged with `hasUndocumentedVariations: true` on this gene.
+    pub undocumented_sites: Vec<String>,
 }
 
-/// How many unread positions the phenotype's mark names before `and N more`.
+/// How many unread or undocumented positions the phenotype's mark names before `and N more`.
 const UNREAD_SHOWN: usize = 3;
+
+/// Prefix of the held phenotype written when PharmCAT flags an undocumented variation.
+pub const UNDOCUMENTED_HOLD_PREFIX: &str = "Indeterminate (PharmCAT undocumented variation";
+
+/// Full 3-sentence CYP2C19 rs4244285-A review warning shared between step 27 and saved readers.
+pub const CYP2C19_REVIEW_WARNING: &str = "The available diplotype leaves CYP2C19 rs4244285-A evidence unexplained. This splice variant defines the current *2 core allele. Confirm CYP2C19 with a clinical test before making decisions about clopidogrel or other CYP2C19 medicines.";
+
+/// Producer's exact held phenotype formatter for a gene flagged with undocumented variations.
+/// Reuses `UNREAD_SHOWN` (3) before `and N more` and is shared by step 27 and the collector.
+pub fn format_undocumented_hold(sites: &[String]) -> String {
+    if sites.is_empty() {
+        format!("{UNDOCUMENTED_HOLD_PREFIX})")
+    } else {
+        let mut names = sites[..sites.len().min(UNREAD_SHOWN)].join(", ");
+        if sites.len() > UNREAD_SHOWN {
+            names.push_str(&format!(" and {} more", sites.len() - UNREAD_SHOWN));
+        }
+        format!("{UNDOCUMENTED_HOLD_PREFIX}: {names})")
+    }
+}
 
 impl GeneCall {
     /// A call with one possible diplotype.
@@ -255,7 +282,18 @@ impl GeneCall {
             note: None,
             scores: Vec::new(),
             unread: Vec::new(),
+            undocumented: false,
+            undocumented_sites: Vec::new(),
         }
+    }
+
+    /// A call held because PharmCAT flagged an undocumented variation on this gene.
+    pub fn undocumented_hold(gene: String, sites: Vec<String>) -> Self {
+        let phenotype = format_undocumented_hold(&sites);
+        let mut call = GeneCall::single(gene, "Unknown/Unknown".to_owned(), phenotype, false);
+        call.undocumented = true;
+        call.undocumented_sites = sites;
+        call
     }
 
     /// The phenotype as the table and the text show it, with its note, and
@@ -539,8 +577,7 @@ pub fn unread_positions(g: &Value) -> Vec<String> {
     out
 }
 
-pub(crate) const CYP2C19_REVIEW: &str =
-    "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
+pub const CYP2C19_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
 
 pub(crate) fn cyp2c19_review_call() -> GeneCall {
     GeneCall::single(
@@ -623,8 +660,9 @@ impl CoreEvidence {
 /// sample, so an entry of one collection is held to the bases an entry of
 /// the other one read.
 fn visit_entries_of(data: &Value, gene: &str, mut visit: impl FnMut(&Value)) {
+    let known_genes = collect_report_known_genes(data);
     if let Some(genes) = field(data, "genes") {
-        visit_gene_entries(genes, |name, entry| {
+        visit_gene_entries(genes, &known_genes, |name, entry| {
             if name == gene {
                 visit(entry);
             }
@@ -680,30 +718,126 @@ pub(crate) fn cyp2c19_core_matches(data: &Value, copies: usize) -> bool {
     found && matches
 }
 
-/// The gene name of an entry of a `genes` list: `geneSymbol`, else `gene`.
-fn listed_gene_name(entry: &Value) -> String {
-    if let Some(name) = own_gene_names(entry).first() {
-        return canonical_gene(name);
+/// Deduplicated canonical gene names declared directly on an entry via
+/// `geneSymbol` and/or `gene` (never returns a placeholder like `"UNKNOWN"`).
+fn distinct_own_gene_names(entry: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in own_gene_names(entry) {
+        let canon = canonical_gene(name);
+        if !canon.is_empty() && !out.contains(&canon) {
+            out.push(canon);
+        }
     }
-    let name = field(entry, "geneSymbol")
-        .or_else(|| field(entry, "gene"))
-        .map_or_else(|| "Unknown".to_owned(), text);
-    canonical_gene(&name)
+    out
+}
+
+/// Collects canonical gene names referenced anywhere in a PharmCAT report
+/// (`geneResults`, `genes`, and `drugs`), so ambiguous containers under ANY
+/// source name (not just hardcoded source keys) are recognized structurally.
+fn collect_report_known_genes(data: &Value) -> std::collections::BTreeSet<String> {
+    use std::collections::BTreeSet;
+    fn push_gene(out: &mut BTreeSet<String>, raw: &str) {
+        let canon = canonical_gene(raw);
+        if !canon.is_empty() && !is_gene_entry_key(raw) && !is_source_container_key(&canon) {
+            out.insert(canon);
+        }
+    }
+    fn walk_genes(v: &Value, out: &mut BTreeSet<String>, depth: usize) {
+        if depth > 4 {
+            return;
+        }
+        match v {
+            Value::Object(map) => {
+                for g in distinct_own_gene_names(v) {
+                    push_gene(out, &g);
+                }
+                for (k, cv) in map {
+                    if !is_gene_entry_key(k)
+                        && !is_source_container_key(&canonical_gene(k))
+                        && is_gene_entry_obj(cv)
+                    {
+                        push_gene(out, k);
+                    }
+                    walk_genes(cv, out, depth + 1);
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    walk_genes(item, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    let Value::Object(top) = data else {
+        return out;
+    };
+    if let Some(Value::Array(results)) = top.get("geneResults") {
+        for item in results {
+            for g in distinct_own_gene_names(item) {
+                push_gene(&mut out, &g);
+            }
+        }
+    }
+    if let Some(genes) = top.get("genes") {
+        walk_genes(genes, &mut out, 0);
+    }
+    if let Some(Value::Object(drugs_by_src)) = top.get("drugs") {
+        for drugs in drugs_by_src.values() {
+            let Value::Object(drug_map) = drugs else {
+                continue;
+            };
+            for drug in drug_map.values() {
+                let Some(Value::Array(guidelines)) = field(drug, "guidelines") else {
+                    continue;
+                };
+                for g in guidelines {
+                    let Some(Value::Array(anns)) = field(g, "annotations") else {
+                        continue;
+                    };
+                    for ann in anns {
+                        if let Some(Value::Object(phenos)) = field(ann, "phenotypes") {
+                            for k in phenos.keys() {
+                                push_gene(&mut out, k);
+                            }
+                        }
+                        if let Some(Value::Object(impls)) = field(ann, "implications") {
+                            for k in impls.keys() {
+                                push_gene(&mut out, k);
+                            }
+                        }
+                        if let Some(Value::Array(gts)) = field(ann, "genotypes") {
+                            for gt in gts {
+                                if let Some(Value::Array(dips)) = field(gt, "diplotypes") {
+                                    for d in dips {
+                                        if let Some(Value::Str(gn)) = field(d, "gene") {
+                                            push_gene(&mut out, gn);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Each gene entry of a `genes` section, in any layout [`parse_genes`]
 /// reads gene objects from: a map (3.x or 2.x) or a list.
-fn visit_gene_entries(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
+fn visit_gene_entries(
+    genes: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+    mut visit: impl FnMut(&str, &Value),
+) {
     match genes {
-        Value::Object(_) => visit_gene_objects(genes, visit),
+        Value::Object(_) => visit_gene_objects(genes, known_genes, visit),
         Value::Array(entries) => {
-            for entry in entries.iter().filter(|e| matches!(e, Value::Object(_))) {
-                match two_gene_names(entry) {
-                    Some(names) => names
-                        .iter()
-                        .for_each(|name| visit(&canonical_gene(name), &Value::Null)),
-                    None => visit(&listed_gene_name(entry), entry),
-                }
+            for entry in entries {
+                visit_list_item(entry, known_genes, &mut visit, 0);
             }
         }
         _ => {}
@@ -780,37 +914,599 @@ fn other_gene_names(key: &str, entry: &Value) -> Vec<String> {
 /// is all a recommendation for the two together needs. Both names get an
 /// entry with no result. Alone it lists no gene, and beside an entry that
 /// calls one of the two it is a result that differs, in either order.
-fn visit_gene_objects(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
-    let Value::Object(genes) = genes else { return };
-    let mut entry_of = |key: &str, value: &Value| {
-        let others = other_gene_names(key, value);
-        if others.is_empty() {
-            visit(key, value);
-        } else {
-            visit(key, &Value::Null);
-            for other in &others {
-                visit(&canonical_gene(other), &Value::Null);
+/// True when an object carries PharmCAT gene-report keys rather than acting as
+/// a source container (`CPIC`, `DPWG`, ...) holding gene entries.
+fn is_gene_entry_key(key: &str) -> bool {
+    matches!(
+        key,
+        "sourceDiplotypes"
+            | "recommendationDiplotypes"
+            | "variants"
+            | "variantsOfInterest"
+            | "hasUndocumentedVariations"
+            | "treatUndocumentedVariationsAsReference"
+            | "callSource"
+            | "geneSymbol"
+            | "gene"
+            | "messages"
+            | "diplotype"
+            | "phenotype"
+            | "relatedDrugs"
+    )
+}
+
+fn is_source_container_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_uppercase().as_str(),
+        "CPIC" | "DPWG" | "FDA" | "FDALABEL" | "FDA_LABEL" | "PRO" | "CLINPGX" | "PHARMGKB"
+    )
+}
+
+fn is_gene_entry_obj(entry: &Value) -> bool {
+    let Value::Object(map) = entry else {
+        return false;
+    };
+    map.keys().any(|k| is_gene_entry_key(k))
+}
+
+/// Unified layout classification for an object value under `genes[k]`, shared
+/// between `visit_gene_objects` and `scan_report_undocumented` so source-level
+/// metadata (such as `genes.CPIC.messages`) can never hide nested gene entries
+/// or null/scalar children under a source container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GenesChildLayout {
+    /// PharmCAT 3.x (or flag-only) gene entry object with no nested gene-shaped children.
+    GeneEntry,
+    /// PharmCAT 2.x source container (`genes.CPIC.{GENE}`) with no gene-entry keys on itself.
+    SourceContainer,
+    /// Ambiguous container holding gene-entry metadata keys beside nested gene-shaped
+    /// children, or a known source container key carrying gene-entry metadata keys.
+    AmbiguousContainer,
+}
+
+fn value_has_known_gene_child(
+    value: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+) -> bool {
+    let Value::Object(map) = value else {
+        return false;
+    };
+    map.keys()
+        .any(|ck| !is_gene_entry_key(ck) && known_genes.contains(&canonical_gene(ck)))
+}
+
+fn classify_genes_child(
+    key: &str,
+    value: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+) -> Option<GenesChildLayout> {
+    let Value::Object(inner) = value else {
+        return None;
+    };
+    let looks_gene = is_gene_entry_obj(value);
+    if !looks_gene {
+        return Some(GenesChildLayout::SourceContainer);
+    }
+    let has_nested_gene = inner.values().any(is_gene_entry_obj);
+    let has_known_child = value_has_known_gene_child(value, known_genes);
+    if has_nested_gene || has_known_child || is_source_container_key(key) {
+        Some(GenesChildLayout::AmbiguousContainer)
+    } else {
+        Some(GenesChildLayout::GeneEntry)
+    }
+}
+
+fn entry_of(key: &str, value: &Value, visit: &mut impl FnMut(&str, &Value)) {
+    let others = other_gene_names(key, value);
+    if others.is_empty() {
+        visit(key, value);
+    } else {
+        visit(key, &Value::Null);
+        for other in &others {
+            visit(&canonical_gene(other), &Value::Null);
+        }
+    }
+}
+
+/// Visits one element of a `genes` array or source-level array (`genes.<SRC>: [...]`),
+/// handling legitimate directly named entries, conflicting dual-named entries, and
+/// unnamed wrappers holding nested gene entries or null/scalar/array children.
+fn visit_list_item(
+    entry: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+    visit: &mut impl FnMut(&str, &Value),
+    depth: usize,
+) {
+    if depth > 4 {
+        return;
+    }
+    let Value::Object(map) = entry else {
+        return;
+    };
+    let own = distinct_own_gene_names(entry);
+    let has_nested_gene = map.values().any(is_gene_entry_obj);
+    let has_known_child = value_has_known_gene_child(entry, known_genes);
+    match own.as_slice() {
+        [single] if !has_nested_gene && !has_known_child => {
+            visit(single, entry);
+        }
+        [single] => {
+            visit(single, entry);
+            visit_nested_children(entry, false, known_genes, visit, depth + 1);
+        }
+        many if many.len() > 1 => {
+            for g in many {
+                visit(g, &Value::Null);
+            }
+            visit_nested_children(entry, false, known_genes, visit, depth + 1);
+        }
+        _ => {
+            // Never synthesize a placeholder "UNKNOWN" call from a list item
+            // that lacks a nonblank `geneSymbol`/`gene`. Keep inspecting any
+            // nested wrapper children so wrapped holds/conflicts still surface.
+            let has_non_meta = map.keys().any(|ck| !is_gene_entry_key(ck));
+            if has_nested_gene || has_known_child || has_non_meta {
+                visit_nested_children(entry, true, known_genes, visit, depth + 1);
             }
         }
+    }
+}
+
+fn visit_nested_children(
+    obj: &Value,
+    treat_as_source: bool,
+    known_genes: &std::collections::BTreeSet<String>,
+    visit: &mut impl FnMut(&str, &Value),
+    depth: usize,
+) {
+    if depth > 4 {
+        return;
+    }
+    let Value::Object(map) = obj else {
+        return;
     };
+    for (gene, gv) in map {
+        let gkey = canonical_gene(gene);
+        let is_known_slot = !is_gene_entry_key(gene) && known_genes.contains(&gkey);
+        let is_slot =
+            is_gene_entry_obj(gv) || (treat_as_source && !is_gene_entry_key(gene)) || is_known_slot;
+        if !is_slot {
+            continue;
+        }
+        match gv {
+            Value::Object(child_map) => {
+                entry_of(&gkey, gv, visit);
+                if child_map.values().any(is_gene_entry_obj)
+                    || value_has_known_gene_child(gv, known_genes)
+                {
+                    visit_nested_children(
+                        gv,
+                        is_source_container_key(&gkey),
+                        known_genes,
+                        visit,
+                        depth + 1,
+                    );
+                }
+            }
+            Value::Array(sub) => {
+                visit(&gkey, &Value::Null);
+                for item in sub {
+                    visit_list_item(item, known_genes, visit, depth + 1);
+                }
+            }
+            _ => {
+                entry_of(&gkey, gv, visit);
+            }
+        }
+    }
+}
+
+fn visit_gene_objects(
+    genes: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+    mut visit: impl FnMut(&str, &Value),
+) {
+    let Value::Object(genes) = genes else { return };
     for (key, value) in genes {
         // The key under the gene's one name ([`canonical_gene`]).
         let key = &canonical_gene(key);
-        entry_of(key, value);
-        let Value::Object(entry) = value else {
-            continue;
+        match value {
+            Value::Object(entry) => match classify_genes_child(key, value, known_genes).unwrap() {
+                GenesChildLayout::GeneEntry => {
+                    // PharmCAT 3.x (or flag-only gene object): the key names the gene.
+                    entry_of(key, value, &mut visit);
+                }
+                GenesChildLayout::SourceContainer => {
+                    // PharmCAT 2.x: the key names the guidance source (or an empty object).
+                    entry_of(key, value, &mut visit);
+                    for (gene, gv) in entry {
+                        let gkey = canonical_gene(gene);
+                        if let Value::Array(sub) = gv {
+                            visit(&gkey, &Value::Null);
+                            for item in sub {
+                                visit_list_item(item, known_genes, &mut visit, 1);
+                            }
+                        } else {
+                            entry_of(&gkey, gv, &mut visit);
+                        }
+                    }
+                }
+                GenesChildLayout::AmbiguousContainer => {
+                    // Inspect outer entry when not a known source key; when a known
+                    // source key directly names a gene in `geneSymbol`/`gene`, pass each
+                    // named gene as empty so a clean `geneResults` sibling cannot stand.
+                    // Also inspect nested gene-shaped, known-gene, and source children.
+                    let src_key = is_source_container_key(key);
+                    if src_key {
+                        for named in distinct_own_gene_names(value) {
+                            visit(&named, &Value::Null);
+                        }
+                    } else {
+                        entry_of(key, value, &mut visit);
+                    }
+                    visit_nested_children(value, src_key, known_genes, &mut visit, 1);
+                }
+            },
+            Value::Array(entries) => {
+                // Source container whose value is a list of gene entries.
+                for entry in entries {
+                    visit_list_item(entry, known_genes, &mut visit, 0);
+                }
+            }
+            _ => entry_of(key, value, &mut visit),
+        }
+    }
+}
+
+/// Extracts undocumented-variation evidence from one PharmCAT gene entry object
+/// and validates evidence field types (`hasUndocumentedVariations`,
+/// `treatUndocumentedVariationsAsReference`, `variants`, `messages`).
+/// Returns `(flagged, sites, malformed)`. Keeps `variantsOfInterest` strictly
+/// separate from defining `variants`.
+fn entry_undocumented_evidence(entry: &Value) -> (bool, Vec<String>, bool) {
+    if !matches!(entry, Value::Object(_)) {
+        return (false, Vec::new(), true);
+    }
+    let source = CallSource::of(entry);
+    let mut malformed = false;
+    let gene_flag = match field(entry, "hasUndocumentedVariations") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            malformed = true;
+            false
+        }
+    };
+    if let Some(v) = field(entry, "treatUndocumentedVariationsAsReference")
+        && !matches!(v, Value::Bool(_))
+    {
+        malformed = true;
+    }
+    let mut sites = Vec::new();
+    match field(entry, "variants") {
+        None => {}
+        Some(Value::Array(arr)) => {
+            for v in arr {
+                if !matches!(v, Value::Object(_)) {
+                    malformed = true;
+                    continue;
+                }
+                match field(v, "hasUndocumentedVariations") {
+                    None | Some(Value::Bool(false)) => {}
+                    Some(Value::Bool(true)) => {
+                        let label = truthy_field(v, "dbSnpId")
+                            .map(text)
+                            .or_else(|| {
+                                truthy_field(v, "position").map(|pos| {
+                                    match truthy_field(v, "chromosome") {
+                                        Some(chr) => format!("{}:{}", text(chr), text(pos)),
+                                        None => text(pos),
+                                    }
+                                })
+                            })
+                            .unwrap_or_else(|| "position".to_owned());
+                        if !sites.contains(&label) {
+                            sites.push(label);
+                        }
+                    }
+                    Some(_) => malformed = true,
+                }
+            }
+        }
+        Some(_) => malformed = true,
+    }
+    if let Some(v) = field(entry, "messages")
+        && !matches!(v, Value::Array(_))
+    {
+        malformed = true;
+    }
+    if gene_flag {
+        return (true, sites, malformed);
+    }
+    if malformed {
+        // Malformed structured evidence cannot prove the gene clean: hold the
+        // gene in step 27 and reject the report for collector proof/HTML.
+        return (true, sites, true);
+    }
+    if source != CallSource::Outside {
+        if !sites.is_empty() {
+            return (true, sites, false);
+        }
+        let no_structured = field(entry, "hasUndocumentedVariations").is_none()
+            && field(entry, "treatUndocumentedVariationsAsReference").is_none();
+        if no_structured {
+            for m in list(entry, "messages") {
+                let msg = truthy_field(m, "message")
+                    .or(Some(m))
+                    .map(text)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if msg.contains("replaced with reference") || msg.contains("undocumented variation")
+                {
+                    return (true, sites, false);
+                }
+            }
+        }
+    }
+    (false, Vec::new(), false)
+}
+
+/// Scans all layouts (`genes` in all 4 shapes + `geneResults`) for undocumented
+/// variation evidence per canonical gene, and tracks any malformed/null/contradictory
+/// gene entries for strict collector validation.
+struct UndocScan {
+    undoc: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Unique `CallSource` seen per canonical gene across all layouts; `None`
+    /// if entries disagreed on `callSource`. Preserves `OUTSIDE` provenance
+    /// even for flag-only entries lacking `sourceDiplotypes`.
+    sources: std::collections::BTreeMap<String, Option<CallSource>>,
+    /// Canonical genes where at least one scanned entry declared `callSource: OUTSIDE`.
+    saw_outside: std::collections::BTreeSet<String>,
+    malformed: bool,
+}
+
+fn scan_report_undocumented(data: &Value) -> UndocScan {
+    use std::collections::{BTreeMap, BTreeSet};
+    struct Acc {
+        undoc: BTreeMap<String, BTreeSet<String>>,
+        sources: BTreeMap<String, Option<CallSource>>,
+        saw_outside: BTreeSet<String>,
+        malformed: bool,
+    }
+    impl Acc {
+        fn record(&mut self, gene: String, entry: &Value) -> bool {
+            if gene.is_empty() {
+                return false;
+            }
+            let src = CallSource::of(entry);
+            if src == CallSource::Outside {
+                self.saw_outside.insert(gene.clone());
+            }
+            self.sources
+                .entry(gene.clone())
+                .and_modify(|prev| {
+                    if *prev != Some(src) {
+                        *prev = None;
+                    }
+                })
+                .or_insert(Some(src));
+            let (flagged, sites, entry_malformed) = entry_undocumented_evidence(entry);
+            if flagged {
+                self.undoc.entry(gene).or_default().extend(sites);
+            }
+            !entry_malformed
+        }
+
+        fn scan_nested(
+            &mut self,
+            obj: &Value,
+            treat_as_source: bool,
+            known_genes: &BTreeSet<String>,
+            depth: usize,
+        ) {
+            if depth > 4 {
+                self.malformed = true;
+                return;
+            }
+            let Value::Object(map) = obj else {
+                return;
+            };
+            for (gk, gv) in map {
+                let gkey = canonical_gene(gk);
+                let is_known_slot = !is_gene_entry_key(gk) && known_genes.contains(&gkey);
+                let is_slot = is_gene_entry_obj(gv)
+                    || (treat_as_source && !is_gene_entry_key(gk))
+                    || is_known_slot;
+                if !is_slot {
+                    continue;
+                }
+                match gv {
+                    Value::Object(child_map) => {
+                        let own = distinct_own_gene_names(gv);
+                        let src_child = is_source_container_key(&gkey);
+                        if src_child {
+                            self.malformed = true;
+                            if own.len() == 1 {
+                                let _ = self.record(own[0].clone(), gv);
+                            }
+                        } else if other_gene_names(&gkey, gv).is_empty() {
+                            if !self.record(gkey.clone(), gv) {
+                                self.malformed = true;
+                            }
+                        } else {
+                            self.malformed = true;
+                            if own.len() == 1 {
+                                let _ = self.record(own[0].clone(), gv);
+                            }
+                        }
+                        if child_map.values().any(is_gene_entry_obj)
+                            || value_has_known_gene_child(gv, known_genes)
+                        {
+                            self.malformed = true;
+                            self.scan_nested(gv, src_child, known_genes, depth + 1);
+                        }
+                    }
+                    Value::Array(sub) => {
+                        self.malformed = true;
+                        for item in sub {
+                            self.scan_list_item(item, known_genes, depth + 1);
+                        }
+                    }
+                    _ => {
+                        self.malformed = true;
+                    }
+                }
+            }
+        }
+
+        fn scan_list_item(&mut self, item: &Value, known_genes: &BTreeSet<String>, depth: usize) {
+            if depth > 4 {
+                self.malformed = true;
+                return;
+            }
+            let Value::Object(map) = item else {
+                self.malformed = true;
+                return;
+            };
+            let own = distinct_own_gene_names(item);
+            let has_nested_gene = map.values().any(is_gene_entry_obj);
+            let has_known_child = value_has_known_gene_child(item, known_genes);
+            match own.as_slice() {
+                [single] if !has_nested_gene && !has_known_child => {
+                    if !self.record(single.clone(), item) {
+                        self.malformed = true;
+                    }
+                }
+                [single] => {
+                    self.malformed = true;
+                    let _ = self.record(single.clone(), item);
+                    self.scan_nested(item, false, known_genes, depth + 1);
+                }
+                many if many.len() > 1 => {
+                    self.malformed = true;
+                    self.scan_nested(item, false, known_genes, depth + 1);
+                }
+                _ => {
+                    // Missing or blank geneSymbol/gene: never accept an "UNKNOWN" placeholder.
+                    self.malformed = true;
+                    self.scan_nested(item, true, known_genes, depth + 1);
+                }
+            }
+        }
+    }
+
+    let mut acc = Acc {
+        undoc: BTreeMap::new(),
+        sources: BTreeMap::new(),
+        saw_outside: BTreeSet::new(),
+        malformed: false,
+    };
+    let Value::Object(top) = data else {
+        acc.malformed = true;
+        return UndocScan {
+            undoc: acc.undoc,
+            sources: acc.sources,
+            saw_outside: acc.saw_outside,
+            malformed: acc.malformed,
         };
-        if entry.contains_key("sourceDiplotypes")
-            || entry.contains_key("recommendationDiplotypes")
-            || (key == "CYP2C19" && entry.contains_key("variants"))
-        {
-            // PharmCAT 3.x: the key names the gene.
-            continue;
+    };
+    let known_genes = collect_report_known_genes(data);
+    if let Some(genes) = top.get("genes") {
+        match genes {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let key = canonical_gene(k);
+                    match v {
+                        Value::Object(inner) => {
+                            match classify_genes_child(&key, v, &known_genes).unwrap() {
+                                GenesChildLayout::GeneEntry => {
+                                    let own = distinct_own_gene_names(v);
+                                    if !other_gene_names(&key, v).is_empty() {
+                                        acc.malformed = true;
+                                        if own.len() == 1 {
+                                            let _ = acc.record(own[0].clone(), v);
+                                        }
+                                    } else if !acc.record(key, v) {
+                                        acc.malformed = true;
+                                    }
+                                }
+                                GenesChildLayout::SourceContainer => {
+                                    for (gk, gv) in inner {
+                                        let gkey = canonical_gene(gk);
+                                        match gv {
+                                            Value::Object(_) => {
+                                                let own = distinct_own_gene_names(gv);
+                                                if !other_gene_names(&gkey, gv).is_empty() {
+                                                    acc.malformed = true;
+                                                    if own.len() == 1 {
+                                                        let _ = acc.record(own[0].clone(), gv);
+                                                    }
+                                                } else if !acc.record(gkey, gv) {
+                                                    acc.malformed = true;
+                                                }
+                                            }
+                                            Value::Array(sub) => {
+                                                acc.malformed = true;
+                                                for item in sub {
+                                                    acc.scan_list_item(item, &known_genes, 1);
+                                                }
+                                            }
+                                            _ => acc.malformed = true,
+                                        }
+                                    }
+                                }
+                                GenesChildLayout::AmbiguousContainer => {
+                                    acc.malformed = true;
+                                    let src_key = is_source_container_key(&key);
+                                    let own = distinct_own_gene_names(v);
+                                    if src_key {
+                                        // Source object directly naming a single gene (e.g.
+                                        // `genes.CPIC = {"geneSymbol":"TPMT",...}`): retain
+                                        // its undocumented evidence for the hold.
+                                        if own.len() == 1 {
+                                            let _ = acc.record(own[0].clone(), v);
+                                        }
+                                    } else if other_gene_names(&key, v).is_empty() {
+                                        let _ = acc.record(key.clone(), v);
+                                    } else if own.len() == 1 {
+                                        let _ = acc.record(own[0].clone(), v);
+                                    }
+                                    acc.scan_nested(v, src_key, &known_genes, 1);
+                                }
+                            }
+                        }
+                        Value::Array(arr) => {
+                            for item in arr {
+                                acc.scan_list_item(item, &known_genes, 0);
+                            }
+                        }
+                        _ => acc.malformed = true,
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    acc.scan_list_item(item, &known_genes, 0);
+                }
+            }
+            _ => acc.malformed = true,
         }
-        // PharmCAT 2.x: the key may name the guidance source.
-        for (gene, value) in entry {
-            entry_of(&canonical_gene(gene), value);
+    }
+    if let Some(results) = top.get("geneResults") {
+        match results {
+            Value::Array(arr) => {
+                for item in arr {
+                    acc.scan_list_item(item, &known_genes, 0);
+                }
+            }
+            _ => acc.malformed = true,
         }
+    }
+    UndocScan {
+        undoc: acc.undoc,
+        sources: acc.sources,
+        saw_outside: acc.saw_outside,
+        malformed: acc.malformed,
     }
 }
 
@@ -1102,6 +1798,8 @@ fn build_gene_call(
             .iter()
             .map(|d| field(d, "activityScore").and_then(score))
             .collect(),
+        undocumented: false,
+        undocumented_sites: Vec::new(),
     })
 }
 
@@ -1151,6 +1849,11 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
     let mut empty: Vec<String> = Vec::new();
     let mut held_call = None;
     let core = cyp2c19_report_evidence(data);
+    let known_genes = collect_report_known_genes(data);
+    let scan = scan_report_undocumented(data);
+    let undoc_by_gene = scan.undoc;
+    let undoc_sources = scan.sources;
+    let undoc_saw_outside = scan.saw_outside;
     // Every collection the report holds is read, and their entries are
     // reconciled together below: a report with a `genes` section and a
     // `geneResults` list is one report, so an entry of one that differs
@@ -1161,7 +1864,7 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
     match top.get("genes") {
         Some(genes @ Value::Object(_)) => {
             known = true;
-            visit_gene_objects(genes, |name, value| {
+            visit_gene_objects(genes, &known_genes, |name, value| {
                 match diplotype_call(name.to_owned(), value, &core, false, &mut held_call) {
                     Some(call) => calls.push(call),
                     None => empty.push(name.to_owned()),
@@ -1171,18 +1874,21 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
         Some(Value::Array(entries)) => {
             known = true;
             for entry in entries {
-                // An entry that names two genes is a call of neither: each
-                // gets an entry with no result.
-                if let Some(names) = two_gene_names(entry) {
-                    empty.extend(names.map(canonical_gene));
-                    continue;
-                }
-                let name = listed_gene_name(entry);
-                match diplotype_call(name.clone(), entry, &core, true, &mut held_call) {
-                    Some(call) => calls.push(call),
-                    None if matches!(entry, Value::Object(_)) => empty.push(name),
-                    None => {}
-                }
+                visit_list_item(
+                    entry,
+                    &known_genes,
+                    &mut |name, value| match diplotype_call(
+                        name.to_owned(),
+                        value,
+                        &core,
+                        true,
+                        &mut held_call,
+                    ) {
+                        Some(call) => calls.push(call),
+                        None => empty.push(name.to_owned()),
+                    },
+                    0,
+                );
             }
         }
         _ => {}
@@ -1192,6 +1898,23 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
         for gr in results.iter().filter(|g| matches!(g, Value::Object(_))) {
             if let Some(names) = two_gene_names(gr) {
                 empty.extend(names.map(canonical_gene));
+                continue;
+            }
+            if distinct_own_gene_names(gr).is_empty() {
+                // Never construct a placeholder "UNKNOWN" call from an unnamed
+                // `geneResults` item; still inspect any wrapped nested children.
+                if let Value::Object(map) = gr
+                    && (map.values().any(is_gene_entry_obj)
+                        || value_has_known_gene_child(gr, &known_genes))
+                {
+                    visit_nested_children(
+                        gr,
+                        true,
+                        &known_genes,
+                        &mut |name, _| empty.push(name.to_owned()),
+                        1,
+                    );
+                }
                 continue;
             }
             let get = |k: &str, d: &str| field(gr, k).map_or_else(|| d.to_owned(), text);
@@ -1257,12 +1980,109 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
             *o = GeneCall::conflicting(o.gene.clone());
         }
     }
+    // Apply accumulated canonical-gene undocumented holds across all layouts.
+    // Suppresses held_comparison_call for an undocumented CYP2C19 so comparison
+    // never restores the raw PharmCAT diplotype or phenotype.
+    if undoc_by_gene.contains_key("CYP2C19") {
+        held_call = None;
+    }
+    for (ugene, sites) in &undoc_by_gene {
+        let sites_vec: Vec<String> = sites.iter().cloned().collect();
+        let unanimous_outside = undoc_sources.get(ugene) == Some(&Some(CallSource::Outside));
+        let mixed_outside = !unanimous_outside && undoc_saw_outside.contains(ugene);
+        if let Some(existing) = out.iter_mut().find(|o| o.gene.eq_ignore_ascii_case(ugene)) {
+            if review(existing) {
+                existing.diplotype = "Unknown/Unknown".to_owned();
+                existing.labels = vec!["Unknown/Unknown".to_owned()];
+                existing.undocumented = true;
+                existing.undocumented_sites = sites_vec;
+            } else {
+                let prev_source = existing.source;
+                *existing = GeneCall::undocumented_hold(existing.gene.clone(), sites_vec);
+                if unanimous_outside {
+                    existing.source = CallSource::Outside;
+                    existing.outside = true;
+                } else if mixed_outside {
+                    existing.source = CallSource::Conflicting;
+                    existing.outside = false;
+                } else if prev_source != CallSource::Outside {
+                    existing.source = prev_source;
+                }
+            }
+        } else if ugene == "CYP2C19" && cyp2c19_needs_review("CYP2C19", &core, &[], &[]) {
+            let mut call = cyp2c19_review_call();
+            call.diplotype = "Unknown/Unknown".to_owned();
+            call.labels = vec!["Unknown/Unknown".to_owned()];
+            call.undocumented = true;
+            call.undocumented_sites = sites_vec;
+            out.push(call);
+        } else {
+            let mut call = GeneCall::undocumented_hold(ugene.clone(), sites_vec);
+            if unanimous_outside {
+                call.source = CallSource::Outside;
+                call.outside = true;
+            } else if mixed_outside {
+                call.source = CallSource::Conflicting;
+                call.outside = false;
+            }
+            out.push(call);
+        }
+    }
     let parsed = if out.is_empty() {
         Parsed::Empty
     } else {
         Parsed::Ok(out)
     };
     (parsed, held_call)
+}
+
+/// Strict collector-side validation of a PharmCAT report JSON.
+#[derive(Debug, Clone)]
+pub struct PharmcatValidation {
+    pub calls: Vec<GeneCall>,
+    pub undocumented_genes: Vec<String>,
+    /// Canonical gene -> exact held phenotype produced by `format_undocumented_hold`
+    /// (or `CYP2C19_REVIEW` when the report itself mandates CYP2C19 review).
+    pub expected_held_phenotypes: std::collections::BTreeMap<String, String>,
+    pub cyp2c19_report_review: bool,
+}
+
+/// Validates a PharmCAT report JSON strictly for the summary collector:
+/// rejects malformed/null/contradictory gene entries (even beside valid siblings)
+/// and computes exact expected held phenotypes for every undocumented gene.
+pub fn validate_pharmcat_report(data: &Value) -> Result<PharmcatValidation, String> {
+    let scan = scan_report_undocumented(data);
+    if scan.malformed {
+        return Err("PharmCAT report contains malformed or contradictory gene entries".to_owned());
+    }
+    let calls = match parse_genes(data) {
+        Parsed::Ok(calls) => calls,
+        Parsed::Empty => return Err("PharmCAT report contains no readable gene entries".to_owned()),
+        Parsed::UnknownFormat => {
+            return Err("PharmCAT report has no gene results in any known layout".to_owned());
+        }
+    };
+    let cyp2c19_report_review = calls
+        .iter()
+        .any(|c| c.gene == "CYP2C19" && !c.called && c.phenotype == CYP2C19_REVIEW);
+    let mut expected_held_phenotypes = std::collections::BTreeMap::new();
+    let mut undocumented_genes = Vec::new();
+    for (gene, sites) in scan.undoc {
+        let sites_vec: Vec<String> = sites.into_iter().collect();
+        let expected = if gene == "CYP2C19" && cyp2c19_report_review {
+            CYP2C19_REVIEW.to_owned()
+        } else {
+            format_undocumented_hold(&sites_vec)
+        };
+        undocumented_genes.push(gene.clone());
+        expected_held_phenotypes.insert(gene, expected);
+    }
+    Ok(PharmcatValidation {
+        calls,
+        undocumented_genes,
+        expected_held_phenotypes,
+        cyp2c19_report_review,
+    })
 }
 
 /// `{gene: [drug]}` from each gene's `relatedDrugs` (PharmCAT's gene-drug

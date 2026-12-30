@@ -2048,14 +2048,14 @@ fn extra_repeats_do_not_compare_an_incomplete_ugt1a1_call() {
     );
     let cpic = "Gene\tDiplotype\tPhenotype\tStatus\n\
 UGT1A1\t*1/*1\tNormal Metabolizer\t";
-    d.put("cpic/S_phenotypes.tsv", format!("{cpic}incomplete\n"));
+    put_cpic_verified(&d, &format!("{cpic}incomplete\n"), None);
     let summary = d.collect();
     ugt1a1_call(&summary, "TA6/TA6", "not_compared");
     let ugt = repeat_reading(&summary, "UGT1A1");
     expect(ugt, "pharmcat", r#"".""#);
     assert!(string(ugt, "reading").contains("Not compared with PharmCAT"));
 
-    d.put("cpic/S_phenotypes.tsv", format!("{cpic}normal\n"));
+    put_cpic_verified(&d, &format!("{cpic}normal\n"), None);
     let summary = d.collect();
     ugt1a1_call(&summary, "TA6/TA6", "agrees");
     expect(repeat_reading(&summary, "UGT1A1"), "pharmcat", r#""*1/*1""#);
@@ -2073,9 +2073,10 @@ fn extra_repeats_do_not_compare_a_non_normal_ugt1a1_call_with_unread_sites() {
     );
     let cpic = "Gene\tDiplotype\tPhenotype\tStatus\n\
 UGT1A1\t*1/*28\tIntermediate Metabolizer";
-    d.put(
-        "cpic/S_phenotypes.tsv",
-        format!("{cpic} [incomplete: positions not read: rs1]\tnon-normal\n"),
+    put_cpic_verified(
+        &d,
+        &format!("{cpic} [incomplete: positions not read: rs1]\tnon-normal\n"),
+        None,
     );
 
     let summary = d.collect();
@@ -2090,7 +2091,7 @@ UGT1A1\t*1/*28\tIntermediate Metabolizer";
         "{reading}"
     );
 
-    d.put("cpic/S_phenotypes.tsv", format!("{cpic}\tnon-normal\n"));
+    put_cpic_verified(&d, &format!("{cpic}\tnon-normal\n"), None);
     let summary = d.collect();
     ugt1a1_call(&summary, "TA6/TA7", "agrees");
     expect(
@@ -2234,10 +2235,14 @@ fn extra_repeats_identify_traits_and_pharmcat_tables_from_earlier_runs() {
         string(repeat_reading(&summary, "CFTR"), "reading")
             .contains("R117H from step 42's traits table of an earlier run")
     );
-    ugt1a1_call(&summary, "TA6/TA7", "agrees");
+    let ugt = repeat_reading(&summary, "UGT1A1");
+    expect(ugt, "genotype", r#""TA6/TA7""#);
+    expect(ugt, "pharmcat", r#"".""#);
+    expect(ugt, "agreement", r#""not_compared""#);
     assert!(
-        string(repeat_reading(&summary, "UGT1A1"), "reading")
-            .contains("step 27's table is from an earlier run")
+        string(ugt, "reading").contains("step 27's table is from an earlier run"),
+        "{}",
+        string(ugt, "reading")
     );
 }
 
@@ -3189,9 +3194,10 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
              CFTR\tAR\tACMG\tCystic fibrosis\tone_partner\t.\tS\tvariant\tB\t.\t.\n"
         ),
     );
-    d.put(
-        CPIC,
+    put_cpic_verified(
+        &d,
         "Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\tMalignant Hyperthermia Susceptibility\tnon-normal\n",
+        None,
     );
     let before = d.collect();
     for (section, field, n) in [

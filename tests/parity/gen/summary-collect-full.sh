@@ -17,6 +17,7 @@ export LC_ALL=C TZ=UTC
 here=$(cd "$(dirname "$0")" && pwd)
 
 put() { mkdir -p "$(dirname "$1")"; printf '%b' "$2" > "$1"; at "$NEW" "$1"; }
+sha256f() { local h; if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum "$1"); else h=$(shasum -a 256 "$1"); fi; printf "%s" "${h%% *}"; }
 at() { touch -t "$1" "${@:2}"; }   # [[CC]YY]MMDDhhmm[.SS], in UTC
 NEW=202103040506.07  # after the run of the three groups' folders
 
@@ -37,8 +38,22 @@ merge() {
 mkdir -p assets
 for g in a b c; do cp -pR "parts/${g}/assets/." assets/; done
 
+refresh_cpic_proof() {
+  local d=$1 j_len j_sha p_len p_sha r_len r_sha c_len c_sha
+  j_len=$(wc -c < "$d/pharmcat/S.report.json" | tr -d ' ')
+  j_sha=$(sha256f "$d/pharmcat/S.report.json")
+  p_len=$(wc -c < "$d/cpic/S_phenotypes.tsv" | tr -d ' ')
+  p_sha=$(sha256f "$d/cpic/S_phenotypes.tsv")
+  r_len=$(wc -c < "$d/cpic/S_cpic_recommendations.txt" | tr -d ' ')
+  r_sha=$(sha256f "$d/cpic/S_cpic_recommendations.txt")
+  c_len=$(wc -c < "$d/pypgx/S_pharmcat_comparison.tsv" | tr -d ' ')
+  c_sha=$(sha256f "$d/pypgx/S_pharmcat_comparison.tsv")
+  put "$d/cpic/S_cpic.proof" "version\tundocumented-v1\nreport\t${j_len}\t${j_sha}\nphenotypes\t${p_len}\t${p_sha}\nrecommendations\t${r_len}\t${r_sha}\ncomparison\t${c_len}\t${c_sha}\ncyp2c19_review\tfalse\n"
+}
+
 # all: every section of the three groups, the bash names.
 merge all a/full b/cb-full c/full
+refresh_cpic_proof all
 # nf: the Nextflow names, steps failed and from an earlier run.
 merge nf a/nf b/cb-nf c/nf
 # bad: an unreadable file in sections of each group.
@@ -53,6 +68,7 @@ mkdir -p empty
 # so do the inputs of its manifest. A database re-check newer than the
 # run's manifest.
 merge history a/full b/cb-full c/full
+refresh_cpic_proof history
 put history/run_manifest.tsv "run\twritten_utc\t2021-03-04 05:06:07 UTC\nimage\tDEEPVARIANT_IMAGE\tv1.10.0\ndata\tclinvar_file_date\t2021-03-01\n"
 put history/history/20200101T000000/summary.json '{"schema_version": 2, "sample": "S", "generated_utc": "2019-12-01 00:00 UTC", "sections": {}}'
 put history/history/20210101T000000/summary.json '{"schema_version": 2, "sample": "S", "generated_utc": "2021-01-01 00:00 UTC",

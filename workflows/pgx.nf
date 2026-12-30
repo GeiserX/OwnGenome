@@ -222,6 +222,7 @@ workflow PGX {
     //
     ch_pharmcat_html = Channel.empty()
     ch_pharmcat_json = Channel.empty()
+    ch_pharmcat_pair = Channel.empty()
     if (tools.contains('pharmcat')) {
         // A sample with a gVCF has its reference blocks expanded over
         // PharmCAT's regions, so a PGx position where it matches the
@@ -250,6 +251,7 @@ workflow PGX {
         )
         ch_pharmcat_html = PHARMCAT.out.html_report
         ch_pharmcat_json = PHARMCAT.out.json_report
+        ch_pharmcat_pair = PHARMCAT.out.pair_proof
         ch_versions = ch_versions.mix(PHARMCAT_PREPROCESS.out.versions, PHARMCAT.out.versions)
     }
 
@@ -267,6 +269,7 @@ workflow PGX {
     //
     ch_cpic_recommendations = Channel.empty()
     ch_cpic_phenotypes      = Channel.empty()
+    ch_cpic_proof           = Channel.empty()
     ch_cpic_comparison      = Channel.empty()
     if (tools.contains('cpic') && tools.contains('pharmcat')) {
         ch_marker_vcf = params.model_type == 'WES' ? ch_pgx_vcf : Channel.empty()
@@ -291,6 +294,7 @@ workflow PGX {
         CPIC_LOOKUP(ch_cpic_input, ch_inhibitors, ch_contraindications)
         ch_cpic_recommendations = CPIC_LOOKUP.out.recommendations
         ch_cpic_phenotypes      = CPIC_LOOKUP.out.phenotypes
+        ch_cpic_proof           = CPIC_LOOKUP.out.proof
         // Only with a readable pypgx summary (the output is optional)
         ch_cpic_comparison      = CPIC_LOOKUP.out.comparison
         ch_versions             = ch_versions.mix(CPIC_LOOKUP.out.versions)
@@ -306,12 +310,14 @@ workflow PGX {
     clinvar_conflicting  = ch_clinvar_conf        // [meta, <id>_clinvar_conflicting.tsv]
     pharmcat_html        = ch_pharmcat_html
     pharmcat_json        = ch_pharmcat_json
+    pharmcat_pair        = ch_pharmcat_pair
     pypgx_results        = ch_pypgx_results
     pypgx_summary        = ch_pypgx_summary
     cyrius_results       = ch_cyrius_results
     pgx_consensus        = ch_consensus
     cpic_recommendations = ch_cpic_recommendations
     cpic_phenotypes      = ch_cpic_phenotypes
+    cpic_proof           = ch_cpic_proof
     cpic_comparison      = ch_cpic_comparison     // [meta, <id>_pharmcat_comparison.tsv]
     depth_check          = ch_depth_check         // [meta, <id>_cyp2d6_depth_check.tsv] (pypgx's, else Cyrius's)
     gene_depth_check     = ch_gene_depth_check    // [meta, <id>_pypgx_depth_check.tsv] (the other bam genes; pypgx only)
