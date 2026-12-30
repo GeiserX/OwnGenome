@@ -180,9 +180,20 @@ pub type Out = Result<Option<(Found, Value)>, String>;
 
 /// The states and data of group b the post pass reads. Empty under
 /// `--only c`, which reads no group b section.
+/// Verified in-memory `UGT1A1` row passed from group b to the repeat post pass
+/// so `repeats.rs` never reopens `cpic/{sample}_phenotypes.tsv` from disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CpicUgt1a1 {
+    pub diplotype: String,
+    pub status: String,
+    pub incomplete: bool,
+    pub undocumented: bool,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Others {
     pub cpic: Option<State>,
+    pub cpic_ugt1a1: Option<CpicUgt1a1>,
     pub traits: Option<State>,
     /// pypgx's CYP2D6 call and its section state, when that section is ok
     /// or stale.
@@ -266,7 +277,7 @@ pub fn post(
             .map_or(State::Missing, |x| x.1)
     };
     let traits_state = others.traits.unwrap_or_else(|| state("traits", sections));
-    let cpic_state = others.cpic.unwrap_or(State::Ok);
+    let cpic_state = others.cpic.unwrap_or(State::Missing);
     let hla_state = state("hla", sections);
     let hla_data = sections
         .iter()
@@ -282,8 +293,10 @@ pub fn post(
         };
         let part = || -> Result<(), String> {
             match spec.key {
-                "expansions" if live => repeats::post(c, v, traits_state, cpic_state)
-                    .map_err(|e| format!("the repeat readings could not be made: {e}")),
+                "expansions" if live => {
+                    { repeats::post(c, v, traits_state, cpic_state, others.cpic_ugt1a1.as_ref()) }
+                        .map_err(|e| format!("the repeat readings could not be made: {e}"))
+                }
                 "locityper" if live => {
                     optin::locityper_post(v, hla_state, hla_data.as_ref(), others);
                     Ok(())

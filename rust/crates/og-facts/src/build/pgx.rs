@@ -66,6 +66,7 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
     }) {
         withdrawn.insert("CYP2D6".to_owned());
     }
+    og_pgx::guidance::strip_blocked_unscoped_messages(&mut guidance, &calls);
     og_pgx::guidance::withdraw_dependent(&mut guidance, &withdrawn);
     let pharmcat = section(summary, "pharmcat")
         .and_then(|d| text(d, &["version"]))
@@ -102,7 +103,7 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         if c.outside && not_called {
             c.called = false;
         }
-        if let Some(p) = og_pgx::guidance::drug_level_phenotype(c, &guidance) {
+        if let Some(p) = og_pgx::guidance::drug_level_phenotype_for(c, &calls, &guidance) {
             c.phenotype = p;
         }
     }
@@ -278,8 +279,12 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                         })
                     });
                 if let Some(why) = why {
-                    let shown = if handed_over { c } else { diplotype.as_str() };
-                    ctx.leave_out(gene, &format!("{gene} {shown}"), &why);
+                    if own_call.is_some_and(|call| call.undocumented) {
+                        ctx.leave_out(gene, gene, UNDOC_REPORT_LEAVE_OUT);
+                    } else {
+                        let shown = if handed_over { c } else { diplotype.as_str() };
+                        ctx.leave_out(gene, &format!("{gene} {shown}"), &why);
+                    }
                     continue;
                 }
                 if let Some(why) = unverified {
@@ -321,7 +326,11 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                 // 36 disagree, or agree on another pair: PharmCAT's call (an
                 // outside call step 07 read before step 36 changed) and its
                 // guidance are not the genome's current CYP2D6 result.
-                ctx.leave_out(gene, &format!("{gene} {diplotype}"), &why);
+                if own_call.is_some_and(|call| call.undocumented) {
+                    ctx.leave_out(gene, gene, UNDOC_REPORT_LEAVE_OUT);
+                } else {
+                    ctx.leave_out(gene, &format!("{gene} {diplotype}"), &why);
+                }
                 continue;
             } else if status == "not called"
                 && let Some(p) = probable
@@ -399,16 +408,31 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             } else if status == "not called" {
                 continue;
             } else if let Some(why) = held {
-                ctx.leave_out(gene, &format!("{gene} {diplotype}"), &format!("its {why}"));
+                if own_call.is_some_and(|call| call.undocumented) {
+                    ctx.leave_out(gene, gene, UNDOC_REPORT_LEAVE_OUT);
+                } else {
+                    ctx.leave_out(gene, &format!("{gene} {diplotype}"), &format!("its {why}"));
+                }
                 continue;
             } else if let Some(why) = not_in_report {
-                ctx.leave_out(gene, &format!("{gene} {diplotype}"), why);
+                if own_call.is_some_and(|call| call.undocumented) {
+                    ctx.leave_out(gene, gene, UNDOC_REPORT_LEAVE_OUT);
+                } else {
+                    ctx.leave_out(gene, &format!("{gene} {diplotype}"), why);
+                }
                 continue;
             }
         } else if status == "not called" {
             continue;
         } else if let Some(why) = held {
-            ctx.leave_out(gene, &format!("{gene} {diplotype}"), &format!("its {why}"));
+            if calls
+                .iter()
+                .any(|call| call.gene == gene && call.undocumented)
+            {
+                ctx.leave_out(gene, gene, UNDOC_REPORT_LEAVE_OUT);
+            } else {
+                ctx.leave_out(gene, &format!("{gene} {diplotype}"), &format!("its {why}"));
+            }
             continue;
         }
         // The saved row is a copy of the gene's call in PharmCAT's report. A
@@ -420,12 +444,17 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         // or unreadable, does not name the gene, or names it with no
         // diplotype) nothing shows that the row is the current result.
         if from_row {
-            let why = match step27_calls.iter().find(|c| c.gene == gene) {
+            let matched = step27_calls.iter().find(|c| c.gene == gene);
+            let why = match matched {
                 Some(call) => row_gap(cpic, &differ, status, call),
                 None => Some(NO_REPORT_ENTRY.to_owned()),
             };
             if let Some(why) = why {
-                ctx.leave_out(gene, &format!("{gene} {diplotype}"), &why);
+                if matched.is_some_and(|c| c.undocumented) {
+                    ctx.leave_out(gene, gene, UNDOC_REPORT_LEAVE_OUT);
+                } else {
+                    ctx.leave_out(gene, &format!("{gene} {diplotype}"), &why);
+                }
                 continue;
             }
         }
@@ -696,8 +725,27 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         }
         if no_guidance.is_none()
             && let Some(call) = guided
-            && let Some(entries) = guidance.get(gene)
+            && let Some(raw_entries) = guidance.get(gene)
         {
+            let filtered =
+                og_pgx::guidance::filter_undocumented(raw_entries, &guidance, &step27_calls);
+            let entries = filtered.surviving.as_slice();
+            for (g, undoc_genes) in &filtered.held_by_undoc {
+                let src = match g.source {
+                    og_pgx::guidance::Source::Cpic => "CPIC",
+                    og_pgx::guidance::Source::Dpwg => "DPWG",
+                    _ => continue,
+                };
+                let drug = g.drug.to_lowercase();
+                if drug_ok(&drug) && omitted.insert((drug.clone(), src)) {
+                    let note = format!(
+                        "{src} guidance for {drug} is withheld because {} has an undocumented PharmCAT variation.",
+                        undoc_genes.join(", ")
+                    );
+                    ctx.warn(format!("{gene}: {note}"));
+                    guidance_limits.push(s(&note));
+                }
+            }
             let matching = og_pgx::guidance::matching(call, entries);
             for (g, unresolved) in matching.common_rows(&step27_calls, &joint_held) {
                 let src = match g.source {
@@ -713,19 +761,18 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                 if !unresolved.is_empty() {
                     if omitted.insert((drug.clone(), src)) {
                         let note = format!(
-                            "{src} guidance for {drug} is for a combined genotype and also depends on {}. See the PharmCAT report.",
+                            "{src} guidance for {drug} is for a combined genotype and also depends on {}. Confirm with clinical testing.",
                             unresolved.join("; ")
                         );
                         ctx.warn(format!("{gene}: {note}"));
                         guidance_limits.push(s(&note));
-                        note_limits(&mut guidance_limits, &drug, &notes);
                     }
                     continue;
                 }
                 if matching.unscoped_conflict(g) {
                     if omitted.insert((drug.clone(), src)) {
                         let note = format!(
-                            "{src} guidance for {drug} has conflicting recommendations without full population or indication labels. See the PharmCAT report and the current guideline."
+                            "{src} guidance for {drug} has conflicting recommendations without full population or indication labels. Confirm with the current guideline."
                         );
                         ctx.warn(format!("{gene}: {note}"));
                         guidance_limits.push(s(&note));
@@ -1232,6 +1279,8 @@ fn saved_call_differs(row: &Value, call: &og_pgx::report::GeneCall) -> Option<St
 /// How step 27 starts its mark of the positions PharmCAT never read
 /// (`GeneCall::shown`).
 const UNREAD_MARK: &str = " [incomplete: positions not read: ";
+const UNDOC_REPORT_LEAVE_OUT: &str =
+    "PharmCAT report flags an undocumented variation; re-run step 27";
 
 /// The positions step 27's mark names in a phenotype, as it wrote them.
 fn unread_mark(phenotype: &str) -> Option<&str> {

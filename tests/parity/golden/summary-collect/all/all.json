@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-29 20:32 UTC",
+ "generated_utc": "2026-12-30 18:42 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -22044,7 +22044,10 @@
    "note": null,
    "data": {
     "version": "3.4.0",
-    "html_report": true
+    "html_report": true,
+    "undocumented_checked": true,
+    "undocumented_held": false,
+    "html_report_sha256": "b633a587c652d02386c4f16f8c6f6aab7352d97f16367c3c40576214372dd628"
    }
   },
   "cpic": {
@@ -22071,7 +22074,10 @@
     "warnings": [
      "CYP2C19 has two possible phenotypes",
      "last"
-    ]
+    ],
+    "undocumented_checked": true,
+    "undocumented_held": false,
+    "recommendations_sha256": "c40f48ac10c2377553ca1945dcc39b99c05cd4430bf79ab4230999074279226b"
    }
   },
   "pypgx": {

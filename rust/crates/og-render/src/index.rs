@@ -651,6 +651,7 @@ pub fn build(
     idx.insert("terms".to_owned(), Value::Object(out));
     idx.insert("why".to_owned(), why_block(summary));
     og_summary::secondary_findings::mark_filtered_sidecar(&mut idx, summary);
+    og_summary::pgx_holds::mark_guarded_sidecar(&mut idx);
     Ok(Value::Object(idx))
 }
 

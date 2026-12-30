@@ -19,7 +19,7 @@ fn cpic_lines() -> Vec<String> {
         .join(", ");
     let summary = format!(
         r#"{{"databases": {{}}, "sections": {{"cpic": {{"state": "ok", "title": "CPIC recommendations",
-        "data": {{"parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 2,
+        "data": {{"undocumented_checked": true, "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 2,
         "genes": [{{"gene": "CYP2C19", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}}],
         "warnings": [{warnings}]}}}}}}}}"#
     );

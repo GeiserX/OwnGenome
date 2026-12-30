@@ -2057,7 +2057,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         .filter(|l| !word(l, "zone").is_empty())
         .map(|l| l.locus.clone())
         .collect();
-    let readings = readings(c, &by_unsorted, State::Ok, State::Ok)?;
+    let readings = readings(c, &by_unsorted, State::Ok, State::Missing, None)?;
     let mut out = Obj::new()
         .set("records", count(tested))
         .set("key_loci", Value::Array(key_loci))
@@ -2477,7 +2477,11 @@ fn ugt1a1_name(n: i128) -> Option<&'static str> {
     }
 }
 
-fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
+fn ugt1a1(
+    by: &IndexMap<String, Sized>,
+    cpic: State,
+    ugt1a1_row: Option<&super::CpicUgt1a1>,
+) -> Value {
     let out = Obj::new()
         .set("locus", s("UGT1A1"))
         .set("repeat", s("promoter TA repeat"))
@@ -2559,38 +2563,23 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
     };
     reading += " The repeat does not read coding alleles such as *6, so it does not tell *1 from *6 on a TA6 copy.";
     let (mut pc, mut agreement) = (".".to_owned(), "not_compared");
-    let readable = !matches!(cpic, State::Failed | State::Unreadable);
-    let row = c
-        .find1(format!("cpic/{}_phenotypes.tsv", c.s()))
-        .filter(|_| readable)
-        .and_then(|p| table(&p.path, false).ok())
-        .and_then(|t| {
-            t.rows
-                .into_iter()
-                .find(|r| r.get("Gene").flatten() == Some("UGT1A1"))
-        });
-    // Step 27 can keep a non-normal status when it flags unread positions.
-    let incomplete = row.as_ref().is_some_and(|r| {
-        r.get("Status").flatten() == Some("incomplete")
-            || r.get("Phenotype")
-                .flatten()
-                .is_some_and(|p| p.contains(" [incomplete: positions not read: "))
-    });
+    let readable = cpic == State::Ok;
+    let row = readable.then_some(ugt1a1_row).flatten();
+    let incomplete = row.is_some_and(|r| r.incomplete);
+    let undocumented = row.is_some_and(|r| r.undocumented);
     if let Some(row) = row
         && !incomplete
+        && !undocumented
+        && row.status != "not called"
     {
-        let d = super::util::or(&row, "Diplotype", "");
-        let d = pycompat::num::py_strip(&d);
+        let d = pycompat::num::py_strip(&row.diplotype);
         pc = if d.is_empty() {
             ".".into()
         } else {
             d.to_owned()
         };
         let alleles: Vec<&str> = pc.split('/').collect();
-        if alleles.len() == 2
-            && !pc.contains("possible")
-            && super::util::or(&row, "Status", "") != "not called"
-        {
+        if alleles.len() == 2 && !pc.contains("possible") {
             let n = alleles
                 .iter()
                 .filter(|a| {
@@ -2616,6 +2605,10 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
         _ if incomplete => {
             " Not compared with PharmCAT because it did not read all defining positions.".to_owned()
         }
+        _ if undocumented => {
+            " Not compared with PharmCAT because UGT1A1 has an undocumented PharmCAT variation."
+                .to_owned()
+        }
         _ if !readable => format!(
             " Not compared with PharmCAT (step 27's table is {}).",
             other_state(cpic)
@@ -2635,10 +2628,11 @@ fn readings(
     by: &IndexMap<String, Sized>,
     traits: State,
     cpic: State,
+    ugt1a1_row: Option<&super::CpicUgt1a1>,
 ) -> Result<Value, String> {
     Ok(Value::Array(vec![
         cftr(c, by, traits),
-        ugt1a1(c, by, cpic),
+        ugt1a1(by, cpic, ugt1a1_row),
         Obj::new()
             .set("locus", s("SLC6A4"))
             .set("repeat", s("5-HTTLPR promoter length polymorphism"))
@@ -2653,7 +2647,13 @@ fn readings(
 /// The post pass: the readings again, with the traits and CPIC states, over
 /// the loci as the section lists them. An error is a reading that could
 /// not be made; the section's data is then left as it was.
-pub fn post(c: &Ctx<'_>, v: &mut Value, traits: State, cpic: State) -> Result<(), String> {
+pub fn post(
+    c: &Ctx<'_>,
+    v: &mut Value,
+    traits: State,
+    cpic: State,
+    ugt1a1_row: Option<&super::CpicUgt1a1>,
+) -> Result<(), String> {
     let Value::Object(m) = v else { return Ok(()) };
     let loci: Vec<(String, Obj)> = match m.get("loci") {
         Some(Value::Array(xs)) => xs
@@ -2669,7 +2669,7 @@ pub fn post(c: &Ctx<'_>, v: &mut Value, traits: State, cpic: State) -> Result<()
         _ => return Ok(()),
     };
     let by = by_locus(loci.iter().map(|(k, o)| (k, o)));
-    let r = readings(c, &by, traits, cpic)?;
+    let r = readings(c, &by, traits, cpic, ugt1a1_row)?;
     m.insert("readings".into(), r);
     Ok(())
 }

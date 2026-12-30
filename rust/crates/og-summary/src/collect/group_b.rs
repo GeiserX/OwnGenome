@@ -787,12 +787,49 @@ fn read_rest(
     [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar]
 }
 
+fn read_file_bytes(index: &FolderIndex, path: &str) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut f = index.open(path).ok()?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Read; 3] {
     let chosen = pharmcat_at(index, input);
-    let pharmcat = chosen.as_ref().map_err(Clone::clone).and_then(|file| {
+    let mut report_raw: Option<Vec<u8>> = None;
+    let mut report_validation: Option<og_pgx::report::PharmcatValidation> = None;
+
+    let mut pharmcat = chosen.as_ref().map_err(Clone::clone).and_then(|file| {
         let Some(file) = file else { return Ok(None) };
-        let mut data = PharmCat::from_bytes(&file.path, file.read_bytes()?)?;
+        let raw = file.read_bytes()?;
+        let mut data = PharmCat::from_bytes(&file.path, raw.clone())?;
         data.origin = file.origin;
+        if let Ok(body) = std::str::from_utf8(&raw)
+            && let Ok(val) = pycompat::json::loads(&body.replace("\r\n", "\n").replace('\r', "\n"))
+            && let Ok(v) = og_pgx::report::validate_pharmcat_report(&val)
+        {
+            // Verify same-invocation JSON + HTML pair proof before recording an
+            // allowed HTML digest (works for both Bash and Nextflow symlink layouts).
+            if data.undocumented_checked
+                && !data.undocumented_held
+                && let Some(stem) = file.path.strip_suffix(".json")
+            {
+                let html_path = format!("{stem}.html");
+                let pair_path = format!("{stem}.pair.tsv");
+                if let (Some(html_bytes), Some(pair_bytes)) = (
+                    read_file_bytes(index, &html_path),
+                    read_file_bytes(index, &pair_path),
+                ) && let Some(html_sha) =
+                    og_pgx::origin::verify_pharmcat_pair(&pair_bytes, &raw, &html_bytes)
+                {
+                    data.html_report = true;
+                    data.html_report_sha256 = Some(html_sha);
+                }
+            }
+            report_validation = Some(v);
+        }
+        report_raw = Some(raw);
         Ok(Some((
             file.rel.clone(),
             file.stamp.mtime(),
@@ -809,6 +846,7 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
             Path::new(&at("phenotypes.tsv")),
         )
     });
+    let mut cpic_exact: Option<(Vec<u8>, Option<Vec<u8>>)> = None;
     let mut cpic = (|| {
         let Some((path, rel)) = find(&[format!("cpic/{s}_phenotypes.tsv")]) else {
             return Ok(None);
@@ -820,12 +858,15 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
             pharmcat.as_ref().map_err(Clone::clone)?;
         }
         let report_mtime = file.as_ref().map(|file| file.stamp.mtime_ns());
-        let (data, stamp) = Cpic::read_with_index(&path, &input.sample, index, report_mtime)?;
+        let (data, stamp, pheno_bytes, rec_bytes) =
+            Cpic::read_with_index(&path, &input.sample, index, report_mtime)?;
         if unproven {
             return Err(NOT_FROM_THIS_REPORT.to_owned());
         }
+        cpic_exact = Some((pheno_bytes, rec_bytes));
         Ok(Some((rel, stamp.mtime(), Data::Cpic(data))))
     })();
+    let mut comp_exact: Option<Vec<u8>> = None;
     let mut pypgx = (|| {
         let Some((path, rel)) = find(&[format!("pypgx/{s}_pypgx_summary.tsv")]) else {
             return Ok(None);
@@ -834,24 +875,147 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
             (Ok(Some(file)), Ok(Some(_))) if !unproven => Some(file.stamp.mtime_ns()),
             _ => None,
         };
-        let (data, stamp) = Pypgx::read_with_index(&path, &input.sample, index, report_mtime)?;
+        let (data, stamp, comp_bytes) =
+            Pypgx::read_with_index(&path, &input.sample, index, report_mtime)?;
+        comp_exact = comp_bytes;
         Ok(Some((rel, stamp.mtime(), Data::Pypgx(data))))
     })();
-    let has_comparison =
-        matches!(&pypgx, Ok(Some((_, _, Data::Pypgx(data)))) if data.comparison.is_some());
-    if (matches!(&cpic, Ok(Some(_))) || has_comparison)
-        && let Ok(file) = &chosen
-        && let Err(why) = check_selected_report(index, input, file.as_ref())
-    {
-        if matches!(&cpic, Ok(Some(_))) {
-            cpic = Err(why);
+
+    // Fail-closed undocumented-variation verification across report.json,
+    // phenotypes.tsv, cpic_recommendations.txt, optional comparison TSV,
+    // and exact held rows (exact == against producer formatter).
+    let proof_path = crate::join(&input.sample_dir, &format!("cpic/{s}_cpic.proof"));
+    let proof_bytes = read_file_bytes(index, &proof_path);
+    let comp_path = crate::join(
+        &input.sample_dir,
+        &format!("pypgx/{s}_pharmcat_comparison.tsv"),
+    );
+    let comp_on_disk = comp_exact
+        .clone()
+        .or_else(|| read_file_bytes(index, &comp_path));
+
+    let verify_result: Result<(String, bool), &'static str> = (|| {
+        let report_bytes = report_raw.as_deref().ok_or(UNVERIFIED_CPIC)?;
+        let validation = report_validation.as_ref().ok_or(UNVERIFIED_CPIC)?;
+        let (pheno_bytes, rec_bytes) = cpic_exact.as_ref().ok_or(UNVERIFIED_CPIC)?;
+        let rec_bytes = rec_bytes.as_deref().ok_or(UNVERIFIED_CPIC)?;
+        let proof_bytes = proof_bytes.as_deref().ok_or(UNVERIFIED_CPIC)?;
+        let verified = og_pgx::origin::verify_cpic_proof(
+            proof_bytes,
+            report_bytes,
+            pheno_bytes,
+            rec_bytes,
+            comp_on_disk.as_deref(),
+        )
+        .ok_or(UNVERIFIED_CPIC)?;
+        let Ok(Some((_, _, Data::Cpic(cpic_data)))) = &cpic else {
+            return Err(UNVERIFIED_CPIC);
+        };
+        for (ugene, expected_default) in &validation.expected_held_phenotypes {
+            let matching: Vec<_> = cpic_data
+                .genes
+                .iter()
+                .filter(|row| match &row.gene {
+                    pycompat::json::Value::Str(g) => og_pgx::report::canonical_gene(g) == *ugene,
+                    _ => false,
+                })
+                .collect();
+            if matching.len() != 1 {
+                return Err(UNVERIFIED_CPIC);
+            }
+            let row = matching[0];
+            let dip = match &row.diplotype {
+                pycompat::json::Value::Str(s) => s.as_str(),
+                _ => "",
+            };
+            let phen = match &row.phenotype {
+                pycompat::json::Value::Str(s) => s.as_str(),
+                _ => "",
+            };
+            let status = match &row.status {
+                pycompat::json::Value::Str(s) => s.as_str(),
+                _ => "",
+            };
+            let expected_phen = if ugene == "CYP2C19"
+                && (validation.cyp2c19_report_review || verified.cyp2c19_review)
+            {
+                og_pgx::report::CYP2C19_REVIEW
+            } else {
+                expected_default.as_str()
+            };
+            if dip != "Unknown/Unknown" || status != "not called" || phen != expected_phen {
+                return Err(UNVERIFIED_CPIC);
+            }
         }
-        if let Ok(Some((_, _, Data::Pypgx(data)))) = &mut pypgx {
-            data.comparison = None;
+        Ok((
+            verified.recommendations_sha256,
+            !validation.undocumented_genes.is_empty(),
+        ))
+    })();
+
+    match verify_result {
+        Ok((rec_sha, held)) => {
+            if let Ok(Some((_, _, Data::Cpic(data)))) = &mut cpic {
+                data.undocumented_checked = true;
+                data.undocumented_held = held;
+                data.recommendations_sha256 = Some(rec_sha);
+            }
         }
+        Err(why) => {
+            if matches!(&cpic, Ok(Some(_))) {
+                cpic = Err(why.to_owned());
+            }
+            if let Ok(Some((_, _, Data::Pypgx(data)))) = &mut pypgx {
+                data.comparison = None;
+                data.conflict_genes.clear();
+                data.unresolved_comparisons = 0;
+            }
+        }
+    }
+
+    if let Ok(file) = &chosen {
+        finalize_pgx_selection(
+            index,
+            input,
+            file.as_ref(),
+            &mut pharmcat,
+            &mut cpic,
+            &mut pypgx,
+        );
     }
     [pharmcat, cpic, pypgx]
 }
+
+fn finalize_pgx_selection(
+    index: &FolderIndex,
+    input: &Input,
+    chosen: Option<&PharmcatFile>,
+    pharmcat: &mut Read,
+    cpic: &mut Read,
+    pypgx: &mut Read,
+) {
+    let has_pharmcat = matches!(pharmcat, Ok(Some(_)));
+    let has_cpic = matches!(cpic, Ok(Some(_)));
+    let has_comparison =
+        matches!(pypgx, Ok(Some((_, _, Data::Pypgx(data)))) if data.comparison.is_some());
+    if (has_pharmcat || has_cpic || has_comparison)
+        && let Err(why) = check_selected_report(index, input, chosen)
+    {
+        if has_pharmcat {
+            *pharmcat = Err(why.clone());
+        }
+        if has_cpic {
+            *cpic = Err(why);
+        }
+        if let Ok(Some((_, _, Data::Pypgx(data)))) = pypgx {
+            data.comparison = None;
+            data.conflict_genes.clear();
+            data.unresolved_comparisons = 0;
+        }
+    }
+}
+
+const UNVERIFIED_CPIC: &str = "CPIC outputs lack a verified undocumented-variation proof matching the selected PharmCAT report. Run step 27 again.";
 
 const NOT_FROM_THIS_REPORT: &str = "A newer PharmCAT report in vcf/ is left out, and nothing says that this table is from the report that is shown. Run step 27 again.";
 const CHANGED_PHARMCAT_REPORT: &str =
@@ -1892,8 +2056,20 @@ mod tests {
     const REC: &str = "cpic/S_cpic_recommendations.txt";
     const PYPGX: &str = "pypgx/S_pypgx_summary.tsv";
     const COMP: &str = "pypgx/S_pharmcat_comparison.tsv";
-    const REPORT: &str = r#"{"pharmcatVersion":"synthetic"}"#;
+    const PROOF: &str = "cpic/S_cpic.proof";
+    const REPORT: &str = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
     const ROWS: &str = "Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*1/*1\tNormal\tnormal\n";
+
+    fn dated_proof(dir: &Dir, rec: &str, comp: Option<&str>, epoch: u64) {
+        let proof = og_pgx::origin::format_cpic_proof(
+            REPORT.as_bytes(),
+            ROWS.as_bytes(),
+            rec.as_bytes(),
+            comp.map(str::as_bytes),
+            false,
+        );
+        dated(dir, PROOF, &proof, epoch);
+    }
 
     #[test]
     fn cpic_checks_the_age_of_each_output_with_even_one_report_layout() {
@@ -1910,6 +2086,7 @@ mod tests {
         assert!(rec_stale.unwrap_err().contains("CPIC output predates"));
 
         dated(&dir, REC, "WARNING: valid example\n", 11);
+        dated_proof(&dir, "WARNING: valid example\n", None, 11);
         let [_, good, _] = collect_pgx(&dir);
         let Some((_, mtime, Data::Cpic(good))) = good.unwrap() else {
             panic!("expected fresh CPIC data");
@@ -1933,7 +2110,10 @@ mod tests {
         dated(&dir, PHARM, REPORT, 10);
         dated(&dir, PYPGX, ROWS, 11);
         let rows = "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\nCYP2C19\t*1/*1\t*1/*2\tNo\nCYP2D6\t*1/*1\t*1/*1\tYes\n";
+        dated(&dir, PHEN, ROWS, 11);
+        dated(&dir, REC, "Synthetic\n", 11);
         dated(&dir, COMP, rows, 11);
+        dated_proof(&dir, "Synthetic\n", Some(rows), 11);
         let pycompat::json::Value::Object(data) = pypgx_comparison(&dir).to_json() else {
             unreachable!()
         };
@@ -1967,7 +2147,10 @@ mod tests {
             let rows = format!(
                 "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\tCalled_by\tPharmCAT_phenotype\tpypgx_phenotype\nCYP2D6\t*1/*1\t*1/*2\tNo\tboth\t{pharmcat}\t{pypgx}\n"
             );
+            dated(&dir, PHEN, ROWS, 11);
+            dated(&dir, REC, "Synthetic\n", 11);
             dated(&dir, COMP, &rows, 11);
+            dated_proof(&dir, "Synthetic\n", Some(&rows), 11);
             let data = pypgx_comparison(&dir);
             assert_eq!(data.conflict_genes.len(), 1);
             let json =
@@ -1996,7 +2179,10 @@ mod tests {
         dated(&dir, PHARM, REPORT, 10);
         dated(&dir, PYPGX, ROWS, 11);
         let match_rows = "Match\nNo\nYes\npypgx only\nPharmCAT only\nunresolved\nunresolved\nUnresolved\nunresolved \n";
+        dated(&dir, PHEN, ROWS, 11);
+        dated(&dir, REC, "Synthetic\n", 11);
         dated(&dir, COMP, match_rows, 11);
+        dated_proof(&dir, "Synthetic\n", Some(match_rows), 11);
         let pypgx = pypgx_comparison(&dir);
         assert_eq!(pypgx.comparison, Some([1, 2, 1]));
         let pycompat::json::Value::Object(data) = pypgx.to_json() else {
@@ -2026,5 +2212,86 @@ mod tests {
         fs::remove_file(dir.path(PYPGX)).unwrap();
         dated(&dir, PHARM, REPORT, 10);
         assert!(matches!(collect_pgx(&dir)[2], Ok(None)));
+    }
+
+    #[test]
+    fn changed_report_after_pair_verification_invalidates_pharmcat_with_and_without_cpic() {
+        let dir = Dir::new("pharmcat-pair-replace-recheck");
+        let input = input(&dir);
+        let clean_json = r#"{"pharmcatVersion":"3.4.0","genes":{"TPMT":{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+        let html_body = "<html><body>clean pharmcat html</body></html>";
+        let pair_body = format!(
+            "version\t{}\njson\t{}\t{}\nhtml\t{}\t{}\n",
+            og_pgx::origin::PHARMCAT_PAIR_VERSION,
+            clean_json.len(),
+            og_pgx::origin::sha256_hex(clean_json.as_bytes()),
+            html_body.len(),
+            og_pgx::origin::sha256_hex(html_body.as_bytes()),
+        );
+        let json_path = dated(&dir, "pharmcat/S.report.json", clean_json, 10);
+        dated(&dir, "pharmcat/S.report.html", html_body, 10);
+        dated(&dir, "pharmcat/S.report.pair.tsv", &pair_body, 10);
+        let cpic_path = dated(
+            &dir,
+            "cpic/S_phenotypes.tsv",
+            "Gene\tDiplotype\tPhenotype\tStatus\nTPMT\t*1/*1\tNormal Metabolizer\tnormal\n",
+            10,
+        );
+
+        let index = FolderIndex::walk(&dir.0);
+        let selected = pharmcat_at(&index, &input).unwrap().unwrap();
+        let raw = selected.read_bytes().unwrap();
+        let html_sha =
+            og_pgx::origin::verify_pharmcat_pair(pair_body.as_bytes(), &raw, html_body.as_bytes())
+                .unwrap();
+        let make_pc = || {
+            let mut d = PharmCat::from_bytes(&selected.path, raw.clone()).unwrap();
+            d.html_report = true;
+            d.html_report_sha256 = Some(html_sha.clone());
+            Ok(Some((
+                selected.rel.clone(),
+                selected.stamp.mtime(),
+                Data::PharmCat(d),
+            )))
+        };
+
+        // Replace JSON at the same path with an undocumented-variation report; old HTML stays.
+        let held_json = r#"{"pharmcatVersion":"3.4.0","genes":{"TPMT":{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+        let replacement = dated(&dir, "replacement.json", held_json, 12);
+        fs::rename(replacement, &json_path).unwrap();
+
+        // Case A: without step 27 output.
+        let mut pc_only = make_pc();
+        let mut cpic_none = Ok(None);
+        let mut pypgx_none = Ok(None);
+        finalize_pgx_selection(
+            &index,
+            &input,
+            Some(&selected),
+            &mut pc_only,
+            &mut cpic_none,
+            &mut pypgx_none,
+        );
+        assert_eq!(pc_only.unwrap_err(), CHANGED_PHARMCAT_REPORT);
+
+        // Case B: with step 27 output present.
+        let mut pc_with = make_pc();
+        let cpic_data = Cpic::read(&cpic_path, "S").unwrap();
+        let mut cpic_some = Ok(Some((
+            "cpic/S_phenotypes.tsv".to_owned(),
+            10.0,
+            Data::Cpic(cpic_data),
+        )));
+        let mut pypgx_none2 = Ok(None);
+        finalize_pgx_selection(
+            &index,
+            &input,
+            Some(&selected),
+            &mut pc_with,
+            &mut cpic_some,
+            &mut pypgx_none2,
+        );
+        assert_eq!(pc_with.unwrap_err(), CHANGED_PHARMCAT_REPORT);
+        assert_eq!(cpic_some.unwrap_err(), CHANGED_PHARMCAT_REPORT);
     }
 }

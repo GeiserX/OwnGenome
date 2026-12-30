@@ -53,11 +53,16 @@ const PARTS: [(&str, &[Part]); 29] = [
             ("23", "clinical/{s}_clinical.vcf.gz"),
         ],
     ),
-    ("pharmcat", &[(OWN, "{stem}.html")]),
+    (
+        "pharmcat",
+        &[(OWN, "{stem}.html"), (OWN, "{stem}.pair.tsv")],
+    ),
     (
         "cpic",
         &[
             (OWN, "{dir}/{s}_cpic_recommendations.txt"),
+            (OWN, "{dir}/{s}_cpic.proof"),
+            (OWN, "pypgx/{s}_pharmcat_comparison.tsv"),
             // Step 27 checks PharmCAT's calls against it.
             ("32", "pypgx/{s}_pypgx_summary.tsv"),
         ],
@@ -67,6 +72,7 @@ const PARTS: [(&str, &[Part]); 29] = [
         &[
             (OWN, "{dir}/{s}_cyp2d6_depth_check.tsv"),
             (OWN, "{dir}/{s}_pypgx_depth_check.tsv"),
+            ("27", "cpic/{s}_cpic.proof"),
         ],
     ),
     (
@@ -107,6 +113,8 @@ const PARTS: [(&str, &[Part]); 29] = [
             (OWN, "expansion_hunter/{s}_eh_catalog.json"),
             (OWN, "expansion_hunter/{s}_eh.json"),
             ("27", "cpic/{s}_phenotypes.tsv"),
+            ("27", "cpic/{s}_cpic.proof"),
+            ("27", "pypgx/{s}_pharmcat_comparison.tsv"),
             ("42", "traits/{s}_traits.tsv"),
         ],
     ),
@@ -316,10 +324,12 @@ const FOLDERS: [&str; 11] = [
 ];
 
 /// The PharmCAT reports [`old_report`] and `{stem}` name.
-const REPORTS: [&str; 5] = [
+const REPORTS: [&str; 7] = [
     "{dir}/{s}.report.json|{dir}/{s}.report.html",
+    "{dir}/{s}.report.pair.tsv|{dir}/{s}_pharmcat.pair.tsv",
     "{dir}/{s}_pharmcat.json|{dir}/{s}_pharmcat.html",
     "{dir}/*.report.json|{dir}/*.report.html",
+    "{dir}/*.report.pair.tsv|{dir}/*_pharmcat.pair.tsv",
     "{dir}/*_pharmcat.json",
     "{dir}/*_pharmcat.html",
 ];
@@ -485,6 +495,68 @@ fn shows_report(section: &Section) -> bool {
     match &section.data {
         Some(Data::Pypgx(data)) => data.comparison.is_some(),
         _ => section.spec.key == "cpic",
+    }
+}
+
+/// True when the `expansions` section actually consulted the CPIC/PharmCAT
+/// UGT1A1 call (as opposed to an early `not_sized` or out-of-range TA return).
+fn expansions_used_cpic(section: &Section) -> bool {
+    let Some(Data::Json(Value::Object(data))) = &section.data else {
+        return false;
+    };
+    let Some(Value::Array(readings)) = data.get("readings") else {
+        return false;
+    };
+    readings.iter().any(|r| {
+        let Value::Object(m) = r else {
+            return false;
+        };
+        if !matches!(m.get("locus"), Some(Value::Str(l)) if l == "UGT1A1") {
+            return false;
+        }
+        if !matches!(m.get("status"), Some(Value::Str(st)) if st == "read") {
+            return false;
+        }
+        let has_pharmcat =
+            matches!(m.get("pharmcat"), Some(Value::Str(pc)) if !pc.is_empty() && pc != ".");
+        let compared = matches!(m.get("agreement"), Some(Value::Str(ag)) if ag != "not_compared");
+        let consulted_reading = matches!(
+            m.get("reading"),
+            Some(Value::Str(txt))
+                if txt.contains("Not compared with PharmCAT")
+                    || txt.contains("PharmCAT (step 7) called")
+        );
+        has_pharmcat || compared || consulted_reading
+    })
+}
+
+/// Attaches the actually selected older PharmCAT report from group b onto
+/// `expansions` when `expansions` actually consulted `cpic`, so alternate
+/// report filenames are tracked and unused older files (including absent or
+/// unsized UGT1A1 readings) are never misattributed.
+pub fn mark_selected_report(
+    c_sections: &mut [Section],
+    b_sections: &[Section],
+    run: Option<&RunStatus>,
+) {
+    let Some(run) = run else { return };
+    let cpic_ok = b_sections
+        .iter()
+        .any(|s| s.spec.key == "cpic" && s.state == State::Ok);
+    if !cpic_ok {
+        return;
+    }
+    let Some(report) = old_report(b_sections, run) else {
+        return;
+    };
+    for section in c_sections
+        .iter_mut()
+        .filter(|s| s.spec.key == "expansions" && s.state == State::Ok && expansions_used_cpic(s))
+    {
+        if !section.older_files.iter().any(|f| f.file == report.file) {
+            section.older_files.push(report.clone());
+            section.note = Some(format!("{LEAD}: {}", words(&section.older_files)));
+        }
     }
 }
 
@@ -785,27 +857,30 @@ mod tests {
             ] {
                 let d = Dir::new("older-pharmcat");
                 status(&d, &format!("step\t07\t{result}\nstep\t27\tskipped\n"));
-                put(&d, report, r#"{"pharmcatVersion":"3.4.0"}"#, OLD);
-                put(
-                    &d,
-                    "cpic/S_phenotypes.tsv",
-                    "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*2/*2\tPoor Metabolizer\tnon-normal\n",
-                    NEW,
-                );
+                let rep_body = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+                let phen_body = "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*2/*2\tPoor Metabolizer\tnon-normal\n";
+                let rec_body = "Synthetic\n";
+                put(&d, report, rep_body, OLD);
+                put(&d, "cpic/S_phenotypes.tsv", phen_body, NEW);
+                put(&d, "cpic/S_cpic_recommendations.txt", rec_body, NEW);
                 put(
                     &d,
                     "pypgx/S_pypgx_summary.tsv",
                     "Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*1/*4\tIntermediate Metabolizer\tcalled\n",
                     NEW,
                 );
+                let comp_body = "Gene\tMatch\nCYP2C19\tYes\n";
                 if comparison {
-                    put(
-                        &d,
-                        "pypgx/S_pharmcat_comparison.tsv",
-                        "Gene\tMatch\nCYP2C19\tYes\n",
-                        NEW,
-                    );
+                    put(&d, "pypgx/S_pharmcat_comparison.tsv", comp_body, NEW);
                 }
+                let proof = og_pgx::origin::format_cpic_proof(
+                    rep_body.as_bytes(),
+                    phen_body.as_bytes(),
+                    rec_body.as_bytes(),
+                    comparison.then_some(comp_body.as_bytes()),
+                    false,
+                );
+                put(&d, "cpic/S_cpic.proof", &proof, NEW);
                 for key in ["cpic", "pypgx"] {
                     let (state, note) = read(&d, key);
                     assert_eq!(state, "ok", "{key} {report}");
@@ -837,30 +912,24 @@ mod tests {
         ] {
             let d = Dir::new("pypgx-again");
             status(&d, "step\t27\tok\nstep\t32\tok\n");
-            put(
-                &d,
-                "pharmcat/S.report.json",
-                r#"{"pharmcatVersion":"3.4.0"}"#,
-                NEW,
+            let rep_body = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+            let phen_body =
+                "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n";
+            let rec_body = format!("  WARNING: {warning}\n");
+            let comp_body =
+                "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\nCYP2C19\t*1/*1\t*1/*2\tNo\n";
+            put(&d, "pharmcat/S.report.json", rep_body, NEW);
+            put(&d, "cpic/S_phenotypes.tsv", phen_body, NEW);
+            put(&d, "cpic/S_cpic_recommendations.txt", &rec_body, NEW);
+            put(&d, "pypgx/S_pharmcat_comparison.tsv", comp_body, NEW);
+            let proof = og_pgx::origin::format_cpic_proof(
+                rep_body.as_bytes(),
+                phen_body.as_bytes(),
+                rec_body.as_bytes(),
+                Some(comp_body.as_bytes()),
+                false,
             );
-            put(
-                &d,
-                "cpic/S_phenotypes.tsv",
-                "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n",
-                NEW,
-            );
-            put(
-                &d,
-                "cpic/S_cpic_recommendations.txt",
-                &format!("  WARNING: {warning}\n"),
-                NEW,
-            );
-            put(
-                &d,
-                "pypgx/S_pharmcat_comparison.tsv",
-                "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\nCYP2C19\t*1/*1\t*1/*2\tNo\n",
-                NEW,
-            );
+            put(&d, "cpic/S_cpic.proof", &proof, NEW);
             put(
                 &d,
                 "pypgx/S_pypgx_summary.tsv",
@@ -892,12 +961,21 @@ mod tests {
         ] {
             let d = Dir::new("older-pypgx");
             status(&d, "step\t32\tfailed (exit 1)\nstep\t27\tok\n");
-            put(
-                &d,
-                "cpic/S_phenotypes.tsv",
-                "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n",
-                NEW,
+            let rep_body = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+            let phen_body =
+                "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n";
+            let rec_body = "Synthetic\n";
+            put(&d, "pharmcat/S.report.json", rep_body, NEW);
+            put(&d, "cpic/S_phenotypes.tsv", phen_body, NEW);
+            put(&d, "cpic/S_cpic_recommendations.txt", rec_body, NEW);
+            let proof = og_pgx::origin::format_cpic_proof(
+                rep_body.as_bytes(),
+                phen_body.as_bytes(),
+                rec_body.as_bytes(),
+                None,
+                false,
             );
+            put(&d, "cpic/S_cpic.proof", &proof, NEW);
             put(
                 &d,
                 "pypgx/S_pypgx_summary.tsv",

@@ -696,13 +696,13 @@ fn visible_saved_summary(
     mut summary: Cow<'_, Value>,
     show_secondary: bool,
 ) -> Option<Cow<'_, Value>> {
-    if show_secondary {
-        return Some(summary);
+    if !show_secondary {
+        if !og_summary::secondary_findings::filtered(&summary) {
+            return None;
+        }
+        prune_saved_annotsv(summary.to_mut());
     }
-    if !og_summary::secondary_findings::filtered(&summary) {
-        return None;
-    }
-    prune_saved_annotsv(summary.to_mut());
+    og_summary::repeat_holds::hold_saved(summary.to_mut());
     Some(summary)
 }
 
@@ -744,6 +744,19 @@ pub(crate) fn published_annotsv_artifacts_stale(publication: &Publication) -> bo
     publication
         .value("summary")
         .is_none_or(saved_annotsv_has_withheld_spans)
+}
+
+pub(crate) fn published_pgx_artifacts_stale(
+    name: &str,
+    dir: &Path,
+    publication: &Publication,
+) -> bool {
+    publication
+        .value("summary")
+        .is_some_and(og_summary::pgx_holds::summary_has_unheld_unverified_pgx)
+        || publication
+            .text("html")
+            .is_some_and(|page| !runs::pgx_page_allowed(name, dir, page, Some(publication)))
 }
 
 pub(crate) enum SummaryError {
@@ -1044,16 +1057,29 @@ impl Live {
         let show_secondary = secondary_findings_enabled(&d);
         let annotsv_stale =
             !show_secondary && publication.is_some_and(published_annotsv_artifacts_stale);
-        if !show_secondary && let Value::Object(addons) = &mut plugins {
-            for name in ["charts", "search"] {
-                if annotsv_stale {
-                    addons.insert(name.into(), Value::Object(Obj::new()));
-                } else if let Some(Value::Object(addon)) = addons.get_mut(name)
-                    && let Some(data) = addon.get_mut("data")
-                    && !og_summary::secondary_findings::filtered(data)
-                {
-                    *data = Value::Null;
+        let pgx_stale =
+            publication.is_some_and(|p| published_pgx_artifacts_stale(&run.name, &d, p));
+        if let Value::Object(addons) = &mut plugins {
+            if !show_secondary {
+                for name in ["charts", "search"] {
+                    if annotsv_stale {
+                        addons.insert(name.into(), Value::Object(Obj::new()));
+                    } else if let Some(Value::Object(addon)) = addons.get_mut(name)
+                        && let Some(data) = addon.get_mut("data")
+                        && !og_summary::secondary_findings::filtered(data)
+                    {
+                        *data = Value::Null;
+                    }
                 }
+            }
+            if pgx_stale {
+                addons.insert("search".into(), Value::Object(Obj::new()));
+            } else if let Some(Value::Object(addon)) = addons.get_mut("search")
+                && let Some(data) = addon.get("data")
+                && !matches!(data, Value::Null)
+                && !og_summary::pgx_holds::search_index_allowed(data)
+            {
+                addon.clear();
             }
         }
         if let Value::Object(addons) = &mut plugins
@@ -1173,9 +1199,7 @@ impl Live {
         {
             return Some(og_summary::collect::family_hold::REPORT_CLOSED);
         }
-        let hidden =
-            !secondary_findings_enabled(d) && !runs::filtered_report_exists(name, d, publication);
-        hidden.then_some(og_summary::secondary_findings::REPORT_PENDING)
+        runs::report_pending_reason(name, d, publication)
     }
 
     /// The saved publication, or a collection from completed steps when none exists.

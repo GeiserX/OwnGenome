@@ -50,7 +50,20 @@ done
 # Use the actual CLI and summary for the phased pair below. Skip only
 # unrelated BAM checks. The first fixture tests import in isolation.
 if [[ "$call_pair" == yes ]]; then
-  if [[ ${args[0]} == "$OG" && ${args[2]:-} == pypgx-summary ]]; then exec "${args[@]}"; fi
+  if [[ ${args[0]} == "$OG" && ${args[2]:-} == pypgx-summary ]]; then
+    if [[ -n ${PYPGX_TEST_BIN:-} ]]; then
+      export PATH="${PYPGX_TEST_BIN}:$PATH"
+      exec "${args[@]}"
+    fi
+    pypgx_data="${GENOME_DIR%/*}/pypgx-data"
+    if [[ ! -s "$pypgx_data/allele-table.csv" || ! -s "$pypgx_data/gene-table.csv" ]]; then
+      mkdir -p "$pypgx_data"
+      docker run --rm --network none -u "$(id -u):$(id -g)" \
+        -v "$pypgx_data:/out" --entrypoint bash "$PYPGX_IMAGE" -euo pipefail -c \
+        'set -- /usr/local/lib/*/site-packages/pypgx/api/data; cp "$1/allele-table.csv" "$1/gene-table.csv" /out/'
+    fi
+    exec "${args[@]}" --pypgx-data "$pypgx_data"
+  fi
   if [[ ${args[0]} == bash && ${args[1]} == -c ]]; then
     if [[ -n ${PYPGX_TEST_BIN:-} ]]; then
       export PATH="${PYPGX_TEST_BIN}:$PATH"

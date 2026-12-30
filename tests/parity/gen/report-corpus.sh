@@ -108,9 +108,9 @@ mut counts-float '.sections.coverage.state = "ok" | .sections.coverage.data.mean
 # PGx, HLA and mitochondrial variants (port-report-pgx): each section in each
 # state, the rows each writer prints, and texts HTML escapes.
 pgx='.sections.pharmcat = {"title": "PharmCAT", "state": "ok", "source": "pharmcat/S.report.json", "file_date": null,
-  "note": null, "data": {"version": "3.4.0", "html_report": true}}
+  "note": null, "data": {"version": "3.4.0", "html_report": true, "undocumented_checked": true, "undocumented_held": false, "html_report_sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
   | .sections.cpic = {"title": "CPIC <recs>", "state": "ok", "source": "cpic/S_phenotypes.tsv", "file_date": null,
-  "note": null, "data": {"genes": [{"gene": "CYP2D6", "diplotype": "*1/*4", "phenotype": "Intermediate <Metabolizer>",
+  "note": null, "data": {"undocumented_checked": true, "undocumented_held": false, "genes": [{"gene": "CYP2D6", "diplotype": "*1/*4", "phenotype": "Intermediate <Metabolizer>",
   "status": "non-normal"}, {"gene": "CYP2C19", "diplotype": "*1/*17 & *2", "phenotype": "Rapid", "status": "ambiguous"},
   {"gene": "DPYD", "diplotype": null, "phenotype": null, "status": null}], "non_normal": 1, "ambiguous": 1,
   "not_called": 2, "unclassified": 1, "parse_failed": false, "warnings": ["two <results> & more"]}}

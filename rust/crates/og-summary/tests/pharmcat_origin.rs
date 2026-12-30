@@ -13,7 +13,7 @@ const PIPELINE: &str = "pharmcat/S.report.json";
 
 fn report(version: &str, call: &str) -> String {
     format!(
-        r#"{{"pharmcatVersion":"{version}","genes":{{"CYP2C19":{{"variants":[{{"chromosome":"chr10","position":94761900,"call":"{call}"}}]}}}}}}"#
+        r#"{{"pharmcatVersion":"{version}","genes":{{"CYP2C19":{{"callSource":"MATCHER","sourceDiplotypes":[{{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}}],"variants":[{{"chromosome":"chr10","position":94761900,"call":"{call}"}}]}}}}}}"#
     )
 }
 
@@ -26,7 +26,14 @@ fn folder(case: &str, calls: &str, hand: &str) -> Sample {
         CPIC,
         "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n",
     );
-    for (name, at) in [("vcf/S.vcf.gz", 0), (HAND, 100), (CPIC, 200)] {
+    write_proof(&d, HAND, None);
+    for (name, at) in [
+        ("vcf/S.vcf.gz", 0),
+        (HAND, 100),
+        (CPIC, 200),
+        ("cpic/S_cpic_recommendations.txt", 200),
+        ("cpic/S_cpic.proof", 200),
+    ] {
         d.date(name, STARTED + at);
     }
     d
@@ -117,6 +124,9 @@ fn a_pipeline_table_newer_than_the_hand_made_report_stays() {
     let d = folder("pipeline-newer", "calls", &report("3.4.0", "C/T"));
     d.put(PIPELINE, report("3.2.0", "C/C"));
     d.date(PIPELINE, STARTED + 150);
+    write_proof(&d, PIPELINE, None);
+    d.date("cpic/S_cpic_recommendations.txt", STARTED + 200);
+    d.date("cpic/S_cpic.proof", STARTED + 200);
     let s = d.collect();
     let [state, _, version, origin] = section(&s, "pharmcat");
     assert_eq!(
@@ -137,6 +147,37 @@ fn a_report_nothing_says_the_origin_of_is_shown_with_that_note() {
     );
 }
 
+fn write_proof(d: &Sample, report: &str, comparison: Option<&str>) {
+    let report_bytes = std::fs::read(d.path(report)).unwrap();
+    let phen_bytes = std::fs::read(d.path(CPIC)).unwrap();
+    let rec = b"Synthetic recommendations.\n";
+    d.put(
+        "cpic/S_cpic_recommendations.txt",
+        "Synthetic recommendations.\n",
+    );
+    let comp_bytes = comparison.map(|c| std::fs::read(d.path(c)).unwrap());
+    let proof = og_pgx::origin::format_cpic_proof(
+        &report_bytes,
+        &phen_bytes,
+        rec,
+        comp_bytes.as_deref(),
+        false,
+    );
+    d.put("cpic/S_cpic.proof", proof);
+    if let Ok(m) = std::fs::metadata(d.path(CPIC))
+        && let Ok(t) = m.modified()
+    {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(d.path("cpic/S_cpic_recommendations.txt"))
+            .and_then(|f| f.set_modified(t));
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(d.path("cpic/S_cpic.proof"))
+            .and_then(|f| f.set_modified(t));
+    }
+}
+
 /// The record step 27 leaves: which report its phenotype table is from.
 fn step27(d: &Sample, report: &str) {
     use sha2::{Digest, Sha256};
@@ -149,6 +190,8 @@ fn step27(d: &Sample, report: &str) {
         format!("{name}\t{}\t1\t{sum}\t{sum}\n", bytes.len())
     };
     d.put("cpic/S_cpic.run", row(report) + &row(CPIC));
+    let comp = "pypgx/S_pharmcat_comparison.tsv";
+    write_proof(d, report, d.path(comp).is_file().then_some(comp));
 }
 
 #[test]
@@ -169,7 +212,10 @@ fn beside_a_report_that_is_left_out_only_a_table_of_the_shown_report_counts() {
         d.date(comparison, STARTED + at_time);
         for (made_from, shown) in [(None, false), (Some(HAND), false), (Some(PIPELINE), true)] {
             match made_from {
-                None => drop(std::fs::remove_file(d.path("cpic/S_cpic.run"))),
+                None => {
+                    drop(std::fs::remove_file(d.path("cpic/S_cpic.run")));
+                    drop(std::fs::remove_file(d.path("cpic/S_cpic.proof")));
+                }
                 Some(name) => step27(&d, name),
             }
             let s = d.collect();
@@ -225,7 +271,15 @@ fn the_pipelines_tables_need_no_record() {
         );
         let comparison = "pypgx/S_pharmcat_comparison.tsv";
         d.put(comparison, "Gene\tMatch\nCYP2C19\tYes\n");
-        for (name, at) in [(PYP, 140), (PIPELINE, 150), (CPIC, 160), (comparison, 160)] {
+        write_proof(&d, PIPELINE, Some(comparison));
+        for (name, at) in [
+            (PYP, 140),
+            (PIPELINE, 150),
+            (CPIC, 160),
+            ("cpic/S_cpic_recommendations.txt", 160),
+            ("cpic/S_cpic.proof", 160),
+            (comparison, 160),
+        ] {
             d.date(name, STARTED + at);
         }
         let s = d.collect();

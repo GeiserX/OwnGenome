@@ -336,7 +336,7 @@ fn full_sections() -> String {
             {},{},{},{},{},{},{}]}}}},
         "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[{{"gene":"BRCA2","variant":"chr13:32320000 {}>{}"}}]}}}}}},
         "pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
-        "cpic":{{"state":"ok","source":"cpic/{SAMPLE}_phenotypes.tsv","data":{{"genes":[
+        "cpic":{{"state":"ok","source":"cpic/{SAMPLE}_phenotypes.tsv","data":{{"undocumented_checked":true,"genes":[
             {{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}},
             {{"gene":"ABCG2","diplotype":"rs2231142 reference (G)/rs2231142 reference (G)","phenotype":"Normal Function","status":"normal"}},
             {{"gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 reference (C)","phenotype":"-1639 GG","status":"normal"}},
@@ -1518,7 +1518,7 @@ fn a_gap_in_the_gene_callability_result_is_never_assessed() {
             r#""coverage":{{"state":"ok","data":{{"mean_depth":30.0}}}},
                "clinvar":{{"state":"ok","data":{{"hits":[]}}}},
                "pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
-               "cpic":{{"state":"ok","source":"cpic/{SAMPLE}_phenotypes.tsv","data":{{"genes":[
+               "cpic":{{"state":"ok","source":"cpic/{SAMPLE}_phenotypes.tsv","data":{{"undocumented_checked":true,"genes":[
                    {{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}}]}}}},
                "annotsv":{{"state":"ok","source":"annotsv/{SAMPLE}_sv_class4_5_checked.tsv","data":{{"count":0,"rows":[],"downgraded":[],"consensus":null}}}},
                "callability":{}"#,
@@ -2493,7 +2493,7 @@ fn probable_cyp2d6_requires_verified_saved_evidence() {
     // The status step 32 gave the row is part of the saved proof.
     let sections_with = |evidence: &str, depth: &str, row: &str, status: &str| {
         format!(
-            r#""cpic":{{"state":"ok","data":{{"genes":[
+            r#""cpic":{{"state":"ok","data":{{"undocumented_checked":true,"genes":[
                 {{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}}
             ]}}}},
             "pypgx":{{"state":"ok","data":{{
@@ -2939,7 +2939,7 @@ fn a_saved_probable_cyp2d6_call_needs_one_depth_status_and_a_status_column_now()
 
 #[test]
 fn absent_saved_pypgx_evidence_only_needs_a_summary_refresh_when_the_source_is_current() {
-    let sections = r#""cpic":{"state":"ok","data":{"genes":[
+    let sections = r#""cpic":{"state":"ok","data":{"undocumented_checked":true,"genes":[
         {"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}
     ]}}"#;
     for (name, quality, needs_rerun) in [
@@ -2987,7 +2987,7 @@ fn absent_saved_pypgx_evidence_only_needs_a_summary_refresh_when_the_source_is_c
         );
     }
     // Two legacy dosage-only copies (saved summary AND on-disk TSV) are both rejected.
-    let legacy_sections = r#""cpic":{"state":"ok","data":{"genes":[
+    let legacy_sections = r#""cpic":{"state":"ok","data":{"undocumented_checked":true,"genes":[
         {"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}
     ]}},
     "pypgx":{"state":"ok","data":{
@@ -6874,7 +6874,7 @@ fn secondary_findings_opt_out_preserves_cpic_coverage() {
         "sf-opt-out-pgx",
         &format!(
             r#""pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
-            "cpic":{{"state":"ok","data":{{"genes":[
+            "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"genes":[
             {{"gene":"RYR1","diplotype":"*1/*2","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"}},
             {{"gene":"CACNA1S","diplotype":"Reference/Reference","phenotype":"Uncertain Susceptibility","status":"normal"}}
         ]}}}}"#
@@ -9681,8 +9681,8 @@ fn a_combined_recommendation_names_the_other_gene_the_callers_disagree_on() {
     let now = export("co-gene-now", &|s| s.replacen(depth, conflict, 1));
     let earlier = export("co-gene-earlier", &|s| {
         s.replacen(
-            r#""data":{"genes":["#,
-            &format!(r#""data":{{"warnings":["{warning}"],"genes":["#),
+            r#""data":{"undocumented_checked":true,"genes":["#,
+            &format!(r#""data":{{"undocumented_checked":true,"warnings":["{warning}"],"genes":["#),
             1,
         )
     });
@@ -9748,7 +9748,7 @@ fn a_combined_recommendation_is_left_out_while_a_changed_other_gene_has_an_unrea
     assert!(get(tpmt, &["drug_guidance"]).is_none(), "{tpmt:?}");
     assert!(
         arr(tpmt, "limitations").iter().any(|note| matches!(note,
-            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232). See the PharmCAT report."))),
+            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232). Confirm with clinical testing."))),
         "{tpmt:?}"
     );
     // NUDT15's own fact holds the same recommendation: it is the row for
@@ -9757,7 +9757,7 @@ fn a_combined_recommendation_is_left_out_while_a_changed_other_gene_has_an_unrea
     assert!(get(nudt15, &["drug_guidance"]).is_none(), "{nudt15:?}");
     assert!(
         arr(nudt15, "limitations").iter().any(|note| matches!(note,
-            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15's own call, which is incomplete here (positions not read: rs116855232). See the PharmCAT report."))),
+            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15's own call, which is incomplete here (positions not read: rs116855232). Confirm with clinical testing."))),
         "{nudt15:?}"
     );
     // The control: the position read, both facts keep the recommendation.
@@ -10836,8 +10836,13 @@ fn a_gene_the_two_pgx_callers_disagree_on_is_exported_as_not_confirmed() {
         "{basis}"
     );
     let shown = format!("{c19n:?}");
+    let guidance_and_conf = format!(
+        "{:?} {:?}",
+        get(c19n, &["drug_guidance"]),
+        get(c19n, &["confidence"])
+    );
     assert!(
-        !shown.contains("ot confirmed") && !shown.contains("clinical test"),
+        !shown.contains("ot confirmed") && !guidance_and_conf.contains("clinical test"),
         "{shown}"
     );
     let agreed = fact(&plain, "pgx", "CYP2C19")[0];
@@ -11201,8 +11206,8 @@ fn a_disagreement_with_an_old_pypgx_call_still_lowers_the_fact() {
 fn a_disagreement_of_an_earlier_comparison_still_lowers_the_fact() {
     let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *38/*38 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer).";
     let sections = full_sections().replacen(
-        r#""data":{"genes":["#,
-        &format!(r#""data":{{"warnings":["{warning}"],"genes":["#),
+        r#""data":{"undocumented_checked":true,"genes":["#,
+        &format!(r#""data":{{"undocumented_checked":true,"warnings":["{warning}"],"genes":["#),
         1,
     );
     assert!(sections.contains(warning));
@@ -11236,8 +11241,8 @@ const OLD_REPORT: &str = "the PharmCAT report (step 07) is from an earlier run";
 fn an_old_pharmcat_report_exports_no_disagreement_with_pypgx() {
     let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *38/*38 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer). PharmCAT's guidance for clopidogrel is not confirmed by pypgx";
     let now = with_disagreement().replacen(
-        r#""data":{"genes":["#,
-        &format!(r#""data":{{"warnings":["{warning}"],"genes":["#),
+        r#""data":{"undocumented_checked":true,"genes":["#,
+        &format!(r#""data":{{"undocumented_checked":true,"warnings":["{warning}"],"genes":["#),
         1,
     );
     assert!(now.contains(warning));
@@ -11332,11 +11337,25 @@ fn a_cached_pharmcat_report_is_exported_and_an_old_one_is_not() {
             ),
         )
         .unwrap();
+        let phen =
+            "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*38/*38\tNormal Metabolizer\tnormal\n";
+        let rec = "Synthetic CPIC recommendations.\n";
+        let report_bytes =
+            std::fs::read(dir.join(format!("pharmcat/{SAMPLE}.report.json"))).unwrap();
+        let proof = og_summary::pgx_holds::format_cpic_proof(
+            &report_bytes,
+            phen.as_bytes(),
+            rec.as_bytes(),
+            None,
+            false,
+        );
+        std::fs::write(dir.join(format!("cpic/{SAMPLE}_phenotypes.tsv")), phen).unwrap();
         std::fs::write(
-            dir.join(format!("cpic/{SAMPLE}_phenotypes.tsv")),
-            "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*38/*38\tNormal Metabolizer\tnormal\n",
+            dir.join(format!("cpic/{SAMPLE}_cpic_recommendations.txt")),
+            rec,
         )
         .unwrap();
+        std::fs::write(dir.join(format!("cpic/{SAMPLE}_cpic.proof")), proof).unwrap();
         std::fs::write(
             dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv")),
             "Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*1/*4\tIntermediate Metabolizer\tcalled\n",
@@ -15274,4 +15293,384 @@ fn a_defining_position_with_a_no_call_genotype_holds_the_joint_recommendation() 
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// PharmCAT undocumented variation holds in facts export:
+// - Separate coverage expectations: all-held -> not_assessed; one held (RYR1)
+//   + one called (CACNA1S) -> RYR1 not_assessed, CACNA1S assessed; forged
+//   saved row disagreeing with undocumented report -> partial + gene-only
+//   omission wording (no diplotype/phenotype leaked in omission).
+// - Joint co-gene (TPMT undocumented + NUDT15 called): held combined guidance
+//   emits zero guidance and zero note_limits on NUDT15.
+#[test]
+fn pharmcat_undocumented_variation_coverage_omission_and_zero_cogene_note_limits() {
+    // 1. Separate coverage: RYR1 held (undocumented), CACNA1S called cleanly.
+    let call_dir = folder("undoc-separate-coverage-16b", "");
+    let call_data = step_16b(&call_dir, |_| true, |_| 1.0);
+    std::fs::remove_dir_all(&call_dir).unwrap();
+    let dir = folder(
+        "undoc-separate-coverage",
+        &format!(
+            r#""coverage":{{"state":"ok","data":{{"mean_depth":30.0}}}},
+            "clinvar":{{"state":"ok","data":{{"hits":[]}}}},
+            "annotsv":{{"state":"ok","source":"annotsv/{SAMPLE}_sv_class4_5_checked.tsv","data":{{"count":0,"rows":[],"downgraded":[],"consensus":null}}}},
+            "callability":{{"state":"ok","data":{call_data}}},
+            "pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+            "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"undocumented_held":true,"genes":[
+              {{"gene":"TPMT","diplotype":"Unknown/Unknown","phenotype":"Indeterminate (PharmCAT undocumented variation)","status":"not called"}},
+              {{"gene":"NUDT15","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}},
+              {{"gene":"RYR1","diplotype":"Unknown/Unknown","phenotype":"Indeterminate (PharmCAT undocumented variation)","status":"not called"}},
+              {{"gene":"CACNA1S","diplotype":"Reference/Reference","phenotype":"Uncertain Susceptibility","status":"normal"}}
+            ]}}}}"#
+        ),
+    );
+    std::fs::write(
+        dir.join(format!("pharmcat/{SAMPLE}.report.json")),
+        r#"{"pharmcatVersion":"3.4.0","genes":{
+          "TPMT":{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}]},
+          "NUDT15":{"geneSymbol":"NUDT15","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]},
+          "RYR1":{"geneSymbol":"RYR1","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*2","phenotypes":["Malignant Hyperthermia Susceptibility"]}]},
+          "CACNA1S":{"geneSymbol":"CACNA1S","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{"label":"Reference/Reference","phenotypes":["Uncertain Susceptibility"]}]}
+        }}"#,
+    )
+    .unwrap();
+    let built = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(fact(&built, "pgx", "TPMT").is_empty());
+    assert_eq!(st(coverage(&built, "TPMT")[0], &["state"]), "not_assessed");
+    assert_eq!(fact(&built, "pgx", "NUDT15").len(), 1);
+    assert_eq!(st(coverage(&built, "NUDT15")[0], &["state"]), "assessed");
+    assert!(fact(&built, "pgx", "RYR1").is_empty());
+    assert_eq!(st(coverage(&built, "RYR1")[0], &["state"]), "partial");
+    assert_eq!(fact(&built, "pgx", "CACNA1S").len(), 1);
+    assert_eq!(st(coverage(&built, "CACNA1S")[0], &["state"]), "assessed");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // 2. Forged saved row (claims RYR1 *1/*2 non-normal while PharmCAT report flags undocumented):
+    //    rejected by row_gap, gene-only omission (no diplotype/phenotype leaked), RYR1 partial.
+    let forged = folder(
+        "undoc-forged-row-gap",
+        &format!(
+            r#""pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+            "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"undocumented_held":false,"genes":[
+              {{"gene":"RYR1","diplotype":"*1/*2","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"}}
+            ]}}}}"#
+        ),
+    );
+    std::fs::write(
+        forged.join(format!("pharmcat/{SAMPLE}.report.json")),
+        r#"{"pharmcatVersion":"3.4.0","genes":{
+          "RYR1":{"geneSymbol":"RYR1","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*2","phenotypes":["Malignant Hyperthermia Susceptibility"]}]}
+        }}"#,
+    )
+    .unwrap();
+    let b_forged = build(SAMPLE, &forged, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b_forged, "pgx", "RYR1").is_empty());
+    assert_eq!(st(coverage(&b_forged, "RYR1")[0], &["state"]), "partial");
+    assert!(
+        b_forged.warnings.iter().any(|w| w.contains("RYR1")
+            && !w.contains("*1/*2")
+            && !w.contains("Malignant Hyperthermia")),
+        "{:?}",
+        b_forged.warnings
+    );
+    std::fs::remove_dir_all(&forged).unwrap();
+
+    // 3. Separate annotations on the same CPIC drug with drug-level messages:
+    //    baseline emits the shared drug note; holding TPMT keeps the NUDT15 fact,
+    //    separate NUDT15 recommendation, and NUDT15-scoped note while stripping
+    //    the shared drug note.
+    let make_shared_msg_dir = |tag: &str, tpmt_undoc: bool| {
+        let tpmt_row = if tpmt_undoc {
+            r#"{"gene":"TPMT","diplotype":"Unknown/Unknown","phenotype":"Indeterminate (PharmCAT undocumented variation)","status":"not called"}"#
+        } else {
+            r#"{"gene":"TPMT","diplotype":"*1/*3A","phenotype":"Intermediate Metabolizer","status":"non-normal"}"#
+        };
+        let d = folder(
+            tag,
+            &format!(
+                r#""pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+                "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"undocumented_held":{tpmt_undoc},"genes":[
+                  {tpmt_row},
+                  {{"gene":"NUDT15","diplotype":"*1/*3","phenotype":"Intermediate Metabolizer","status":"non-normal"}}
+                ]}}}}"#
+            ),
+        );
+        std::fs::write(
+            d.join(format!("pharmcat/{SAMPLE}.report.json")),
+            format!(
+                r#"{{
+                  "pharmcatVersion":"3.4.0",
+                  "genes":{{
+                    "TPMT":{{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":{tpmt_undoc},"sourceDiplotypes":[{{"label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}}]}},
+                    "NUDT15":{{"geneSymbol":"NUDT15","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{{"label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}]}}
+                  }},
+                  "drugs":{{
+                    "CPIC Guideline Annotation":{{
+                      "azathioprine":{{
+                        "messages":[
+                          {{"ruleName":"shared-note","message":"Synthetic shared TPMT *1/*3A drug note."}},
+                          {{"ruleName":"nudt-note","message":"Synthetic clean NUDT15-scoped note.","matches":{{"gene":"NUDT15"}}}}
+                        ],
+                        "guidelines":[{{
+                          "annotations":[
+                            {{"drugRecommendation":"Synthetic TPMT azathioprine advice.","classification":"Strong","implications":{{"TPMT":"Intermediate Metabolizer"}},"genotypes":[{{"diplotypes":[{{"gene":"TPMT","label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}}]}}]}},
+                            {{"drugRecommendation":"Synthetic NUDT15 azathioprine advice.","classification":"Strong","implications":{{"NUDT15":"Intermediate Metabolizer"}},"genotypes":[{{"diplotypes":[{{"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}]}}]}}
+                          ]
+                        }}]
+                      }}
+                    }}
+                  }}
+                }}"#
+            ),
+        )
+        .unwrap();
+        d
+    };
+    let base_dir = make_shared_msg_dir("undoc-shared-msg-base", false);
+    let b_base = build(SAMPLE, &base_dir, &panels(), &mut genome()).unwrap();
+    let base_nudt_dump = format!("{:?}", fact(&b_base, "pgx", "NUDT15"));
+    assert!(
+        base_nudt_dump.contains("Synthetic shared TPMT *1/*3A drug note."),
+        "baseline must emit shared drug note: {base_nudt_dump}"
+    );
+    assert!(
+        base_nudt_dump.contains("Synthetic clean NUDT15-scoped note."),
+        "baseline must emit NUDT15-scoped note: {base_nudt_dump}"
+    );
+    std::fs::remove_dir_all(&base_dir).unwrap();
+
+    let held_dir = make_shared_msg_dir("undoc-shared-msg-held", true);
+    let b_held = build(SAMPLE, &held_dir, &panels(), &mut genome()).unwrap();
+    let held_nudt = fact(&b_held, "pgx", "NUDT15");
+    assert_eq!(held_nudt.len(), 1, "NUDT15 fact must survive");
+    let held_nudt_dump = format!("{held_nudt:?}");
+    assert!(
+        held_nudt_dump.contains("Synthetic NUDT15 azathioprine advice."),
+        "separate NUDT15 advice must survive: {held_nudt_dump}"
+    );
+    assert!(
+        held_nudt_dump.contains("Synthetic clean NUDT15-scoped note."),
+        "clean NUDT15-scoped note must survive: {held_nudt_dump}"
+    );
+    assert!(
+        !held_nudt_dump.contains("Synthetic shared TPMT *1/*3A drug note."),
+        "shared drug note must not leak into NUDT15 fact: {held_nudt_dump}"
+    );
+    std::fs::remove_dir_all(&held_dir).unwrap();
+
+    // 3b. Implication-only withdrawal of the TPMT annotation (via an unconfirmed
+    //     OUTSIDE CYP2D6 dependency present only in `implications`) must still
+    //     block the shared unscoped drug note from reaching the clean NUDT15 fact,
+    //     while NUDT15 advice and NUDT15-scoped notes survive.
+    let impl_dir = folder(
+        "undoc-withdraw-implication-note",
+        &format!(
+            r#""pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+            "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"undocumented_held":true,"genes":[
+              {{"gene":"TPMT","diplotype":"Unknown/Unknown","phenotype":"Indeterminate (PharmCAT undocumented variation)","status":"not called"}},
+              {{"gene":"NUDT15","diplotype":"*1/*3","phenotype":"Intermediate Metabolizer","status":"non-normal"}},
+              {{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"Unconfirmed outside call","status":"not called"}}
+            ]}}}}"#
+        ),
+    );
+    std::fs::write(
+        impl_dir.join(format!("pharmcat/{SAMPLE}.report.json")),
+        r#"{
+          "pharmcatVersion":"3.4.0",
+          "genes":{
+            "TPMT":{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}]},
+            "NUDT15":{"geneSymbol":"NUDT15","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{"label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}]},
+            "CYP2D6":{"geneSymbol":"CYP2D6","callSource":"OUTSIDE","hasUndocumentedVariations":false,"sourceDiplotypes":[{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]}
+          },
+          "drugs":{
+            "CPIC Guideline Annotation":{
+              "thioguanine":{
+                "messages":[
+                  {"ruleName":"shared-note","message":"Synthetic shared TPMT *1/*3A drug note."},
+                  {"ruleName":"nudt15-note","message":"Synthetic clean NUDT15-scoped note.","matches":{"gene":"NUDT15"}}
+                ],
+                "guidelines":[{
+                  "annotations":[
+                    {
+                      "drugRecommendation":"Synthetic TPMT thioguanine advice.",
+                      "classification":"Strong",
+                      "implications":["CYP2D6: Synthetic dependency"],
+                      "genotypes":[{"diplotypes":[{"gene":"TPMT","label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}]}]
+                    },
+                    {
+                      "drugRecommendation":"Synthetic separate NUDT15 advice.",
+                      "classification":"Strong",
+                      "implications":{"NUDT15":"Intermediate Metabolizer"},
+                      "genotypes":[{"diplotypes":[{"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}]}]
+                    }
+                  ]
+                }]
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let b_impl = build(SAMPLE, &impl_dir, &panels(), &mut genome()).unwrap();
+    let impl_nudt = fact(&b_impl, "pgx", "NUDT15");
+    assert_eq!(impl_nudt.len(), 1);
+    let impl_nudt_dump = format!("{:?}", impl_nudt[0]);
+    assert!(
+        impl_nudt_dump.contains("Synthetic separate NUDT15 advice."),
+        "clean NUDT15 advice must survive implication-only withdrawal: {impl_nudt_dump}"
+    );
+    assert!(
+        impl_nudt_dump.contains("Synthetic clean NUDT15-scoped note."),
+        "clean NUDT15-scoped note must survive implication-only withdrawal: {impl_nudt_dump}"
+    );
+    assert!(
+        !impl_nudt_dump.contains("Synthetic shared TPMT *1/*3A drug note."),
+        "shared drug note leaked after implication-only withdrawal: {impl_nudt_dump}"
+    );
+    std::fs::remove_dir_all(&impl_dir).unwrap();
+
+    // 4. Joint drug-level phenotype inference (from top-level `phenotypes` on the
+    //    joint annotation) must run when TPMT is clean and must NOT run once TPMT
+    //    is held for undocumented variations:
+    //    - clean TPMT control infers NUDT15 "Intermediate Metabolizer" (accepts
+    //      saved Intermediate Metabolizer, rejects saved Indeterminate)
+    //    - toggling only TPMT undocumented=true leaves NUDT15 "Indeterminate"
+    //      (accepts freshly held Indeterminate, rejects pre-hold Intermediate Metabolizer)
+    let make_infer_dir = |tag: &str,
+                          tpmt_undoc: bool,
+                          saved_nudt_pheno: &str,
+                          saved_nudt_status: &str| {
+        let tpmt_row = if tpmt_undoc {
+            r#"{"gene":"TPMT","diplotype":"Unknown/Unknown","phenotype":"Indeterminate (PharmCAT undocumented variation)","status":"not called"}"#
+        } else {
+            r#"{"gene":"TPMT","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}"#
+        };
+        let d = folder(
+            tag,
+            &format!(
+                r#""pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+                "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"undocumented_held":{tpmt_undoc},"genes":[
+                  {tpmt_row},
+                  {{"gene":"NUDT15","diplotype":"*1/*3","phenotype":"{saved_nudt_pheno}","status":"{saved_nudt_status}"}}
+                ]}}}}"#
+            ),
+        );
+        std::fs::write(
+            d.join(format!("pharmcat/{SAMPLE}.report.json")),
+            format!(
+                r#"{{
+              "pharmcatVersion":"3.4.0",
+              "genes":{{
+                "TPMT":{{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":{tpmt_undoc},"sourceDiplotypes":[{{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}}]}},
+                "NUDT15":{{"geneSymbol":"NUDT15","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{{"label":"*1/*3","phenotypes":["Indeterminate"]}}]}}
+              }},
+              "drugs":{{
+                "CPIC Guideline Annotation":{{
+                  "azathioprine":{{
+                    "guidelines":[{{
+                      "annotations":[{{
+                        "drugRecommendation":"Synthetic joint azathioprine advice.",
+                        "classification":"Strong",
+                        "phenotypes":{{"TPMT":"Normal Metabolizer","NUDT15":"Intermediate Metabolizer"}},
+                        "implications":{{"TPMT":"Normal Metabolizer","NUDT15":"Intermediate Metabolizer"}},
+                        "genotypes":[{{
+                          "diplotypes":[
+                            {{"gene":"TPMT","label":"*1/*1","phenotypes":["Normal Metabolizer"]}},
+                            {{"gene":"NUDT15","label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}
+                          ]
+                        }}]
+                      }}]
+                    }}]
+                  }}
+                }}
+              }}
+            }}"#
+            ),
+        )
+        .unwrap();
+        d
+    };
+    let clean_inferred = make_infer_dir(
+        "undoc-infer-clean-control",
+        false,
+        "Intermediate Metabolizer",
+        "non-normal",
+    );
+    let b_clean_inferred = build(SAMPLE, &clean_inferred, &panels(), &mut genome()).unwrap();
+    assert_eq!(
+        fact(&b_clean_inferred, "pgx", "NUDT15").len(),
+        1,
+        "clean TPMT control must infer NUDT15 Intermediate Metabolizer from joint annotation: {:?}",
+        b_clean_inferred.warnings
+    );
+    std::fs::remove_dir_all(&clean_inferred).unwrap();
+
+    let clean_indet = make_infer_dir(
+        "undoc-infer-clean-indet",
+        false,
+        "Indeterminate",
+        "unclassified",
+    );
+    let b_clean_indet = build(SAMPLE, &clean_indet, &panels(), &mut genome()).unwrap();
+    assert!(
+        fact(&b_clean_indet, "pgx", "NUDT15").is_empty(),
+        "clean TPMT control must reject saved Indeterminate when joint annotation infers Intermediate Metabolizer"
+    );
+    std::fs::remove_dir_all(&clean_indet).unwrap();
+
+    let fresh_infer = make_infer_dir("undoc-infer-fresh", true, "Indeterminate", "unclassified");
+    let b_fresh = build(SAMPLE, &fresh_infer, &panels(), &mut genome()).unwrap();
+    assert_eq!(
+        fact(&b_fresh, "pgx", "NUDT15").len(),
+        1,
+        "freshly held NUDT15 Indeterminate must not be rejected as mismatch: {:?}",
+        b_fresh.warnings
+    );
+    std::fs::remove_dir_all(&fresh_infer).unwrap();
+
+    let stale_infer = make_infer_dir(
+        "undoc-infer-prehold",
+        true,
+        "Intermediate Metabolizer",
+        "non-normal",
+    );
+    let b_stale = build(SAMPLE, &stale_infer, &panels(), &mut genome()).unwrap();
+    assert!(
+        fact(&b_stale, "pgx", "NUDT15").is_empty(),
+        "saved pre-hold inferred phenotype must be rejected when TPMT is now held"
+    );
+    std::fs::remove_dir_all(&stale_infer).unwrap();
+
+    // 5. CYP2D6 omission warnings must never leak a held saved diplotype when the current
+    //    PharmCAT report flags CYP2D6 undocumented (no consensus, no probable call).
+    let cyp_held = folder(
+        "undoc-cyp2d6-gene-only-omit",
+        &format!(
+            r#""pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+            "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"undocumented_held":false,"genes":[
+              {{"gene":"CYP2D6","diplotype":"*1/*4","phenotype":"Intermediate Metabolizer","status":"non-normal"}}
+            ]}}}}"#
+        ),
+    );
+    std::fs::write(
+        cyp_held.join(format!("pharmcat/{SAMPLE}.report.json")),
+        r#"{"pharmcatVersion":"3.4.0","genes":{
+          "CYP2D6":{"geneSymbol":"CYP2D6","callSource":"MATCHER","hasUndocumentedVariations":true,"sourceDiplotypes":[{"label":"*1/*4","phenotypes":["Intermediate Metabolizer"]}]}
+        }}"#,
+    )
+    .unwrap();
+    let b_cyp = build(SAMPLE, &cyp_held, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b_cyp, "pgx", "CYP2D6").is_empty());
+    assert!(
+        b_cyp.warnings.iter().any(|w| w.contains("CYP2D6")),
+        "expected CYP2D6 omission warning: {:?}",
+        b_cyp.warnings
+    );
+    for w in &b_cyp.warnings {
+        assert!(
+            !w.contains("*1/*4") && !w.contains("Intermediate Metabolizer"),
+            "held CYP2D6 result leaked into warning: {w}"
+        );
+    }
+    std::fs::remove_dir_all(&cyp_held).unwrap();
 }

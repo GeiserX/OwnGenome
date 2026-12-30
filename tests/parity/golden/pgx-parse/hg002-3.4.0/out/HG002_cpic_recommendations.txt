@@ -1,7 +1,7 @@
 Pharmacogenomic Drug Recommendations
 =====================================
 Sample: HG002
-Date: 2026-11-25
+Date: 2026-12-30
 Source: PharmCAT 3.4.0 report (report-3.4.0.json)
 
 Gene Results:
@@ -42,7 +42,7 @@ Genes With More Than One Possible Result:
   CYP2B6 -- 4 possible diplotypes, 3 different phenotypes (Normal Metabolizer, Intermediate Metabolizer, Indeterminate).
   CYP2C19 -- 528 possible diplotypes, 9 different phenotypes (Normal Metabolizer, Intermediate Metabolizer, Likely Intermediate Metabolizer, Indeterminate, Rapid Metabolizer, ...).
   The data cannot tell them apart (often positions missing from the VCF), so no
-  drug guidance is given for them here. See the PharmCAT HTML report.
+  drug guidance is given for them here. Confirm with clinical testing.
 
 Uncallable Genes:
 ------------------------------------------------------------------------

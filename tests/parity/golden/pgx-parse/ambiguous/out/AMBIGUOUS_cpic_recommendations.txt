@@ -1,7 +1,7 @@
 Pharmacogenomic Drug Recommendations
 =====================================
 Sample: AMBIGUOUS
-Date: 2026-11-25
+Date: 2026-12-30
 Source: PharmCAT  report (ambiguous.json)
 
 Gene Results:
@@ -19,7 +19,7 @@ Genes With More Than One Possible Result:
 
   CYP2C19 -- 2 possible diplotypes, 2 different phenotypes (Normal Metabolizer, Intermediate Metabolizer).
   The data cannot tell them apart (often positions missing from the VCF), so no
-  drug guidance is given for them here. See the PharmCAT HTML report.
+  drug guidance is given for them here. Confirm with clinical testing.
 
 Uncallable Genes:
 ------------------------------------------------------------------------

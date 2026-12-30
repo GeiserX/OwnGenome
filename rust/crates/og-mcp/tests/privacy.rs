@@ -1404,7 +1404,7 @@ fn an_unclear_mt_rnr1_result_is_shown_as_the_called_one_is_also_for_a_child() {
         let mut v = summary(&[], &[]);
         v["sections"]["cpic"] = json!({
             "title": "CPIC Drug-Gene Recommendations", "step": "27", "state": "ok",
-            "data": {"genes": [{"gene": "MT-RNR1", "diplotype": diplotype,
+            "data": {"undocumented_checked": true, "genes": [{"gene": "MT-RNR1", "diplotype": diplotype,
                 "phenotype": phenotype, "status": status}], "warnings": [], "parse_failed": false}
         });
         v

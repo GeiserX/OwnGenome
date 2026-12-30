@@ -2680,9 +2680,10 @@ fn both_reports_name_each_academic_score_left_out() {
 fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_output() {
     let d = Sample::new("report-filtered", "S");
     put_acmg_secondary_findings(&d);
-    d.put(
-        CPIC,
+    put_cpic_verified(
+        &d,
         "Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\tMalignant Hyperthermia Susceptibility\tnon-normal\n",
+        None,
     );
     let summary_path = d.path("summary.json").display().to_string();
     let report_path = d.path("S_report.html").display().to_string();

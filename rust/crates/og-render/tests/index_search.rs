@@ -83,6 +83,16 @@ fn gzip(path: &Path) {
 fn sample(work: &Dir, form: &str) -> String {
     let d = work.0.join(form).join("SYNTH");
     copy_tree(&repo().join("tests/fixtures/results_index/SYNTH"), &d);
+    let report = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+    let phen = std::fs::read(d.join("cpic/SYNTH_phenotypes.tsv")).unwrap();
+    let rec = b"Synthetic CPIC recommendations.\n";
+    let proof =
+        og_summary::pgx_holds::format_cpic_proof(report.as_bytes(), &phen, rec, None, false);
+    std::fs::create_dir_all(d.join("pharmcat")).unwrap();
+    std::fs::write(d.join("pharmcat/SYNTH.report.json"), report).unwrap();
+    std::fs::write(d.join("cpic/SYNTH_phenotypes.tsv"), &phen).unwrap();
+    std::fs::write(d.join("cpic/SYNTH_cpic_recommendations.txt"), rec).unwrap();
+    std::fs::write(d.join("cpic/SYNTH_cpic.proof"), proof).unwrap();
     gzip(&d.join("clinical/SYNTH_clinical.vcf"));
     gzip(&d.join("slivar/SYNTH_prioritized.vcf"));
     if form == "vcf" {

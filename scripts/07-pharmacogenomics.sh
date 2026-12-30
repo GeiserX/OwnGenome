@@ -26,7 +26,7 @@ echo "Outputs: ${OUTPUT_DIR}/${SAMPLE}.report.html and ${OUTPUT_DIR}/${SAMPLE}.r
 # reports leave a report out when the VCF beside it is another one (og pgx origin).
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.pharmcat_run.tsv"
 withdraw_results "${OUTPUT_DIR}/${SAMPLE}.report.json" "${OUTPUT_DIR}/${SAMPLE}.report.html" "$RUN_FILE" \
-  "${OUTPUT_DIR}/${SAMPLE}.match.json" "${OUTPUT_DIR}/${SAMPLE}.phenotype.json" "${OUTPUT_DIR}/${SAMPLE}.missing_pgx_var.vcf"
+  "${OUTPUT_DIR}/${SAMPLE}.report.pair.tsv" "${OUTPUT_DIR}/${SAMPLE}.match.json" "${OUTPUT_DIR}/${SAMPLE}.phenotype.json" "${OUTPUT_DIR}/${SAMPLE}.missing_pgx_var.vcf"
 
 # Validate inputs (PharmCAT requires both VCF and its tabix index)
 for f in "$VCF" "${VCF}.tbi" "$REF"; do
@@ -191,9 +191,26 @@ run_in \
 rm -f "${OUTPUT_DIR}/${SAMPLE}.pharmcat_input.vcf" "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz" \
   "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz.tbi" "$MERGED"
 
+PAIR_FILE="${OUTPUT_DIR}/${SAMPLE}.report.pair.tsv"
 if [ -s "${OUTPUT_DIR}/${SAMPLE}.report.json" ]; then
   REPORT_ROW=$(calls_row report "${OUTPUT_DIR}/${SAMPLE}.report.json")
   printf '%s\n' "$MADE_FROM" "$REPORT_ROW" > "${RUN_FILE}.part" && mv -f "${RUN_FILE}.part" "$RUN_FILE"
+  if [ -s "${OUTPUT_DIR}/${SAMPLE}.report.html" ]; then
+    JSON_SZ=$(wc -c < "${OUTPUT_DIR}/${SAMPLE}.report.json" | tr -d ' ')
+    HTML_SZ=$(wc -c < "${OUTPUT_DIR}/${SAMPLE}.report.html" | tr -d ' ')
+    if command -v sha256sum >/dev/null 2>&1; then
+      JSON_SHA=$(sha256sum "${OUTPUT_DIR}/${SAMPLE}.report.json" | awk '{print $1}')
+      HTML_SHA=$(sha256sum "${OUTPUT_DIR}/${SAMPLE}.report.html" | awk '{print $1}')
+    else
+      JSON_SHA=$(shasum -a 256 "${OUTPUT_DIR}/${SAMPLE}.report.json" | awk '{print $1}')
+      HTML_SHA=$(shasum -a 256 "${OUTPUT_DIR}/${SAMPLE}.report.html" | awk '{print $1}')
+    fi
+    printf 'version\tpharmcat-pair-v1\njson\t%s\t%s\nhtml\t%s\t%s\n'       "$JSON_SZ" "$JSON_SHA" "$HTML_SZ" "$HTML_SHA" > "${PAIR_FILE}.part"       && mv -f "${PAIR_FILE}.part" "$PAIR_FILE"
+  else
+    rm -f "$PAIR_FILE"
+  fi
+else
+  rm -f "$PAIR_FILE"
 fi
 
 echo "=== PharmCAT complete ==="

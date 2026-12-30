@@ -161,12 +161,45 @@ pub fn put_bash(d: &Sample) {
         "hla_t1k/S_hla_genotype.tsv",
         "HLA-A\t2\tA*01:01:01\t30\t60\tA*02:01:01\t20\t55\t\n",
     );
-    d.put(CPIC, "Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*1/*4\tIntermediate Metabolizer\tnon-normal\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\nVKORC1\trs9923231 reference (C)/rs9923231 reference (C)\t-1639 GG\tunclassified\n");
+    put_cpic_verified(
+        d,
+        "Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*1/*4\tIntermediate Metabolizer\tnon-normal\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\nVKORC1\trs9923231 reference (C)/rs9923231 reference (C)\t-1639 GG\tunclassified\n",
+        None,
+    );
     d.put(
         PYP,
         "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\nCYP2D6\t*4/*1\tIM\t.\tbam\n",
     );
     put_cyrius(d, "*1/*4", "PASS");
+}
+
+pub fn put_cpic_verified(d: &Sample, phen_tsv: &str, epoch: Option<u64>) {
+    let report = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+    let rec = "Synthetic CPIC recommendations.\n";
+    let proof = og_summary::pgx_holds::format_cpic_proof(
+        report.as_bytes(),
+        phen_tsv.as_bytes(),
+        rec.as_bytes(),
+        None,
+        false,
+    );
+    let report_rel = format!("pharmcat/{}.report.json", d.id);
+    let rec_rel = format!("cpic/{}_cpic_recommendations.txt", d.id);
+    let proof_rel = format!("cpic/{}_cpic.proof", d.id);
+    d.put(&report_rel, report);
+    d.put(CPIC, phen_tsv);
+    d.put(&rec_rel, rec);
+    d.put(&proof_rel, proof);
+    if let Some(ep) = epoch {
+        for rel in [
+            report_rel.as_str(),
+            CPIC,
+            rec_rel.as_str(),
+            proof_rel.as_str(),
+        ] {
+            d.date(rel, ep);
+        }
+    }
 }
 
 pub fn put_cyrius(d: &Sample, diplotype: &str, filter: &str) {
@@ -628,15 +661,10 @@ pub fn put_extra_repeats(d: &Sample, input: ExtraRepeats<'_>) {
         d.put(STR_CATALOG, r#"[{"LocusId":"CFTR","NoThresholds":"the CFTR tract"},{"LocusId":"UGT1A1","NoThresholds":"the UGT1A1 repeat"}]"#);
     }
     if let Some(call) = input.pharmcat {
-        d.put(
-            CPIC,
-            format!(
-                "Gene\tDiplotype\tPhenotype\tStatus\nUGT1A1\t{call}\tsome function\tnon-normal\n"
-            ),
+        let phen = format!(
+            "Gene\tDiplotype\tPhenotype\tStatus\nUGT1A1\t{call}\tsome function\tnon-normal\n"
         );
-        if let Some(epoch) = input.side_epoch {
-            d.date(CPIC, epoch);
-        }
+        put_cpic_verified(d, &phen, input.side_epoch);
     }
     if let Some(call) = input.r117h {
         d.put(TRAITS, format!("rsid\tgene\tchrom\tpos\ttrait\tgenotype\tstatus\treading\tancestry\tnote\tpmids\nrs78655421\tCFTR\tchr7\t117530975\tCFTR R117H\t{call}\tcalled\tr\tno\tn\t32404922\n"));

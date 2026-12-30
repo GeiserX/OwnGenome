@@ -47,7 +47,7 @@ process CPIC_LOOKUP {
     label 'process_single'
 
     publishDir { "${params.outdir}/${meta.id}/cpic" }, mode: params.publish_dir_mode, overwrite: true,
-        pattern: "*_{cpic_recommendations.txt,phenotypes.tsv}"
+        pattern: "*_{cpic_recommendations.txt,phenotypes.tsv,cpic.proof}"
     publishDir { "${params.outdir}/${meta.id}/pypgx" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*_pharmcat_comparison.tsv"
 
@@ -68,6 +68,7 @@ process CPIC_LOOKUP {
     output:
     tuple val(meta), path("${meta.id}_cpic_recommendations.txt"), emit: recommendations
     tuple val(meta), path("${meta.id}_phenotypes.tsv"),           emit: phenotypes
+    tuple val(meta), path("${meta.id}_cpic.proof"),               emit: proof, optional: true
     tuple val(meta), path("${meta.id}_pharmcat_comparison.tsv"),  emit: comparison, optional: true
     path "versions.yml",                                          emit: versions
 

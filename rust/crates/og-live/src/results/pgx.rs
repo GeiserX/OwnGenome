@@ -8,12 +8,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     match id {
         "pharmcat" => {
             let d = summary.section("pharmcat").data;
+            let html_ok = og_summary::pgx_holds::pharmcat_html_allowed(summary.root())
+                && truthy(val(d, "html_report"));
             out.fact("PharmCAT report", "Ran");
             out.fact("PharmCAT version", text_or(val(d, "version"), "unknown"));
             out.fact(
                 "Its own HTML report",
-                if truthy(val(d, "html_report")) {
+                if html_ok {
                     "beside it"
+                } else if truthy(val(d, "html_report")) {
+                    "withheld"
                 } else {
                     "not written"
                 },
@@ -22,13 +26,20 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 out.lines.push(cell(origin));
                 out.attention = true;
             }
-            out.links = vec!["pharmcat"];
+            if html_ok {
+                out.links = vec!["pharmcat"];
+            }
         }
         "cpic" => {
             let d = summary.section("cpic").data;
             if truthy(val(d, "parse_failed")) {
                 out.lines.push(
-                    "The PharmCAT report could not be parsed: see the CPIC report.".to_owned(),
+                    if og_summary::pgx_holds::cpic_undocumented_checked(summary.root()) {
+                        "The PharmCAT report could not be parsed: see the CPIC report."
+                    } else {
+                        "The PharmCAT report could not be parsed."
+                    }
+                    .to_owned(),
                 );
                 out.attention = true;
             } else {
@@ -253,12 +264,22 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                     "PharmCAT could not choose between {n} possible {name} diplotypes with different phenotypes ({list}). No drug guidance is given for {name}; a clinical test can settle it."
                 )
             } else if DPWG_ONLY.contains(&name.as_str()) {
+                if og_summary::pgx_holds::pharmcat_html_allowed(summary.root()) {
+                    format!(
+                        "{name} {diplotype} reads as \"{phenotype}\", a phenotype from DPWG via PharmCAT: CPIC defines none for {name}. The step 27 drug report lists the drugs DPWG names for it, without DPWG's recommendations; those are in PharmCAT's HTML report (step 7). Tell whoever prescribes."
+                    )
+                } else {
+                    format!(
+                        "{name} {diplotype} reads as \"{phenotype}\", a phenotype from DPWG via PharmCAT: CPIC defines none for {name}. Confirm with clinical testing before relying on this call; tell whoever prescribes."
+                    )
+                }
+            } else if og_summary::pgx_holds::cpic_undocumented_checked(summary.root()) {
                 format!(
-                    "{name} {diplotype} reads as \"{phenotype}\", a phenotype from DPWG via PharmCAT: CPIC defines none for {name}. The step 27 drug report lists the drugs DPWG names for it, without DPWG's recommendations; those are in PharmCAT's HTML report (step 7). Tell whoever prescribes."
+                    "{name} {diplotype} reads as \"{phenotype}\" in PharmCAT's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
                 )
             } else {
                 format!(
-                    "{name} {diplotype} reads as \"{phenotype}\" in PharmCAT's words. The drugs it bears on are in the CPIC report; tell whoever prescribes."
+                    "{name} {diplotype} reads as \"{phenotype}\" in PharmCAT's words. Confirm with a clinical pharmacogenomics test and tell whoever prescribes."
                 )
             };
             // A G6PD Variable result (a woman with one deficient allele) does
@@ -307,7 +328,7 @@ mod tests {
     #[test]
     fn a_phenotype_names_its_source_and_cyp3a4_names_dpwg() {
         let summary = Summary::parse(
-            r#"{"sections":{"cpic":{"state":"ok","data":{"warnings":[],"genes":[
+            r#"{"sections":{"pharmcat":{"state":"ok","data":{"undocumented_checked":true,"undocumented_held":false,"html_report":true,"html_report_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}},"cpic":{"state":"ok","data":{"undocumented_checked":true,"undocumented_held":false,"warnings":[],"genes":[
             {"gene":"CYP2C19","diplotype":"*1/*2","status":"non-normal","phenotype":"Intermediate Metabolizer"},
             {"gene":"CYP3A4","diplotype":"*1/*22","status":"non-normal","phenotype":"Intermediate Metabolizer"}]}}}}"#,
         )
@@ -344,7 +365,7 @@ mod tests {
 
     fn cpic_finding(gene: &str, diplotype: &str, phenotype: &str) -> Finding {
         let summary = Summary::parse(&format!(
-            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"genes":[{{"gene":"{gene}","diplotype":"{diplotype}","status":"non-normal","phenotype":"{phenotype}"}}]}}}}}}}}"#
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"undocumented_checked":true,"genes":[{{"gene":"{gene}","diplotype":"{diplotype}","status":"non-normal","phenotype":"{phenotype}"}}]}}}}}}}}"#
         ))
         .expect("summary");
         let mut found = Vec::new();
@@ -387,7 +408,7 @@ mod tests {
     #[test]
     fn an_incomplete_gene_is_a_finding_beside_a_non_normal_one() {
         let summary = Summary::parse(
-            r#"{"sections":{"cpic":{"state":"ok","data":{"incomplete":1,"warnings":[],
+            r#"{"sections":{"cpic":{"state":"ok","data":{"undocumented_checked":true,"incomplete":1,"warnings":[],
             "genes":[{"gene":"CYP3A5","diplotype":"*3/*3","status":"non-normal",
             "phenotype":"Poor Metabolizer"},
             {"gene":"CYP2C19","diplotype":"*1/*1","status":"incomplete",
@@ -429,7 +450,7 @@ mod tests {
     fn a_gene_the_two_callers_disagree_on_is_flagged_on_the_cpic_result() {
         let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer). PharmCAT's guidance for clopidogrel is not confirmed by pypgx: confirm CYP2C19 with a clinical test before acting on it.";
         let summary = Summary::parse(&format!(
-            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"warnings":["{warning}"],
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"undocumented_checked":true,"warnings":["{warning}"],
             "genes":[{{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}},
                      {{"gene":"CYP2C9","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}}]}}}},
             "pypgx":{{"state":"ok","data":{{"comparison":{{"conflicts":1,
@@ -455,7 +476,7 @@ mod tests {
         );
         // Without the warning, a normal call stays without a finding.
         let calm = Summary::parse(
-            r#"{"sections":{"cpic":{"state":"ok","data":{"warnings":[],
+            r#"{"sections":{"cpic":{"state":"ok","data":{"undocumented_checked":true,"warnings":[],
             "genes":[{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}]}}}}"#,
         )
         .expect("summary");
@@ -472,7 +493,7 @@ mod tests {
     fn a_disagreement_of_an_earlier_comparison_stays_a_finding() {
         let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer).";
         let summary = Summary::parse(&format!(
-            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"warnings":["{warning}"],
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"undocumented_checked":true,"warnings":["{warning}"],
             "genes":[{{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}}]}}}},
             "pypgx":{{"state":"ok","data":{{"genes_called":1}}}}}}}}"#
         ))
@@ -500,7 +521,7 @@ mod tests {
     #[test]
     fn an_ambiguous_gene_promises_no_drug_guidance() {
         let summary = Summary::parse(
-            r#"{"sections":{"cpic":{"state":"ok","data":{"ambiguous":1,"warnings":[],
+            r#"{"sections":{"cpic":{"state":"ok","data":{"undocumented_checked":true,"ambiguous":1,"warnings":[],
             "genes":[{"gene":"CYP2C19","diplotype":"*1/*2 (1 of 2 possible)","status":"ambiguous",
             "phenotype":"ambiguous: one of Normal Metabolizer, Intermediate Metabolizer"}]}}}}"#,
         )
@@ -523,7 +544,7 @@ mod tests {
     fn a_phenoconversion_warning_keeps_its_own_inhibitor_qualification() {
         let warning = "CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Poor Metabolizer (phenoconverted by paroxetine), activity score adjusted to 0. Not for paroxetine itself: CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition, so read its guidance with the genotype phenotype.";
         let summary = Summary::parse(&format!(
-            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"warnings":["{warning}"],
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"undocumented_checked":true,"warnings":["{warning}"],
             "genes":[{{"gene":"CYP2D6","diplotype":"*1/*2","status":"normal",
             "phenotype":"Normal Metabolizer"}}]}}}}}}}}"#
         ))
@@ -538,7 +559,7 @@ mod tests {
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
         let summary = Summary::parse(
-            r#"{"sections":{"cpic":{"state":"ok","data":{"incomplete":1,"warnings":[],
+            r#"{"sections":{"cpic":{"state":"ok","data":{"undocumented_checked":true,"incomplete":1,"warnings":[],
             "genes":[{"gene":"CYP2C19","diplotype":"*1/*1","status":"incomplete",
             "phenotype":"Normal Metabolizer [incomplete: positions not read: rs4244285]"}]}}}}"#,
         )
@@ -574,7 +595,7 @@ mod tests {
         }) {
             let summary = Summary::parse(&format!(
                 r#"{{"sections":{{"pharmcat":{{"state":"ok","data":{{"version":"3.4.0"{origin}}}}},
-                "cpic":{{"state":"ok","data":{{"genes":[{{"gene":"CYP2C19","diplotype":"*1/*2",
+                "cpic":{{"state":"ok","data":{{"undocumented_checked":true,"genes":[{{"gene":"CYP2C19","diplotype":"*1/*2",
                 "status":"{status}","phenotype":"Intermediate Metabolizer"}}]}}}}}}}}"#
             ))
             .expect("summary");
@@ -599,7 +620,7 @@ mod tests {
         let derived = "-1639 GA [derived from the called rs9923231 genotype; \
                        PharmCAT 3.3 and later assign VKORC1 no phenotype]";
         let summary = Summary::parse(&format!(
-            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"non_normal":1,"warnings":[],
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"undocumented_checked":true,"non_normal":1,"warnings":[],
             "genes":[{{"gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 variant (T)",
             "status":"non-normal","phenotype":"{derived}"}}]}}}}}}}}"#
         ))
@@ -621,5 +642,32 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, format!("VKORC1: {derived}"));
         assert!(found[0].text.contains(derived), "{}", found[0].text);
+    }
+
+    #[test]
+    fn unverified_pgx_summary_withholds_pharmcat_html_link_and_holds_calls() {
+        let summary = Summary::parse(
+            r#"{"sections":{
+                "pharmcat":{"state":"ok","data":{"version":"3.4.0","html_report":true}},
+                "cpic":{"state":"ok","data":{"warnings":[],"genes":[
+                    {"gene":"CYP3A4","diplotype":"*1/*22","status":"non-normal","phenotype":"Intermediate Metabolizer"}
+                ]}}
+            }}"#,
+        )
+        .expect("summary");
+        let pc = card("pharmcat", &summary).expect("PharmCAT card");
+        assert!(
+            pc.links.is_empty(),
+            "unverified pharmcat link must be withheld"
+        );
+        assert!(
+            pc.facts
+                .contains(&strings(["Its own HTML report", "withheld"])),
+            "{:?}",
+            pc.facts
+        );
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert!(found.is_empty(), "unverified CYP3A4 must be held");
     }
 }
