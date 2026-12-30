@@ -3,6 +3,16 @@
 ## What This Does
 Aligns raw sequencing reads against the GRCh38 human reference genome and marks duplicate reads. Produces a sorted, duplicate-marked, indexed BAM file, and checks that the BAM holds every read that went in.
 
+## Recovered reads
+
+[Standalone step 03](realignment.md#recover-paired-reads-in-standalone-step-03) uses minimap2 by default. Set `REALIGN_ALIGNER=bwamem2` to use BWA-MEM2. Step 03 builds a private index if it cannot verify the existing index against the reference and aligner settings.
+
+Recovery keeps unmapped mates and reads that the previous aligner marked as duplicates. It excludes secondary and supplementary records and pairs where both reads failed quality control. One failed mate, a missing end or a repeated primary end stops recovery.
+
+Step 03 skips trimming unless you set `REALIGN_TRIM=true`. In that case, leave `SKIP_TRIM` unset. The paired FASTQ counts must agree with the fastp report and the final primary counts, even with `READ_COUNT_CHECK=warn`.
+
+Each read group keeps its library, platform and platform unit. The BAM uses the sample name you supplied and numbered group IDs. The `ZL:Z` tag identifies the library for duplicate marking across lanes. Groups without a library name share one library.
+
 ## Why
 Alignment maps each 150bp sequencing read to its position in the human genome. Required for all downstream variant calling.
 
