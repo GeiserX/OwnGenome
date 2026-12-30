@@ -191,6 +191,59 @@ for case in two-files two-rows half-row cut-heading no-columns; do
   if ! is_table old1_x old1_x y || ! is_table y y old1_x; then fail "${case}: step 39 moved a copy"; fi
   rm -f "${G}"/fam/couple_old1_x_y.*
 done
+# Every entry that step 39 would move counts, a link that leads nowhere too, and so
+# does a table without a row when no report says whose it is. The check of this family
+# has passed for two others, so og holds back the couple that has left it, and it does
+# so after the refusal too.
+F="${G}/fam"; B="${F}/couple_old1_x_y"
+printf 'sample\tsex\tfather\tmother\tpartner\tsequenced\trun\nold1\tunknown\t\t\tx_y\tyes\tr\nx_y\tunknown\t\t\told1\tyes\tr\n' > "${F}/members.tsv"
+mark=$(sha256sum "${F}/members.tsv" | cut -d ' ' -f 1)
+printf 'sample_a\tsample_b\tverdict\trun\nold1\tx_y\tok\t%s\n' "$mark" > "${F}/relationships.tsv"
+printf 'sample\tverdict\trun\nold1\tok\t%s\nx_y\tok\t%s\n' "$mark" "$mark" > "${F}/sex_check.tsv"
+printf '{"sample": "old1_x", "generated_utc": "2026-01-01 00:00 UTC", "run": {"started_utc": ""}, "not_assessed": [], "manifest": [], "sections": {"couple": {"title": "Couple", "step": "39", "state": "ok", "source": "s", "data": {"partner": "y"}}}}\n' > "${CASE_WORK}/saved.json"
+has_left() { # the couple of old1_x and y is held back because it left the family
+  "${REPO_ROOT}/bin/og" report render --summary "${CASE_WORK}/saved.json" --sample-dir "${G}/old1_x" --json "${CASE_WORK}/asked.json" -o "${CASE_WORK}/asked.txt" > /dev/null || fail "og cannot read the saved summary"
+  grep -q 'does not include both people of this couple' "${CASE_WORK}/asked.json"
+}
+if has_left; then fail "the couple is held back without a file of theirs"; fi
+entries() { (cd "$F" && for f in couple_*; do if [ -L "$f" ]; then echo "$f -> $(readlink "$f")"; else sha256sum "$f"; fi; done); }
+for case in broken-heading broken-table lone-heading lone-table rowless-alone; do
+  copy old1_x old1_x y; copy y y old1_x
+  case $case in
+    broken-heading) couple_of old1 x_y > "${B}.tsv"; ln -s ../work/none.md "${B}.md" ;;
+    broken-table) left old1 x_y; ln -s ../work/none.tsv "${B}.tsv" ;;
+    lone-heading) ln -s ../work/none.md "${B}.md" ;;
+    lone-table) ln -s "${CASE_WORK}/none.tsv" "${B}.tsv" ;;
+    # old1 has a table without a row too, of a couple in another family: the same bytes.
+    rowless-alone) copy old1; couple_of > "${B}.tsv" ;;
+  esac
+  entries > "${CASE_WORK}/entries"
+  has_left || fail "${case}: og does not hold back the couple that has left"
+  run_expect 1 "couple-of-${case}" "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+  output_has "couple-of-${case}" 'cannot tell whose couple screen couple_old1_x_y is, so it moved nothing'
+  [ "$(entries)" = "$(cat "${CASE_WORK}/entries")" ] || fail "${case}: step 39 moved an entry of the family's folder"
+  if ! is_table old1_x old1_x y || ! is_table y y old1_x; then fail "${case}: step 39 moved a copy"; fi
+  [ "$case" != rowless-alone ] || is_table old1 || fail "${case}: step 39 moved the table of a couple in another family"
+  has_left || fail "${case}: the couple that has left is open after the refusal"
+  rm -f "${B}".*
+done
+rm -f "${F}/members.tsv" "${F}/relationships.tsv" "${F}/sex_check.tsv" "${G}/old1/couple/old1_couple_carrier.tsv"
+# Links that lead to a file are read as that file.
+mkdir -p "${CASE_WORK}/published"; cp "${CASE_WORK}/two.md" "${CASE_WORK}/published/r.md"; couple_of old1_x y > "${CASE_WORK}/published/t.tsv"
+ln -s "${CASE_WORK}/published/r.md" "${B}.md"; ln -s "${CASE_WORK}/published/t.tsv" "${B}.tsv"
+run_expect 0 couple-of-links "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+gone "step 39 with links to both files" "${B}.tsv" "${B}.md" "${G}/old1_x/couple/old1_x_couple_carrier.tsv" "${G}/y/couple/y_couple_carrier.tsv"
+# A name that reads in one way says whose it is, also when the link leads nowhere.
+ln -s ../work/none.md "${F}/couple_old1_old2.md"; copy old1 old1 old2; copy old2 old2 old1
+run_expect 0 couple-of-one-broken-link "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+[ ! -L "${F}/couple_old1_old2.md" ] || fail "step 39 left the link that leads nowhere"
+gone "step 39 with a link that leads nowhere" "${G}/old1/couple/old1_couple_carrier.tsv" "${G}/old2/couple/old2_couple_carrier.tsv"
+# A copy that leads nowhere can be anyone's: nothing goes.
+left old1 old2; ln -s ../../work/none.tsv "${G}/old1/couple/old1_couple_carrier.tsv"
+run_expect 1 couple-of-a-broken-copy "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+output_has couple-of-a-broken-copy 'cannot tell whose couple screen .*old1_couple_carrier.tsv is, so it moved nothing'
+if [ ! -L "${G}/old1/couple/old1_couple_carrier.tsv" ] || [ ! -f "${F}/couple_old1_old2.md" ]; then fail "step 39 moved a file beside a copy that leads nowhere"; fi
+rm "${G}/old1/couple/old1_couple_carrier.tsv" "${F}/couple_old1_old2.md"
 # Both files of one couple.
 cp "${CASE_WORK}/two.md" "${G}/fam/couple_old1_x_y.md"; couple_of old1_x y > "${G}/fam/couple_old1_x_y.tsv"
 run_expect 0 couple-of-one-pair "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
