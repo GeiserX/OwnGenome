@@ -266,6 +266,152 @@ fn process_status(bytes: &[u8]) -> Option<IndexMap<String, ProcessCounts>> {
     Some(out)
 }
 
+/// Compare every route with the tasks that actually ended. The process table
+/// has aggregate counts, so checking only that a producer ran loses samples.
+pub(crate) fn alignment_complete(
+    receipt: &str,
+    input: &str,
+    counts: &IndexMap<String, ProcessCounts>,
+) -> bool {
+    let Some((header, rows)) = receipt.strip_suffix('\n').and_then(|r| r.split_once('\n')) else {
+        return false;
+    };
+    if header != "run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups" {
+        return false;
+    }
+    let mut sources = IndexMap::new();
+    for row in input.lines().skip(1) {
+        let fields = row.split('\t').collect::<Vec<_>>();
+        let [id, kind, _] = fields[..] else {
+            return false;
+        };
+        if kind != "vcf" && sources.insert(id, kind).is_some() {
+            return false;
+        }
+    }
+    let mut run = None;
+    let mut want = IndexMap::new();
+    let mut add = |name, n: i128| *want.entry(name).or_insert(0_i128) += n;
+    let digest = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    for row in rows.lines() {
+        let f = row.split('\t').collect::<Vec<_>>();
+        let [stamp, id, route, key, generation, bam, bai, bh, ih, groups] = f[..] else {
+            return false;
+        };
+        let Some(source) = sources.shift_remove(id) else {
+            return false;
+        };
+        if stamp.is_empty() || run.replace(stamp).is_some_and(|r| r != stamp) {
+            return false;
+        }
+        if source != "fastq" {
+            add("ALIGNMENT_PRECHECK", 1);
+        }
+        match (source, route) {
+            ("fastq", "fastq") => add("ALIGN_MINIMAP2", 1),
+            ("bam", "bam") => (),
+            ("bam", "private") => add("PRIVATE_BAI", 1),
+            ("cram", "cram") => add("CRAM_TO_BAM", 1),
+            ("bam" | "cram", "hit" | "miss") => {
+                if !digest(key)
+                    || !digest(bh)
+                    || !digest(ih)
+                    || !generation.strip_prefix("g.").is_some_and(|s| {
+                        s.len() == 8 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                    || bam != format!("aligned/realigned/{key}/{generation}/{id}_sorted.bam")
+                    || bai != format!("{bam}.bai")
+                {
+                    return false;
+                }
+                add("VERIFY_REALIGN", 1);
+                if route == "miss" {
+                    let Ok(n) = groups.parse::<u32>() else {
+                        return false;
+                    };
+                    if n == 0 {
+                        return false;
+                    }
+                    add("RECOVER_READS", 1);
+                    add("REALIGN_RG", i128::from(n));
+                    add("FINALIZE_REALIGN", 1);
+                    add("PUBLISH_REALIGN", 1);
+                }
+            }
+            _ => return false,
+        }
+    }
+    sources.is_empty()
+        && [
+            "ALIGNMENT_PRECHECK",
+            "ALIGN_MINIMAP2",
+            "PRIVATE_BAI",
+            "CRAM_TO_BAM",
+            "VERIFY_REALIGN",
+            "RECOVER_READS",
+            "REALIGN_RG",
+            "FINALIZE_REALIGN",
+            "PUBLISH_REALIGN",
+        ]
+        .iter()
+        .all(|&p| {
+            counts.get(p).map_or(0, |c| c.succeeded + c.cached)
+                == want.get(p).copied().unwrap_or_default()
+        })
+}
+
+#[test]
+fn mixed_routes_need_every_shard_and_publication() {
+    let header = "run\tsample\troute\tkey\tgeneration\tbam\tbai\tbam_sha256\tbai_sha256\tgroups\n";
+    let input = "sample\tinput\tgvcf\nA\tbam\tyes\nB\tcram\tyes\nC\tfastq\tyes\n";
+    let key = "a".repeat(64);
+    let row = |id, route, n| {
+        let bam = format!("aligned/realigned/{key}/g.12345678/{id}_sorted.bam");
+        format!("run\t{id}\t{route}\t{key}\tg.12345678\t{bam}\t{bam}.bai\t{key}\t{key}\t{n}\n")
+    };
+    let receipt = format!(
+        "{header}{}{}run\tC\tfastq\t-\t-\t-\t-\t-\t-\t0\n",
+        row("A", "miss", 2),
+        row("B", "hit", 0)
+    );
+    let counts: IndexMap<_, _> = [
+        ("ALIGNMENT_PRECHECK", 2),
+        ("ALIGN_MINIMAP2", 1),
+        ("RECOVER_READS", 1),
+        ("REALIGN_RG", 2),
+        ("FINALIZE_REALIGN", 1),
+        ("VERIFY_REALIGN", 2),
+        ("PUBLISH_REALIGN", 1),
+    ]
+    .into_iter()
+    .map(|(p, cached)| {
+        (
+            p.to_owned(),
+            ProcessCounts {
+                cached,
+                ..Default::default()
+            },
+        )
+    })
+    .collect();
+    assert!(alignment_complete(&receipt, input, &counts));
+    for p in [
+        "ALIGN_MINIMAP2",
+        "REALIGN_RG",
+        "VERIFY_REALIGN",
+        "PUBLISH_REALIGN",
+    ] {
+        let mut cut = counts.clone();
+        cut[p].cached -= 1;
+        assert!(!alignment_complete(&receipt, input, &cut));
+    }
+    assert!(!alignment_complete(
+        &receipt.replace("hit", "pending"),
+        input,
+        &counts
+    ));
+}
+
 /// What no sample of a run had, so that a step which reads it had no task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NoSampleHad {

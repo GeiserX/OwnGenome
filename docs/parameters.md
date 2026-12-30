@@ -10,7 +10,7 @@ Define where the pipeline should find input data and save output data.
 
 | Parameter | Default | What it does |
 |---|---|---|
-| `--input` | none | Path to comma-separated samplesheet: sample, then fastq_1,fastq_2 (aligned and called), or bam,bam_index (called), or vcf,vcf_index (a VCF with one sample) with an optional bam,bam_index; sex (male or female) is required on every row that is called and when expansion_hunter is enabled. A row can also give cram,crai instead of the BAM, and gvcf,gvcf_index beside the VCF; every column: [Samplesheet Format](nextflow.md#samplesheet-format). |
+| `--input` | none | [Samplesheet Format](nextflow.md#samplesheet-format) lists the CSV columns. Give each sample paired FASTQs, a BAM or CRAM, or a single-sample VCF with its index. A VCF can include an alignment and a gVCF with its index. Alignment indexes are optional. Give the sex for calling and for ExpansionHunter. |
 | `--outdir` | `./results` | The output directory where results will be saved. |
 | `--allow_unfiltered` | `false` | Treat FILTER `.` as PASS in a working copy of a VCF with no PASS records. Unfiltered `chip-to-vcf.sh` exports get an automatic PASS copy for clinical filter and slivar. Nextflow PGx on these exports requires this option. |
 | `--publish_dir_mode` | `copy` | Method used to save pipeline results to output directory. One of: `symlink`, `rellink`, `link`, `copy`, `copyNoFollow`, `move`. With `link`, `symlink` or `rellink`, a result and the pipeline's stored file in `work/` are the same file: a step you then run by hand changes both, and the next run with `-resume` takes the changed file for the pipeline's own result. |
@@ -23,6 +23,9 @@ Alignment and variant calling of the samplesheet rows that start from FASTQ or f
 | Parameter | Default | What it does |
 |---|---|---|
 | `--skip_trim` | `false` | Align the raw reads, without fastp trimming (SKIP_TRIM=true in scripts/01b-fastp-qc.sh). |
+| `--cram_ref` | none | Original FASTA for decoding a CRAM. Keep its .fai beside it. The cram_ref column overrides this path. |
+| `--cram_refget` | `false` | Allow Docker to fetch missing reference bases from EBI by sequence digest after local CRAM decoding fails for missing bases. |
+| `--realign_trim` | `false` | Run fastp on recovered read pairs before alignment. Conflicts with --skip_trim. |
 | `--minimap2_index` | none | minimap2 index built with -x sr. Default: &lt;reference base&gt;.sr.mmi beside the FASTA, the file scripts/02-alignment.sh builds; when neither exists the run builds one. The run stops when only one of it and --reference has _maskedGRC in its name. |
 | `--intervals` | none | Space-separated regions DeepVariant calls (its --regions, INTERVALS in scripts/03-deepvariant.sh), each a contig or contig:start-end, such as chr20:1-1000000. Unset calls the whole genome. |
 | `--model_type` | `WGS` | WGS for a whole genome, WES for an exome (MODEL_TYPE in scripts/03-deepvariant.sh). WES runs DeepVariant's exome model on the regions of --capture_bed, mosdepth over them (the report's mean depth is then the on-target one) and Manta with --exome; it takes the sex check from somalier, so it needs sample_qc in --tools, and it does not run cnvpytor, roh, telomere_hunter, archaic, mocha, viral, cyrius, parascopy, locityper, mei, pypgx, ancestry_fine or ancient, nor the mtDNA copy number of mito_variants (MITO_DELETIONS): an exome has no depth outside its capture, and Cyrius, Parascopy, Locityper and MEGAnE weigh a locus against depth across the genome. mito_variants' NuMT filter still runs, on the exome's median autosomal depth, 0 or close to it, so it marks little or nothing ([WES guide](wes-guide.md)). One of: `WGS`, `WES`. |

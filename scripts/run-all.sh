@@ -1284,7 +1284,7 @@ set_aside_steps "$LAST_RUN" ${LESS_STEPS[@]+"${LESS_STEPS[@]}"} || exit 1
 # From here a run that is cut off can leave half-written files, and the record says so to the next one.
 open_run_begin "$S" "$OWNGENOME_RUN_ID" "$NF_OUTDIR" || { echo "ERROR: Cannot write the record of this run in $S/nextflow" >&2; exit 1; }
 RUN_ALL_CLAIM=""
-OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
+OWNGENOME_LAUNCHER=true OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 for n in ${ASIDE_STEPS[@]+"${ASIDE_STEPS[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done
 if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
@@ -1313,7 +1313,7 @@ tool_of() {
   local p=${1##*:} t best=""; p=${p,,}
   case "$p" in y_str) echo y_str; return ;; y_*) echo y_haplogroup; return ;; survivor_*) echo survivor_merge; return ;;
     mito_extract_chrm|haplocheck) echo mito_haplogroup; return ;; t1k_build|kir_build|kir_typing|hla_qc|hla_qc_reads) echo hla_typing; return ;;
-    minimap2_index|align_minimap2|cram_to_bam|alignment_precheck) echo alignment; return ;;
+    minimap2_index|align_minimap2|cram_to_bam|alignment_precheck|private_bai|probe_cram_ref|fetch_cram_ref|recover_reads|realign_*|bwa_realign_*|finalize_realign|verify_realign|publish_realign) echo alignment; return ;;
     mito_deletions) echo mito_variants; return ;; comphet_phase) echo slivar; return ;; pgx_consensus) echo pharmcat; return ;;
     cyp2d6_depth) if [[ " ${SEL[*]} " == *" pypgx "* ]]; then echo pypgx; else echo cyrius; fi; return ;;
     somalier|somalier_relate|verifybamid2) echo sample_qc; return ;; esac
@@ -1351,13 +1351,14 @@ done < <(cat "$FT" 2>/dev/null)
 # left unfinished. A failure that
 # only this table shows (failed_tasks.tsv is missing, or names no selected tool) is named here.
 AGAIN="Run the same command again."; [ -n "$recovery" ] || AGAIN="Run the same command again: -resume keeps what is done."
+NF_IDLE_PROCESSES=$(pipeline_idle_processes)
 MITO_ROW=$(awk -F'\t' '$1 ~ /(^|:)MITO_VARIANTS$/ && $2 + $3 > 0' "$PT" 2>/dev/null) || MITO_ROW=""
 while IFS=$'\t' read -r p st; do
   t=$(tool_of "$p"); case "$st" in
     bad) [ -n "${BAD[$t]:-}" ] || [ "$rc" -ne 0 ] || echo "ERROR: the pipeline ended well, but ${PT} shows a failed task of ${p##*:}. See ${NFLOG}. ${AGAIN}" >&2
       BAD[$t]=1 failed=1 ;;
     fin) ;; open) OPEN[$t]=1 LEFT[$t]=1 ;;
-    *) [[ "$IDLE_PROCESSES" == *" ${p##*:} "* ]] || [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" || -z "$MITO_ROW" ) ]] || OPEN[$t]=1 ;; esac
+    *) [[ "$NF_IDLE_PROCESSES" == *" ${p##*:} "* ]] || [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" || -z "$MITO_ROW" ) ]] || OPEN[$t]=1 ;; esac
   TABLE=true; [ "$st" != fin ] || MADE[${p##*:}]=1
 done < <(! process_table_whole "$PT" || awk -F'\t' 'NR > 1 {print $1 "\t" ($4 + $5 > 0 ? "bad" : $6 > 0 ? "open" : $2 + $3 > 0 ? "fin" : "none")}' "$PT")
 while IFS=$'\t' read -r n p; do PRODUCERS[$n]=$p; done < <(awk -F'\t' '/^#/ {next} !c {for (i = 1; i <= NF; i++) if ($i == "producers") c = i; next} {print $1 "\t" $c}' "${PGP_ROOT}/assets/steps.tsv")

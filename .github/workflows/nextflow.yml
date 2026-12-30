@@ -315,7 +315,7 @@ jobs:
       # Every tool with no container engine: the stubs only touch files. Each
       # process writes the tag of the image Nextflow gave it (task.container)
       # into its versions.yml. --pedigree adds the family workflow over the
-      # FASTQ and BAM-only rows (the two DEEPVARIANT gives a gVCF). It is given
+      # stub_fastq and stub_bam gVCFs that DEEPVARIANT calls. It is given
       # here and not in conf/test_all.config, because other runs of the profile
       # bring their own samplesheet, which the stub pedigree does not name.
       # --hpo turns on exomiser (step 48) for the one sample it names, for the
@@ -380,6 +380,11 @@ jobs:
           echo "redone: $(line <<<"$redone")"
           echo "control names: $(line <<<"$ctl")"
           bad=0
+          for spec in ALIGNMENT_PRECHECK:7 VERIFY_REALIGN:3 INDEXCOV:8 DEEPVARIANT:6 VCF_PRECHECK:8; do
+            p=${spec%:*}
+            n=$(awk -F'\t' -v p="$p" '$2 == p && $3 == "CACHED" {n++} END {print n+0}' "${d}/second.tsv")
+            if [ "$n" -ne "${spec#*:}" ]; then echo "FAIL: $p cached $n tasks, expected ${spec#*:}"; bad=1; fi
+          done
           if [ "$n1" -eq 0 ] || [ "$n2" -eq 0 ]; then
             echo "FAIL: no trace rows"; bad=1
           fi
@@ -396,8 +401,8 @@ jobs:
           fi
           exit "$bad"
 
-      # The stub samplesheet has four samples with alignments (one aligned
-      # from FASTQ, one given as CRAM): the T1K index is built once for all of
+      # The stub samplesheet has eight samples with alignments (one aligned
+      # from FASTQ, two given as CRAM): the T1K index is built once for all of
       # them, each is typed, and each went through INDEXCOV.
       - name: T1K_BUILD ran once, HLA_TYPING once per sample with a BAM
         if: steps.scope.outputs.run == 'true'
@@ -407,7 +412,25 @@ jobs:
           build=$(count T1K_BUILD) typing=$(count HLA_TYPING) indexcov=$(count INDEXCOV) dv=$(count DEEPVARIANT)
           bams=$(awk -F, 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["bam"] != "" || $c["fastq_1"] != "" || $c["cram"] != ""' assets/test_samplesheet.csv | wc -l)
           echo "samples with a BAM: ${bams}; T1K_BUILD tasks: ${build}; HLA_TYPING tasks: ${typing}; INDEXCOV tasks: ${indexcov}; DEEPVARIANT tasks: ${dv}"
-          [ "$bams" -ge 2 ] && [ "$build" -eq 1 ] && [ "$typing" -eq "$bams" ] && [ "$indexcov" -eq "$bams" ] && [ "$dv" -eq 2 ]
+          [ "$bams" -eq 8 ]
+          [ "$build" -eq 1 ]
+          [ "$typing" -eq "$bams" ]
+          [ "$indexcov" -eq "$bams" ]
+          [ "$dv" -eq 6 ]
+          [ "$(count PRIVATE_BAI)" -eq 1 ]
+          [ "$(count RECOVER_READS)" -eq 2 ]
+          [ "$(count REALIGN_RG)" -eq 3 ]
+          [ "$(count VERIFY_REALIGN)" -eq 3 ]
+          [ "$(count PUBLISH_REALIGN)" -eq 2 ]
+          [ "$(count FETCH_CRAM_REF)" -eq 1 ]
+          [ "$(count REALIGN_FASTP)" -eq 3 ]
+          [ "$(count GLNEXUS)" -eq 1 ]
+          for id in stub_realign stub_refget; do
+            base="${RUNNER_TEMP}/all-tools/${id}/aligned/realigned"
+            [ "$(find "$base" -name "${id}_read_count.tsv" | wc -l)" -eq 1 ]
+            [ "$(find "$base" -name manifest.json | wc -l)" -eq 1 ]
+          done
+          [ ! -e "${RUNNER_TEMP}/all-tools/stub_hit/aligned/realigned" ]
 
       # A FASTQ row is aligned by one task that pipes minimap2 into samtools
       # fixmate, sort and markdup, as step 02 does: no task writes the SAM to
@@ -446,7 +469,7 @@ jobs:
           count() { find "$1" -name .command.run -exec sed -n "s/^### name: [\"']\(.*\)[\"']\$/\1/p" {} + \
             | grep -cE "(^|:)$2( |\$)" || true; }
           bad=0
-          for p in MINIMAP2_INDEX ALIGN_MINIMAP2; do
+          for p in MINIMAP2_INDEX ALIGN_MINIMAP2 PRIVATE_BAI PROBE_CRAM_REF FETCH_CRAM_REF RECOVER_READS REALIGN_RG VERIFY_REALIGN PUBLISH_REALIGN; do
             here=$(count "${RUNNER_TEMP}/vcf-bam-work" "$p") control=$(count "${RUNNER_TEMP}/all-tools-work" "$p")
             echo "${p}: ${here} tasks here, ${control} in the all-tools run"
             [ "$here" -eq 0 ] && [ "$control" -ge 1 ] || bad=1
@@ -625,7 +648,9 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 10
         run: |
-          exec_cpus=512 exec_mem_gb=2048
+          # The eight rows include six calls and eight PRS_SCORE_SITES tasks.
+          # Reserve room for every retry and all recovery tasks in the stub.
+          exec_cpus=1024 exec_mem_gb=4096
           cat > "${RUNNER_TEMP}/resources.config" <<CICONF
           params.kir = false
           executor.cpus = ${exec_cpus}
