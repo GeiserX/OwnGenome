@@ -4584,15 +4584,91 @@ fn step32_rows(tmp: &Scratch, calls: &[(&str, &str, &str)]) -> Vec<Vec<String>> 
 #[test]
 fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
     let tmp = Scratch::new("step32-legacy");
-    let rows = step32_rows(
-        &tmp,
-        &[
-            ("CYP2B6", "*6/*35", "Poor Metabolizer"),
-            ("SLCO1B1", "*5/*41", "Possible Decreased Function"),
-            ("CYP2C9", "*1/*3", "Intermediate Metabolizer"),
-            ("NUDT15", "*1/*2", "Intermediate Metabolizer"),
-        ],
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("gene-table.csv"),
+        "Gene,Target,Control,Paralog,Variants,SV,PhenotypeMethod\n\
+         CYP2B6,TRUE,FALSE,CYP2B7,TRUE,TRUE,Diplotype\n\
+         CYP2C9,TRUE,FALSE,N/A,TRUE,FALSE,Score\n\
+         CYP2C19,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         CYP2D6,TRUE,FALSE,CYP2D7,TRUE,TRUE,Score\n\
+         CYP3A5,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         DPYD,TRUE,FALSE,N/A,TRUE,FALSE,Score\n\
+         G6PD,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         NUDT15,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         SLCO1B1,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         TPMT,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         UGT1A1,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         VKORC1,TRUE,FALSE,N/A,TRUE,FALSE,None\n",
+    )
+    .unwrap();
+    let alleles = "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n\
+        CYP2B6,*6,N/A,Decreased Function,N/A,N/A,19-41006936-G-T,N/A,FALSE\n\
+        CYP2B6,*35,N/A,Unknown Function,N/A,N/A,19-41009358-A-G,N/A,FALSE\n\
+        SLCO1B1,*5,N/A,No Function,N/A,N/A,12-21178615-T-C,N/A,FALSE\n\
+        SLCO1B1,*41,N/A,Unknown Function,N/A,N/A,12-21176804-A-G,N/A,FALSE\n\
+        CYP2C9,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+        CYP2C9,*3,N/A,No Function,N/A,N/A,10-94981296-A-C,N/A,FALSE\n\
+        NUDT15,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+        NUDT15,*2,N/A,No Function,N/A,N/A,13-48037782-C-T,N/A,FALSE\n";
+    fs::write(data.join("allele-table.csv"), alleles).unwrap();
+    let vcf = tmp.0.join("verified.vcf.gz");
+    write_indexed_vcf(
+        &vcf,
+        "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr10,length=133797422>\n\
+         ##contig=<ID=chr12,length=133275309>\n\
+         ##contig=<ID=chr13,length=114364328>\n\
+         ##contig=<ID=chr19,length=58617616>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+         chr10\t94981296\t.\tA\tC\t50\tPASS\t.\tGT:GQ:AD\t0/1:50:20,20\n\
+         chr12\t21176804\t.\tA\tG\t50\tPASS\t.\tGT:GQ:AD\t0|1:50:20,20\n\
+         chr12\t21178615\t.\tT\tC\t50\tPASS\t.\tGT:GQ:AD\t1|0:50:20,20\n\
+         chr19\t41006936\t.\tG\tT\t50\tPASS\t.\tGT:GQ:AD\t1|0:50:20,20\n\
+         chr19\t41009358\t.\tA\tG\t50\tPASS\t.\tGT:GQ:AD\t0|1:50:20,20\n",
     );
+    let outbase = tmp.0.join("out");
+    for (gene, genotype, phenotype) in [
+        ("CYP2B6", "*6/*35", "Poor Metabolizer"),
+        ("SLCO1B1", "*5/*41", "Possible Decreased Function"),
+        ("CYP2C9", "*1/*3", "Intermediate Metabolizer"),
+        ("NUDT15", "*1/*2", "Intermediate Metabolizer"),
+    ] {
+        results_zip(
+            &outbase.join(format!("{gene}/results.zip")),
+            genotype,
+            phenotype,
+            "Normal",
+        );
+    }
+    let out = tmp.path("step32.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec![
+            "CYP2B6".to_owned(),
+            "SLCO1B1".to_owned(),
+            "CYP2C9".to_owned(),
+            "NUDT15".to_owned(),
+        ],
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        depth_check: None,
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    let rows: Vec<Vec<String>> = fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').map(str::to_owned).collect())
+        .collect();
     let phenotype = |gene: &str| {
         let row = rows
             .iter()
@@ -4600,8 +4676,7 @@ fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
             .unwrap_or_else(|| panic!("{gene}: {rows:?}"));
         (row[1].clone(), row[2].clone())
     };
-    // CPIC's current tables give CYP2B6 *6/*35 Indeterminate and SLCO1B1
-    // *5/*41 Poor Function: pypgx's label is marked where step 32 writes it.
+    // Verified calls keep legacy label marks for CYP2B6 and SLCO1B1.
     assert_eq!(
         phenotype("CYP2B6"),
         (
@@ -4613,13 +4688,19 @@ fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
         phenotype("SLCO1B1").1,
         "Possible Decreased Function (legacy pypgx 0.26.0 label)"
     );
+    // Without VCF evidence, CYP2B6 is held (no legacy label appended).
+    let unverified = step32_rows(
+        &Scratch::new("step32-legacy-unverified"),
+        &[("CYP2B6", "*6/*35", "Poor Metabolizer")],
+    );
+    assert_eq!(unverified[0][2], og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD);
     // No diplotype, so no allele whose function CPIC could have changed.
     let none = step32_rows(
         &Scratch::new("step32-legacy-none"),
         &[("CYP2B6", "Indeterminate", "Indeterminate")],
     );
     assert_eq!(none[0][1..3], ["Indeterminate", "Indeterminate"]);
-    // Another gene keeps pypgx's label as it is.
+    // Another verified gene keeps pypgx's label as it is.
     assert_eq!(phenotype("CYP2C9").1, "Intermediate Metabolizer");
     // NUDT15 *2 is retired: no phenotype from the snapshot's legacy rows.
     assert_eq!(
@@ -4797,5 +4878,861 @@ fn duplicate_format_keys_cannot_supply_positive_proof_or_hide_unexplained_alt() 
         );
         assert_eq!(row[2], HELD, "{tag}: must hold: {row:?}");
         assert_ne!(row[10], VERIFIED, "{tag}: must not verify: {row:?}");
+    }
+}
+
+/// Helper for nine-gene verification tests: runs step 32 summary with custom
+/// pinned allele table, VCF text, source ("BAM" or "VCF"), gene, diplotype, phenotype, CNV.
+#[allow(clippy::too_many_arguments)]
+fn run_nine_gene_case(
+    tag: &str,
+    alleles_csv: &str,
+    vcf_body: &str,
+    extra_sample_header: &str,
+    gene: &str,
+    source_bam: bool,
+    diplotype: &str,
+    archive_pheno: &str,
+    cnv: &str,
+) -> Vec<String> {
+    let tmp = Scratch::new(tag);
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("gene-table.csv"),
+        "Gene,Target,Control,Paralog,Variants,SV,PhenotypeMethod\n\
+         CYP2B6,TRUE,FALSE,CYP2B7,TRUE,TRUE,Diplotype\n\
+         CYP2C9,TRUE,FALSE,N/A,TRUE,FALSE,Score\n\
+         CYP2C19,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         CYP2D6,TRUE,FALSE,CYP2D7,TRUE,TRUE,Score\n\
+         CYP3A5,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         DPYD,TRUE,FALSE,N/A,TRUE,FALSE,Score\n\
+         G6PD,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         NUDT15,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         SLCO1B1,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         TPMT,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         UGT1A1,TRUE,FALSE,N/A,TRUE,FALSE,Diplotype\n\
+         VKORC1,TRUE,FALSE,N/A,TRUE,FALSE,None\n",
+    )
+    .unwrap();
+    fs::write(data.join("allele-table.csv"), alleles_csv).unwrap();
+    let vcf_text = format!(
+        "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr1,length=248956422>\n\
+         ##contig=<ID=chr2,length=242193529>\n\
+         ##contig=<ID=chr10,length=133797422>\n\
+         ##contig=<ID=chr19,length=58617616>\n\
+         ##contig=<ID=chrX,length=156040895>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+         ##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"p\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS{extra_sample_header}\n\
+         {vcf_body}"
+    );
+    let vcf = tmp.0.join("in.vcf.gz");
+    write_indexed_vcf(&vcf, &vcf_text);
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join(format!("{gene}/results.zip")),
+        diplotype,
+        archive_pheno,
+        cnv,
+    );
+    let out = tmp.path("out.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: if source_bam {
+            vec![gene.to_owned()]
+        } else {
+            Vec::new()
+        },
+        vcf_genes: if source_bam {
+            Vec::new()
+        } else {
+            vec![gene.to_owned()]
+        },
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        depth_check: None,
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// DPYD `c.1905+1G>A (*2A)` is looked up whole before `+` splitting, and both
+/// heterozygote (`*2A/Reference`: 0/1 passes, 1/1 holds) and homozygote
+/// (`*2A/*2A`: 1/1 passes, 0/1 holds) dosage controls are verified.
+#[test]
+fn dpyd_whole_haplotype_lookup_and_both_dosage_directions() {
+    const HOLD: &str = og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD;
+    let alleles = "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n\
+        DPYD,Reference,1,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+        DPYD,c.1905+1G>A (*2A),0,No Function,1-97915614-C-T,N/A,1-97450058-C-T,N/A,FALSE\n";
+    let het_dip = "c.1905+1G>A (*2A)/Reference";
+    let hom_dip = "c.1905+1G>A (*2A)/c.1905+1G>A (*2A)";
+    let rec = |gt: &str| format!("chr1\t97450058\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t{gt}:50:20,20\n");
+
+    let het_ok = run_nine_gene_case(
+        "dpyd-het-ok",
+        alleles,
+        &rec("0/1"),
+        "",
+        "DPYD",
+        false,
+        het_dip,
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(het_ok[2], "Intermediate Metabolizer", "{het_ok:?}");
+    assert_eq!(het_ok[5], "called");
+    assert_eq!(het_ok[6], "1/1 in the VCF");
+
+    let het_bad = run_nine_gene_case(
+        "dpyd-het-1-1",
+        alleles,
+        &rec("1/1"),
+        "",
+        "DPYD",
+        false,
+        het_dip,
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(het_bad[2], HOLD, "{het_bad:?}");
+    assert_eq!(het_bad[5], "called");
+
+    let hom_ok = run_nine_gene_case(
+        "dpyd-hom-ok",
+        alleles,
+        &rec("1/1"),
+        "",
+        "DPYD",
+        false,
+        hom_dip,
+        "Poor Metabolizer",
+        "N/A",
+    );
+    assert_eq!(hom_ok[2], "Poor Metabolizer", "{hom_ok:?}");
+
+    let hom_bad = run_nine_gene_case(
+        "dpyd-hom-0-1",
+        alleles,
+        &rec("0/1"),
+        "",
+        "DPYD",
+        false,
+        hom_dip,
+        "Poor Metabolizer",
+        "N/A",
+    );
+    assert_eq!(hom_bad[2], HOLD, "{hom_bad:?}");
+}
+
+/// G6PD ploidy is handled before the generic structural branch: Female and
+/// AssumeNormal use diploid dosage, Male accepts `<allele>/MALE` and
+/// `MALE/<allele>` with haploid `1` or single-X `1/1` while holding `0/1`
+/// and conflicting sex markers.
+#[test]
+fn g6pd_female_and_male_ploidy_rules_and_sex_marker_conflicts() {
+    const HOLD: &str = og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD;
+    let alleles = "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n\
+        G6PD,B (reference),N/A,Class IV (Normal),N/A,N/A,N/A,N/A,FALSE\n\
+        G6PD,MALE,N/A,Sex Chromosome,N/A,N/A,N/A,N/A,TRUE\n\
+        G6PD,A,N/A,Class IV (Normal),X-153763492-T-C,N/A,X-154535277-T-C,N/A,FALSE\n";
+    let rec = |gt: &str| format!("chrX\t154535277\t.\tT\tC\t50\tPASS\t.\tGT:GQ:AD\t{gt}:50:0,30\n");
+
+    for cnv in ["Female", "AssumeNormal"] {
+        let pass = run_nine_gene_case(
+            &format!("g6pd-{cnv}-ok"),
+            alleles,
+            &rec("1/1"),
+            "",
+            "G6PD",
+            true,
+            "A/A",
+            "Normal",
+            cnv,
+        );
+        assert_eq!(pass[2], "Normal", "{cnv}: {pass:?}");
+        let fail = run_nine_gene_case(
+            &format!("g6pd-{cnv}-het"),
+            alleles,
+            &rec("0/1"),
+            "",
+            "G6PD",
+            true,
+            "A/A",
+            "Normal",
+            cnv,
+        );
+        assert_eq!(fail[2], HOLD, "{cnv}: {fail:?}");
+    }
+    for dip in ["A/MALE", "MALE/A"] {
+        for gt in ["1", "1/1"] {
+            let pass = run_nine_gene_case(
+                &format!("g6pd-male-{}-{gt}", dip.replace('/', "_")),
+                alleles,
+                &rec(gt),
+                "",
+                "G6PD",
+                true,
+                dip,
+                "Normal",
+                "Male",
+            );
+            assert_eq!(pass[2], "Normal", "{dip} {gt}: {pass:?}");
+        }
+        let het_hold = run_nine_gene_case(
+            &format!("g6pd-male-het-{}", dip.replace('/', "_")),
+            alleles,
+            &rec("0/1"),
+            "",
+            "G6PD",
+            true,
+            dip,
+            "Normal",
+            "Male",
+        );
+        assert_eq!(het_hold[2], HOLD, "{dip} 0/1: {het_hold:?}");
+    }
+    // Conflicting sex markers hold.
+    let conflict1 = run_nine_gene_case(
+        "g6pd-sex-conflict-1",
+        alleles,
+        &rec("1"),
+        "",
+        "G6PD",
+        true,
+        "A/MALE",
+        "Normal",
+        "Female",
+    );
+    assert_eq!(conflict1[2], HOLD, "{conflict1:?}");
+    let conflict2 = run_nine_gene_case(
+        "g6pd-sex-conflict-2",
+        alleles,
+        &rec("1/1"),
+        "",
+        "G6PD",
+        true,
+        "A/A",
+        "Normal",
+        "Male",
+    );
+    assert_eq!(conflict2[2], HOLD, "{conflict2:?}");
+}
+
+/// UGT1A1 pinned `*28` (`CAT>CATAT`) and `*37` (`CAT>CATATAT`) synonyms work
+/// in membership, lookup, dosage and phase: joint `1/2` and reordered `2/1`
+/// pass without PS; canonical+alias duplicates, unphased split records, cis
+/// split records, and called unknown 3rd ALTs hold.
+#[test]
+fn ugt1a1_pinned_synonyms_joint_reordered_duplicates_split_and_unknown_alt() {
+    const HOLD: &str = og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD;
+    let alleles = "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n\
+        UGT1A1,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+        UGT1A1,*28,N/A,Decreased Function,2-234668879-C-CAT,N/A,2-233760233-C-CAT,N/A,FALSE\n\
+        UGT1A1,*36,N/A,Increased Function,2-234668879-CAT-C,N/A,2-233760233-CAT-C,N/A,FALSE\n\
+        UGT1A1,*37,N/A,Decreased Function,2-234668879-C-CATAT,N/A,2-233760233-C-CATAT,N/A,FALSE\n";
+
+    // Joint `CAT>CATAT,C 1/2` passes without PS.
+    let joint = run_nine_gene_case(
+        "ugt-joint",
+        alleles,
+        "chr2\t233760233\t.\tCAT\tCATAT,C\t50\tPASS\t.\tGT:GQ:AD\t1/2:50:0,20,20\n",
+        "",
+        "UGT1A1",
+        false,
+        "*28/*36",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(joint[2], "Intermediate Metabolizer", "{joint:?}");
+
+    // Reordered `CAT>C,CATAT 2/1` passes without PS.
+    let reordered = run_nine_gene_case(
+        "ugt-reordered",
+        alleles,
+        "chr2\t233760233\t.\tCAT\tC,CATAT\t50\tPASS\t.\tGT:GQ:AD\t2/1:50:0,20,20\n",
+        "",
+        "UGT1A1",
+        false,
+        "*28/*36",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(reordered[2], "Intermediate Metabolizer", "{reordered:?}");
+
+    // `*37/*36` with pinned `*37` synonym `CAT>CATATAT,C 1/2` passes without PS.
+    let star37 = run_nine_gene_case(
+        "ugt-star37",
+        alleles,
+        "chr2\t233760233\t.\tCAT\tCATATAT,C\t50\tPASS\t.\tGT:GQ:AD\t1/2:50:0,20,20\n",
+        "",
+        "UGT1A1",
+        false,
+        "*37/*36",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(star37[2], "Intermediate Metabolizer", "{star37:?}");
+
+    // Canonical + alias duplicate records hold.
+    let dup = run_nine_gene_case(
+        "ugt-dup",
+        alleles,
+        "chr2\t233760233\t.\tC\tCAT\t50\tPASS\t.\tGT:GQ:AD\t1|0:50:20,20\n\
+         chr2\t233760233\t.\tCAT\tCATAT\t50\tPASS\t.\tGT:GQ:AD\t1|0:50:20,20\n\
+         chr2\t233760233\t.\tCAT\tC\t50\tPASS\t.\tGT:GQ:AD\t0|1:50:20,20\n",
+        "",
+        "UGT1A1",
+        false,
+        "*28/*36",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(dup[2], HOLD, "{dup:?}");
+
+    // Separate split records: phased trans passes, unphased holds.
+    let split_ok = run_nine_gene_case(
+        "ugt-split-ok",
+        alleles,
+        "chr2\t233760233\t.\tC\tCAT\t50\tPASS\t.\tGT:GQ:AD\t1|0:50:20,20\n\
+         chr2\t233760233\t.\tCAT\tC\t50\tPASS\t.\tGT:GQ:AD\t0|1:50:20,20\n",
+        "",
+        "UGT1A1",
+        false,
+        "*28/*36",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(split_ok[2], "Intermediate Metabolizer", "{split_ok:?}");
+
+    let split_unphased = run_nine_gene_case(
+        "ugt-split-unphased",
+        alleles,
+        "chr2\t233760233\t.\tC\tCAT\t50\tPASS\t.\tGT:GQ:AD\t0/1:50:20,20\n\
+         chr2\t233760233\t.\tCAT\tC\t50\tPASS\t.\tGT:GQ:AD\t0/1:50:20,20\n",
+        "",
+        "UGT1A1",
+        false,
+        "*28/*36",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(split_unphased[2], HOLD, "{split_unphased:?}");
+
+    // Called unknown 3rd ALT holds on *1/*28 (isolates unexplained ALT check) while 1/0 passes.
+    let ugt_1_28_ok = run_nine_gene_case(
+        "ugt-1-28-ok",
+        alleles,
+        "chr2\t233760233\t.\tCAT\tCATAT,C,T\t50\tPASS\t.\tGT:GQ:AD\t1/0:50:20,20,0,0\n",
+        "",
+        "UGT1A1",
+        false,
+        "*1/*28",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(
+        ugt_1_28_ok[2], "Intermediate Metabolizer",
+        "{ugt_1_28_ok:?}"
+    );
+
+    let third_alt = run_nine_gene_case(
+        "ugt-third-alt",
+        alleles,
+        "chr2\t233760233\t.\tCAT\tCATAT,C,T\t50\tPASS\t.\tGT:GQ:AD\t1/3:50:0,20,0,20\n",
+        "",
+        "UGT1A1",
+        false,
+        "*1/*28",
+        "Intermediate Metabolizer",
+        "N/A",
+    );
+    assert_eq!(third_alt[2], HOLD, "{third_alt:?}");
+    assert!(third_alt[9].contains("unexplained ALT"), "{third_alt:?}");
+}
+
+/// CYP2C19 `*17/*17` dosage & conflicting `0/0` duplicate, CYP2B6 `*1/*6x2`
+/// structural hold, multi-sample default pair hold, out-of-range `0/2` invalid GT,
+/// and unaffected `NAT2` under missing tables / unknown target gene.
+#[test]
+fn nine_genes_dosage_structural_invalid_gt_multisample_and_nat2_isolation() {
+    const HOLD: &str = og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD;
+    let alleles = "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n\
+        CYP2C19,*38,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+        CYP2C19,*17,N/A,Increased Function,N/A,N/A,10-94761900-C-T,N/A,FALSE\n\
+        CYP2C9,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+        CYP2C9,*2,N/A,Decreased Function,N/A,N/A,10-94942290-C-T,N/A,FALSE\n\
+        CYP2B6,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+        CYP2B6,*6,N/A,Decreased Function,N/A,N/A,19-41006936-G-T,N/A,FALSE\n";
+
+    // CYP2C19 *17/*17: 1/1 passes, 0/1 holds, 0/0 holds, conflicting 0/0 + 1/1 holds.
+    let c19_ok = run_nine_gene_case(
+        "c19-17-ok",
+        alleles,
+        "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t1/1:50:0,40\n",
+        "",
+        "CYP2C19",
+        false,
+        "*17/*17",
+        "Ultrarapid Metabolizer",
+        "N/A",
+    );
+    assert_eq!(c19_ok[2], "Ultrarapid Metabolizer", "{c19_ok:?}");
+
+    for (tag, body) in [
+        (
+            "het",
+            "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t0/1:50:20,20\n",
+        ),
+        (
+            "ref",
+            "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t0/0:50:40,0\n",
+        ),
+        (
+            "conflicting-ref-dup",
+            "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t0/0:50:40,0\n\
+             chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t1/1:50:0,40\n",
+        ),
+    ] {
+        let held = run_nine_gene_case(
+            &format!("c19-17-{tag}"),
+            alleles,
+            body,
+            "",
+            "CYP2C19",
+            false,
+            "*17/*17",
+            "Ultrarapid Metabolizer",
+            "N/A",
+        );
+        assert_eq!(held[2], HOLD, "{tag}: {held:?}");
+        assert_eq!(held[5], "called", "{tag}");
+    }
+
+    // Default reference pair with 0 rows passes on a single-sample header and holds on two samples.
+    let single = run_nine_gene_case(
+        "c9-single-default",
+        alleles,
+        "",
+        "",
+        "CYP2C9",
+        false,
+        "*1/*1",
+        "Normal Metabolizer",
+        "N/A",
+    );
+    assert_eq!(single[2], "Normal Metabolizer", "{single:?}");
+
+    let multi = run_nine_gene_case(
+        "c9-multi-default",
+        alleles,
+        "",
+        "\tS2",
+        "CYP2C9",
+        false,
+        "*1/*1",
+        "Normal Metabolizer",
+        "N/A",
+    );
+    assert_eq!(multi[2], HOLD, "{multi:?}");
+    assert!(multi[9].contains("one sample"), "{multi:?}");
+
+    // Out-of-range GT `0/2` on a 1-ALT row holds (distinct Invalid, never absent).
+    let invalid_gt = run_nine_gene_case(
+        "c19-invalid-0-2",
+        alleles,
+        "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t0/2:50:20,20\n",
+        "",
+        "CYP2C19",
+        false,
+        "*38/*38",
+        "Normal Metabolizer",
+        "N/A",
+    );
+    assert_eq!(invalid_gt[2], HOLD, "{invalid_gt:?}");
+
+    // Structural CYP2B6 `*1/*6x2` with an unexplained ALT (`G>T,A 1/2`) holds on the unexplained
+    // ALT scan while preserving raw Diplotype, CNV_call, Status=called.
+    let dup_b6 = run_nine_gene_case(
+        "b6-dup-extra-alt",
+        alleles,
+        "chr19\t41006936\t.\tG\tT,A\t50\tPASS\t.\tGT:GQ:AD\t1/2:50:0,20,20\n",
+        "",
+        "CYP2B6",
+        true,
+        "*1/*6x2",
+        "Intermediate Metabolizer",
+        "WholeDup1",
+    );
+    assert_eq!(dup_b6[1], "*1/*6x2");
+    assert_eq!(dup_b6[2], HOLD, "{dup_b6:?}");
+    assert_eq!(dup_b6[3], "WholeDup1");
+    assert_eq!(dup_b6[5], "called");
+    assert!(dup_b6[9].contains("unexplained ALT"), "{dup_b6:?}");
+
+    // Structural CYP2B6 `*1/*6x2` without an extra ALT also holds on the structural/CNV check.
+    let dup_b6_struct = run_nine_gene_case(
+        "b6-dup-struct",
+        alleles,
+        "chr19\t41006936\t.\tG\tT\t50\tPASS\t.\tGT:GQ:AD\t0/1:50:20,20\n",
+        "",
+        "CYP2B6",
+        true,
+        "*1/*6x2",
+        "Intermediate Metabolizer",
+        "WholeDup1",
+    );
+    assert_eq!(dup_b6_struct[1], "*1/*6x2");
+    assert_eq!(dup_b6_struct[2], HOLD, "{dup_b6_struct:?}");
+    assert_eq!(dup_b6_struct[3], "WholeDup1");
+    assert_eq!(dup_b6_struct[5], "called");
+    assert!(
+        dup_b6_struct[9].contains("copy-number"),
+        "{dup_b6_struct:?}"
+    );
+
+    // NAT2 (low-risk, outside the explicit 9-gene allowlist) is NEVER given PYPGX_EVIDENCE_HOLD
+    // even when an unknown target gene clears `no_rule`.
+    let tmp = Scratch::new("nat2-isolated");
+    let vcf = tmp.0.join("empty.vcf.gz");
+    write_indexed_vcf(
+        &vcf,
+        "##fileformat=VCFv4.2\n##contig=<ID=chr10,length=133797422>\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    );
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join("NAT2/results.zip"),
+        "*4/*5",
+        "Indeterminate",
+        "N/A",
+    );
+    results_zip(
+        &outbase.join("CYP2C19/results.zip"),
+        "*17/*17",
+        "Ultrarapid Metabolizer",
+        "N/A",
+    );
+    results_zip(
+        &outbase.join("UNKNOWN_GENE/results.zip"),
+        "*1/*1",
+        "Indeterminate",
+        "N/A",
+    );
+    let out = tmp.path("nat2.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec![
+            "NAT2".to_owned(),
+            "CYP2C19".to_owned(),
+            "UNKNOWN_GENE".to_owned(),
+        ],
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        depth_check: None,
+        gq_floor: 20,
+        pypgx_data: Some(fixtures().join("summary").display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    let table: Vec<Vec<String>> = fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').map(str::to_owned).collect())
+        .collect();
+    let nat2 = table.iter().find(|r| r[0] == "NAT2").unwrap();
+    let c19 = table.iter().find(|r| r[0] == "CYP2C19").unwrap();
+    assert_ne!(
+        nat2[2], HOLD,
+        "NAT2 must not pick up PYPGX_EVIDENCE_HOLD: {nat2:?}"
+    );
+    assert_eq!(c19[2], HOLD, "{c19:?}");
+}
+
+/// Regressions for invalid split rows, contig aliases, gene-list casing, duplicate FORMAT keys, and malformed GT tokens:
+/// 1. NUDT15 `*3/*5` with an invalid split row (`0/2` on 1-ALT) beside `C>T,G 2|1` holds in BOTH
+///    row orders while the clean trans control stays Poor Metabolizer.
+/// 2. Header-only contig alias (`chr10` + `10` in header, only `10` indexed) still catches
+///    `10:94761900 C>T 0/1` for `CYP2C19 *38/*38` and verifies `10:94761900 C>T 1/1` for `*17/*17`.
+/// 3. Lowercase CLI `--vcf-genes cyp2c19` is canonicalized identically to `CYP2C19`.
+/// 4. Malformed GT token `+1/+1` and complete unsupported ploidy `0/0/0` both hold.
+#[test]
+fn invalid_split_rows_contig_aliases_gene_case_and_gt_tokens() {
+    const HOLD: &str = og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD;
+    const THIO_HOLD: &str = "Indeterminate (thiopurine diplotype evidence)";
+
+    // 1. NUDT15 *3/*5: invalid split row beside trans-other-alt holds in both row orders;
+    //    clean trans control passes as Poor Metabolizer.
+    let nudt_alleles = concat!(
+        "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n",
+        "NUDT15,*1,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n",
+        "NUDT15,*3,N/A,No Function,N/A,N/A,13-48045719-C-T,N/A,FALSE\n",
+        "NUDT15,*5,N/A,Uncertain Function,N/A,N/A,13-48037798-G-A,N/A,FALSE\n",
+    );
+    let nudt_gene_table = "Gene,Target,PhenotypeMethod\nNUDT15,TRUE,ActivityScore\n";
+    let run_nudt = |tag: &str, body: &str| {
+        let tmp = Scratch::new(tag);
+        let vcf = tmp.0.join("in.vcf.gz");
+        write_indexed_vcf(
+            &vcf,
+            &format!(
+                concat!(
+                    "##fileformat=VCFv4.2\n",
+                    "##contig=<ID=chr13,length=114364328>\n",
+                    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+                    "{}"
+                ),
+                body
+            ),
+        );
+        let data = tmp.0.join("pypgx-data");
+        write(&data.join("allele-table.csv"), nudt_alleles);
+        write(&data.join("gene-table.csv"), nudt_gene_table);
+        let outbase = tmp.0.join("out");
+        results_zip(
+            &outbase.join("NUDT15/results.zip"),
+            "*3/*5",
+            "Poor Metabolizer",
+            "N/A",
+        );
+        let out = tmp.0.join("summary.tsv");
+        let r = run_summary(&[
+            "--outbase",
+            outbase.to_str().unwrap(),
+            "--bam-genes",
+            "",
+            "--vcf-genes",
+            "NUDT15",
+            "--vcf",
+            vcf.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--pypgx-data",
+            data.to_str().unwrap(),
+        ]);
+        assert_eq!(r.code, 0, "{tag}: {}", r.err);
+        tsv(&out)[1].clone()
+    };
+    let clean_trans = run_nudt(
+        "nudt-clean-trans",
+        concat!(
+            "chr13\t48037798\t.\tG\tA\t50\tPASS\t.\tGT:GQ:PS\t1|0:50:100\n",
+            "chr13\t48045719\t.\tC\tT\t50\tPASS\t.\tGT:GQ:PS\t0|1:50:100\n",
+        ),
+    );
+    assert_eq!(clean_trans[2], "Poor Metabolizer", "{clean_trans:?}");
+
+    let invalid_first = run_nudt(
+        "nudt-invalid-first",
+        concat!(
+            "chr13\t48037798\t.\tG\tA\t50\tPASS\t.\tGT:GQ:PS\t1|0:50:100\n",
+            "chr13\t48045719\t.\tC\tA\t50\tPASS\t.\tGT:GQ\t0/2:50\n",
+            "chr13\t48045719\t.\tC\tT,G\t50\tPASS\t.\tGT:GQ:PS\t2|1:50:100\n",
+        ),
+    );
+    assert_eq!(invalid_first[2], THIO_HOLD, "{invalid_first:?}");
+
+    let invalid_second = run_nudt(
+        "nudt-invalid-second",
+        concat!(
+            "chr13\t48037798\t.\tG\tA\t50\tPASS\t.\tGT:GQ:PS\t1|0:50:100\n",
+            "chr13\t48045719\t.\tC\tT,G\t50\tPASS\t.\tGT:GQ:PS\t2|1:50:100\n",
+            "chr13\t48045719\t.\tC\tA\t50\tPASS\t.\tGT:GQ\t0/2:50\n",
+        ),
+    );
+    assert_eq!(invalid_second[2], THIO_HOLD, "{invalid_second:?}");
+
+    // Isolated Invalid-only control: clean C>T 0|1 beside malformed C>A 0/2
+    // (no unexplained G allele) must still hold in both row orders; removing
+    // only the C>A 0/2 row is `clean_trans` above ("Poor Metabolizer").
+    let invalid_only_first = run_nudt(
+        "nudt-invalid-only-first",
+        concat!(
+            "chr13\t48037798\t.\tG\tA\t50\tPASS\t.\tGT:GQ:PS\t1|0:50:100\n",
+            "chr13\t48045719\t.\tC\tA\t50\tPASS\t.\tGT:GQ\t0/2:50\n",
+            "chr13\t48045719\t.\tC\tT\t50\tPASS\t.\tGT:GQ:PS\t0|1:50:100\n",
+        ),
+    );
+    assert_eq!(invalid_only_first[2], THIO_HOLD, "{invalid_only_first:?}");
+
+    let invalid_only_second = run_nudt(
+        "nudt-invalid-only-second",
+        concat!(
+            "chr13\t48037798\t.\tG\tA\t50\tPASS\t.\tGT:GQ:PS\t1|0:50:100\n",
+            "chr13\t48045719\t.\tC\tT\t50\tPASS\t.\tGT:GQ:PS\t0|1:50:100\n",
+            "chr13\t48045719\t.\tC\tA\t50\tPASS\t.\tGT:GQ\t0/2:50\n",
+        ),
+    );
+    assert_eq!(invalid_only_second[2], THIO_HOLD, "{invalid_only_second:?}");
+
+    // 2. Header-only contig alias (`chr10` + `10` in header, only `10` indexed).
+    let alleles = concat!(
+        "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n",
+        "CYP2C19,*38,N/A,Normal Function,N/A,N/A,N/A,N/A,FALSE\n",
+        "CYP2C19,*17,N/A,Increased Function,N/A,N/A,10-94761900-C-T,N/A,FALSE\n",
+    );
+    let gene_table = "Gene,Target,PhenotypeMethod\nCYP2C19,TRUE,ActivityScore\n";
+    for (tag, dip, phen, gt, want_phen) in [
+        (
+            "c19-alias-default-hold",
+            "*38/*38",
+            "Normal Metabolizer",
+            "0/1:50",
+            HOLD,
+        ),
+        (
+            "c19-alias-17-ok",
+            "*17/*17",
+            "Ultrarapid Metabolizer",
+            "1/1:50",
+            "Ultrarapid Metabolizer",
+        ),
+    ] {
+        let tmp = Scratch::new(tag);
+        let vcf = tmp.0.join("alias.vcf.gz");
+        write_indexed_vcf(
+            &vcf,
+            &format!(
+                concat!(
+                    "##fileformat=VCFv4.2\n",
+                    "##contig=<ID=chr10,length=133797422>\n",
+                    "##contig=<ID=10,length=133797422>\n",
+                    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+                    "10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t{}\n"
+                ),
+                gt
+            ),
+        );
+        let data = tmp.0.join("pypgx-data");
+        write(&data.join("allele-table.csv"), alleles);
+        write(&data.join("gene-table.csv"), gene_table);
+        let outbase = tmp.0.join("out");
+        results_zip(&outbase.join("CYP2C19/results.zip"), dip, phen, "N/A");
+        let out = tmp.0.join("summary.tsv");
+        let r = run_summary(&[
+            "--outbase",
+            outbase.to_str().unwrap(),
+            "--bam-genes",
+            "",
+            "--vcf-genes",
+            "CYP2C19",
+            "--vcf",
+            vcf.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--pypgx-data",
+            data.to_str().unwrap(),
+        ]);
+        assert_eq!(r.code, 0, "{tag}: {}", r.err);
+        let row = &tsv(&out)[1];
+        assert_eq!(row[2], want_phen, "{tag}: {row:?}");
+    }
+
+    // 3. Lowercase CLI `--vcf-genes cyp2c19` vs uppercase `CYP2C19` without tables/VCF both hold.
+    for (tag, cli_gene) in [
+        ("cli-lower-cyp2c19", "cyp2c19"),
+        ("cli-upper-cyp2c19", "CYP2C19"),
+    ] {
+        let tmp = Scratch::new(tag);
+        let outbase = tmp.0.join("out");
+        results_zip(
+            &outbase.join(cli_gene).join("results.zip"),
+            "*17/*17",
+            "Ultrarapid Metabolizer",
+            "N/A",
+        );
+        let out = tmp.0.join("summary.tsv");
+        let r = run_summary(&[
+            "--outbase",
+            outbase.to_str().unwrap(),
+            "--bam-genes",
+            "",
+            "--vcf-genes",
+            cli_gene,
+            "--vcf",
+            tmp.0.join("missing.vcf.gz").to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(r.code, 0, "{tag}: {}", r.err);
+        let row = &tsv(&out)[1];
+        assert_eq!(row[0], "CYP2C19", "{tag}: {row:?}");
+        assert_eq!(row[2], HOLD, "{tag}: {row:?}");
+    }
+
+    // 4. Malformed GT token `+1/+1` and complete unsupported ploidy `0/0/0` both hold.
+    let plus_gt = run_nine_gene_case(
+        "c19-plus-gt",
+        alleles,
+        "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t+1/+1:50:0,40\n",
+        "",
+        "CYP2C19",
+        false,
+        "*17/*17",
+        "Ultrarapid Metabolizer",
+        "N/A",
+    );
+    assert_eq!(plus_gt[2], HOLD, "{plus_gt:?}");
+
+    let triploid_gt = run_nine_gene_case(
+        "c19-triploid-000",
+        alleles,
+        "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t0/0/0:50:40,0\n",
+        "",
+        "CYP2C19",
+        false,
+        "*38/*38",
+        "Normal Metabolizer",
+        "N/A",
+    );
+    assert_eq!(triploid_gt[2], HOLD, "{triploid_gt:?}");
+
+    // 5. Duplicate FORMAT GT keys on an unused defining site of a default pair
+    //    cannot hide a called ALT behind 0/0 in either field order, while a
+    //    clean single-GT reference record passes.
+    let clean_default = run_nine_gene_case(
+        "c19-default-clean-single-gt",
+        alleles,
+        "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t0/0:50\n",
+        "",
+        "CYP2C19",
+        false,
+        "*38/*38",
+        "Normal Metabolizer",
+        "N/A",
+    );
+    assert_eq!(clean_default[2], "Normal Metabolizer", "{clean_default:?}");
+    for (tag, sample_col) in [
+        ("c19-default-dup-gt-00-01", "0/0:0/1:50"),
+        ("c19-default-dup-gt-01-00", "0/1:0/0:50"),
+    ] {
+        let held = run_nine_gene_case(
+            tag,
+            alleles,
+            &format!("chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GT:GQ\t{sample_col}\n"),
+            "",
+            "CYP2C19",
+            false,
+            "*38/*38",
+            "Normal Metabolizer",
+            "N/A",
+        );
+        assert_eq!(held[2], HOLD, "{tag}: {held:?}");
     }
 }

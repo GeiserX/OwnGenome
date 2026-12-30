@@ -367,9 +367,14 @@ const LEGACY_PYPGX_GENES: [&str; 2] = ["CYP2B6", "SLCO1B1"];
 pub const LEGACY_PYPGX_LABEL: &str = "legacy pypgx 0.26.0 label";
 
 /// pypgx's phenotype of `gene`, marked when it is a legacy label.
+fn pypgx_evidence_held(phenotype: &str) -> bool {
+    phenotype == og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD
+}
+
 fn mark_legacy(gene: &str, phenotype: String) -> String {
     if !LEGACY_PYPGX_GENES.contains(&gene)
         || matches!(phenotype.as_str(), "" | "N/A" | "no pypgx phenotype rule")
+        || pypgx_evidence_held(&phenotype)
         || phenotype.contains(LEGACY_PYPGX_LABEL)
     {
         return phenotype;
@@ -449,13 +454,16 @@ pub(crate) fn compare_with_core_hold(
             (pg_dip, pg_phen)
         };
         let pg_ok = pypgx_called(gene, &pg_dip);
-        // Without a diplotype the label rests on no allele function.
-        let pg_phen = if pg_ok {
+        let pg_evidence_held = pypgx_evidence_held(&pg_phen);
+        // Without a diplotype (or when held for variant evidence) the label
+        // does not carry a legacy CPIC phenotype mark.
+        let pg_phen = if pg_ok && !pg_evidence_held {
             mark_legacy(gene, pg_phen)
         } else {
             pg_phen
         };
         let (matched, called_by) = match (pc_ok, pg_ok) {
+            (_, true) if pg_evidence_held => ("unresolved", "unresolved"),
             (true, true) if held_call.is_some() => ("unresolved", "unresolved"),
             (false, false) => continue,
             (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
@@ -574,8 +582,33 @@ pub fn pypgx_warnings(
         .map(|r| (r.gene.clone(), r))
         .collect();
     let mut lines = Vec::new();
+    let mut noted_held: HashSet<String> = HashSet::new();
+    let held_note = |gene: &str, dip: &str| {
+        format!(
+            "  NOTE: PyPGx called {gene} {dip}, but its phenotype was held pending defining-site variant evidence; no guidance rests on this PyPGx call."
+        )
+    };
     for c in calls {
         if held_back.contains(&c.gene) {
+            continue;
+        }
+        // Handle a PyPGx evidence hold before the complete-call early exit so
+        // every held gene (beside complete matching, complete differing,
+        // incomplete, or no-call PharmCAT rows) emits one neutral NOTE and
+        // never a drug-action WARNING or conflict line.
+        if let Some(p) = crate::tables::pypgx_call(pypgx, &c.gene)
+            && pypgx_called(&c.gene, &p.diplotype)
+            && pypgx_evidence_held(&p.phenotype)
+        {
+            if c.phenotype == crate::report::CYP2C19_REVIEW {
+                lines.push(
+                    "  NOTE: The PyPGx CYP2C19 call was excluded from guidance pending confirmation."
+                        .to_owned(),
+                );
+            } else {
+                lines.push(held_note(&c.gene, &p.diplotype));
+            }
+            noted_held.insert(c.gene.to_ascii_uppercase());
             continue;
         }
         // An incomplete call rests on positions PharmCAT never read and gets
@@ -642,6 +675,23 @@ pub fn pypgx_warnings(
             ));
         }
         lines.push("    Review them with the pypgx call and docs/32-pypgx.md.".to_owned());
+    }
+    // Emit one neutral NOTE for held PyPGx genes absent from PharmCAT's calls,
+    // deduplicated against genes already handled above.
+    let mut unmatched: Vec<&str> = pypgx.keys().map(String::as_str).collect();
+    unmatched.sort_unstable();
+    for gene in unmatched {
+        let key = gene.to_ascii_uppercase();
+        if noted_held.contains(&key) || held_back.iter().any(|h| h.eq_ignore_ascii_case(gene)) {
+            continue;
+        }
+        if let Some(p) = crate::tables::pypgx_call(pypgx, gene)
+            && pypgx_called(gene, &p.diplotype)
+            && pypgx_evidence_held(&p.phenotype)
+        {
+            lines.push(held_note(gene, &p.diplotype));
+            noted_held.insert(key);
+        }
     }
     lines
 }
@@ -2216,6 +2266,97 @@ mod tests {
             let stale = unconfirm_outside(&mut calls, &[row(passed)]);
             assert_eq!(stale.is_empty(), confirmed, "{label} against {passed}");
             assert_eq!(calls[0].called, confirmed, "{label} against {passed}");
+        }
+    }
+
+    /// A held PyPGx call (`PYPGX_EVIDENCE_HOLD`) compares as `unresolved` /
+    /// `unresolved`, skips legacy label decoration, and emits exactly one
+    /// neutral NOTE (never a drug-action WARNING or conflict line) across all
+    /// five PharmCAT states: complete matching, complete differing, incomplete,
+    /// no-call, and completely absent.
+    #[test]
+    fn held_pypgx_call_is_unresolved_with_one_neutral_note_in_every_pharmcat_state() {
+        let hold = og_steps::pgx_rules::PYPGX_EVIDENCE_HOLD;
+        let call =
+            |gene: &str, dip: &str, phen: &str, called: bool, unread: Vec<String>| GeneCall {
+                gene: gene.to_owned(),
+                outside: false,
+                source: crate::report::CallSource::Matcher,
+                diplotype: dip.to_owned(),
+                phenotype: phen.to_owned(),
+                called,
+                labels: if called {
+                    vec![dip.to_owned()]
+                } else {
+                    Vec::new()
+                },
+                phenotypes: if called {
+                    vec![phen.to_owned()]
+                } else {
+                    Vec::new()
+                },
+                note: None,
+                scores: Vec::new(),
+                unread,
+            };
+        let pg = |dip: &str| PypgxCall {
+            diplotype: dip.to_owned(),
+            phenotype: hold.to_owned(),
+            cnv: "Normal".to_owned(),
+        };
+        let calls = vec![
+            call("CYP2C19", "*1/*17", "Rapid Metabolizer", true, Vec::new()),
+            call("CYP2B6", "*1/*1", "Normal Metabolizer", true, Vec::new()),
+            call(
+                "SLCO1B1",
+                "*1/*5",
+                "Decreased Function",
+                true,
+                vec!["rs4149056".to_owned()],
+            ),
+            call("DPYD", "Unknown/Unknown", "No Result", false, Vec::new()),
+        ];
+        let mut pypgx = HashMap::new();
+        // 1. complete matching
+        pypgx.insert("CYP2C19".to_owned(), pg("*1/*17"));
+        // 2. complete differing (CYP2B6 also checks legacy label skip)
+        pypgx.insert("CYP2B6".to_owned(), pg("*1/*6x2"));
+        // 3. incomplete PharmCAT (SLCO1B1 also checks legacy label skip)
+        pypgx.insert("SLCO1B1".to_owned(), pg("*1/*5"));
+        // 4. PharmCAT no-call
+        pypgx.insert("DPYD".to_owned(), pg("c.1905+1G>A (*2A)/Reference"));
+        // 5. Completely absent from PharmCAT `calls`
+        pypgx.insert("UGT1A1".to_owned(), pg("*28/*36"));
+
+        let rows = compare(&calls, &pypgx);
+        for gene in ["CYP2C19", "CYP2B6", "SLCO1B1", "DPYD", "UGT1A1"] {
+            let r = rows
+                .iter()
+                .find(|r| r.gene == gene)
+                .unwrap_or_else(|| panic!("missing comparison row for {gene}"));
+            assert_eq!(r.matched, "unresolved", "{gene}: {r:?}");
+            assert_eq!(r.called_by, "unresolved", "{gene}: {r:?}");
+            assert_eq!(r.pypgx_phenotype, hold, "{gene}: no legacy label added");
+        }
+
+        let notes = pypgx_warnings(
+            &calls,
+            &pypgx,
+            &GuidanceMap::new(),
+            &Related::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(notes.len(), 5, "one neutral NOTE per held gene: {notes:#?}");
+        for line in &notes {
+            assert!(line.starts_with("  NOTE:"), "expected neutral NOTE: {line}");
+            assert!(!line.contains("WARNING"), "must not emit WARNING: {line}");
+        }
+        for gene in ["CYP2C19", "CYP2B6", "SLCO1B1", "DPYD", "UGT1A1"] {
+            assert_eq!(
+                notes.iter().filter(|l| l.contains(gene)).count(),
+                1,
+                "expected exactly one NOTE for {gene}: {notes:#?}"
+            );
         }
     }
 }
