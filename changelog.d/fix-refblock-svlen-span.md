@@ -1,0 +1,1 @@
+- **PGx (`refblock-fill` `SVLEN` span).** Rejected symbolic deletions described solely by `INFO/SVLEN` without `INFO/END` now suppress overlapping `0/0` reference calls and multi-base synthetic fills across the full VCF 4.5 post-anchor span (`POS + |SVLEN|`) across all listed ALTs, in both `--input-kind gvcf` and `--input-kind vcf` modes.
