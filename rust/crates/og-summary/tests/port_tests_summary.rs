@@ -1427,7 +1427,7 @@ fn pypgx_copy_number_and_probable_cyp2d6_keep_their_evidence() {
 #[test]
 fn cyp2d6_rows_of_pypgx_that_differ_are_no_result_in_either_order() {
     let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n";
-    let proof = "called\t2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies verified)\n";
+    let proof = "called\t2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies, phase and sites verified)\n";
     let no_proof = "called\t2/2 in the VCF\t50\tchr22:42130692 G>A GQ 50 AD 0,40\tnot PASS: chr22:42130692 G>A RefCall\tlow-confidence: check the reads\n";
     // The call with the proof and a copy number that is not two plain
     // copies (a duplication, or none from a VCF).
@@ -1490,7 +1490,7 @@ fn a_cyp2d6_row_of_pypgx_without_the_status_called_is_no_probable_call() {
     let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n";
     let row = |status: &str| {
         format!(
-            "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\t{status}\t2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies verified)\n"
+            "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\t{status}\t2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies, phase and sites verified)\n"
         )
     };
     let collect = |name: &str, status: &str| {
@@ -1537,7 +1537,7 @@ fn cyp2d6_rows_of_pypgx_that_differ_in_any_cell_are_no_probable_call_in_either_o
     let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n";
     let row = |variants: &str, gq: &str| {
         format!(
-            "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\tcalled\t{variants}\t{gq}\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies verified)\n"
+            "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\tcalled\t{variants}\t{gq}\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies, phase and sites verified)\n"
         )
     };
     let whole = row("2/2 in the VCF", "50");
@@ -1564,6 +1564,13 @@ fn cyp2d6_rows_of_pypgx_that_differ_in_any_cell_are_no_probable_call_in_either_o
     let summary = collect("pgx-cells-whole", whole.clone());
     expect(&summary, "cyp2d6.probable.diplotype", r#""*4/*4""#);
     expect(data(&summary, "pypgx"), "genes_called", "1");
+    // Prior dosage-only proof from before phase/site verification is rejected.
+    let prior = whole.replace(
+        "ok (defining ALT copies, phase and sites verified)",
+        "ok (defining ALT copies verified)",
+    );
+    let legacy = collect("pgx-cells-prior-proof", prior);
+    expect(&legacy, "cyp2d6.probable", "null");
 }
 
 /// The status column is `Status` however the header spells it: with a
@@ -1577,7 +1584,7 @@ fn a_status_column_of_pypgx_that_is_spaced_or_named_twice_gives_no_probable_call
     let start = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource";
     let tail = "Defining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality";
     let cells = "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM";
-    let proof = "2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies verified)";
+    let proof = "2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies, phase and sites verified)";
     let collect = |name: &str, status_head: &str, status: &str| {
         let d = Sample::new(name, "S");
         put_pgx_evidence(&d, "ok");
@@ -3285,7 +3292,7 @@ fn a_pypgx_table_with_a_damaged_status_name_is_not_read_as_an_earlier_layout() {
     let start = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource";
     let tail = "Defining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality";
     let cells = "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM";
-    let proof = "2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies verified)";
+    let proof = "2/2 in the VCF\t50\tchr22:42128945 C>T GQ 50 AD 0,40\tPASS\tok (defining ALT copies, phase and sites verified)";
     let collect = |name: &str, table: String| {
         let d = Sample::new(name, "S");
         put_pgx_evidence(&d, "ok");

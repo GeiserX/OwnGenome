@@ -2540,7 +2540,7 @@ fn cyp2d6_summary_beside(
 #[test]
 fn cyp2d6_is_not_verified_against_a_structural_mark_a_copy_number_change_or_two_records() {
     type Record = (&'static str, &'static str, &'static str, &'static str);
-    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_DOSAGE_OK;
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_VERIFIED;
     const HELD: &str = "Indeterminate (CYP2D6 variant evidence)";
     let hom: Record = ("42128945", "C", "T", "1/1");
     let het: Record = ("42128945", "C", "T", "0/1");
@@ -2667,7 +2667,7 @@ fn cyp2d6_is_not_verified_against_a_structural_mark_a_copy_number_change_or_two_
 /// that it fits.
 #[test]
 fn cyp2d6_is_not_verified_by_a_record_of_two_samples() {
-    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_DOSAGE_OK;
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_VERIFIED;
     for (n, (gt, second, why)) in [
         ("0/1", None, Some("GT 0/1 has 1 ALT copy")),
         (
@@ -2702,6 +2702,183 @@ fn cyp2d6_is_not_verified_by_a_record_of_two_samples() {
         assert_eq!(row[2] == "Poor Metabolizer", why.is_none(), "{row:?}");
         assert!(row[9].contains(why.unwrap_or("PASS")), "{row:?}");
     }
+}
+
+/// Mixed-width multi-sample VCF (two-sample header, 11-column unexplained ALT
+/// row, 10-column defining-site row) must never mint CYP2D6_GT_VERIFIED.
+struct RunOut {
+    code: u8,
+    err: String,
+}
+
+fn write(path: &Path, text: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, text).unwrap();
+}
+
+fn run_summary(args: &[&str]) -> RunOut {
+    let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let mut err = Vec::new();
+    let code = og_steps::pypgx_summary::cli(&owned, &mut Vec::new(), &mut err);
+    RunOut {
+        code,
+        err: String::from_utf8_lossy(&err).into_owned(),
+    }
+}
+
+fn tsv(path: &Path) -> Vec<Vec<String>> {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| l.split('\t').map(str::to_owned).collect())
+        .collect()
+}
+
+#[test]
+fn cyp2d6_rejects_mixed_width_multisample_and_dual_contig_vcfs() {
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_VERIFIED;
+    const HOLD: &str = "Indeterminate (CYP2D6 variant evidence)";
+
+    // Case 1: mixed-width multi-sample input (two-sample header, 11-col extra ALT + 10-col row).
+    let tmp = Scratch::new("cyp2d6-mixed-width-multi");
+    let vcf = tmp.0.join("mixed.vcf.gz");
+    write_indexed_vcf(
+        &vcf,
+        concat!(
+            "##fileformat=VCFv4.2\n",
+            "##contig=<ID=chr22,length=50818468>\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n",
+            "chr22\t42127803\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t0/1:50\t0/0:50\n",
+            "chr22\t42128945\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t1/1:50\n",
+        ),
+    );
+    let data = tmp.0.join("pypgx-data");
+    write(&data.join("allele-table.csv"), CYP2D6_ALLELES);
+    write(
+        &data.join("gene-table.csv"),
+        "Gene,Target,PhenotypeMethod\nCYP2D6,TRUE,ActivityScore\n",
+    );
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join("CYP2D6/results.zip"),
+        "*4/*4",
+        "Poor Metabolizer",
+        "Normal",
+    );
+    let out = tmp.0.join("summary.tsv");
+    let r = run_summary(&[
+        "--outbase",
+        outbase.to_str().unwrap(),
+        "--bam-genes",
+        "CYP2D6",
+        "--vcf-genes",
+        "",
+        "--vcf",
+        vcf.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--pypgx-data",
+        data.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    let rows = tsv(&out);
+    assert_ne!(rows[1][10], VERIFIED, "{rows:?}");
+    assert_eq!(rows[1][2], HOLD, "{rows:?}");
+
+    // Case 2: dual-contig spelling (chr22:42128945 C>T 1/1 + 22:42127803 C>T 0/1) must hold.
+    let tmp2 = Scratch::new("cyp2d6-dual-contig");
+    let vcf2 = tmp2.0.join("dual.vcf.gz");
+    write_indexed_vcf(
+        &vcf2,
+        concat!(
+            "##fileformat=VCFv4.2\n",
+            "##contig=<ID=chr22,length=50818468>\n",
+            "##contig=<ID=22,length=50818468>\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+            "chr22\t42128945\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t1/1:50\n",
+            "22\t42127803\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t0/1:50\n",
+        ),
+    );
+    let data2 = tmp2.0.join("pypgx-data");
+    write(&data2.join("allele-table.csv"), CYP2D6_ALLELES);
+    write(
+        &data2.join("gene-table.csv"),
+        "Gene,Target,PhenotypeMethod\nCYP2D6,TRUE,ActivityScore\n",
+    );
+    let outbase2 = tmp2.0.join("out");
+    results_zip(
+        &outbase2.join("CYP2D6/results.zip"),
+        "*4/*4",
+        "Poor Metabolizer",
+        "Normal",
+    );
+    let out2 = tmp2.0.join("summary.tsv");
+    let r2 = run_summary(&[
+        "--outbase",
+        outbase2.to_str().unwrap(),
+        "--bam-genes",
+        "CYP2D6",
+        "--vcf-genes",
+        "",
+        "--vcf",
+        vcf2.to_str().unwrap(),
+        "--out",
+        out2.to_str().unwrap(),
+        "--pypgx-data",
+        data2.to_str().unwrap(),
+    ]);
+    assert_eq!(r2.code, 0, "{}", r2.err);
+    let rows2 = tsv(&out2);
+    assert_ne!(rows2[1][10], VERIFIED, "{rows2:?}");
+    assert_eq!(rows2[1][2], HOLD, "{rows2:?}");
+
+    // Case 3: header-only alias (both chr22 and 22 in header, only 22 indexed) verifies cleanly.
+    let tmp3 = Scratch::new("cyp2d6-header-alias");
+    let vcf3 = tmp3.0.join("alias.vcf.gz");
+    write_indexed_vcf(
+        &vcf3,
+        concat!(
+            "##fileformat=VCFv4.2\n",
+            "##contig=<ID=chr22,length=50818468>\n",
+            "##contig=<ID=22,length=50818468>\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+            "22\t42128945\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t1/1:50\n",
+        ),
+    );
+    let data3 = tmp3.0.join("pypgx-data");
+    write(&data3.join("allele-table.csv"), CYP2D6_ALLELES);
+    write(
+        &data3.join("gene-table.csv"),
+        "Gene,Target,PhenotypeMethod\nCYP2D6,TRUE,ActivityScore\n",
+    );
+    let outbase3 = tmp3.0.join("out");
+    results_zip(
+        &outbase3.join("CYP2D6/results.zip"),
+        "*4/*4",
+        "Poor Metabolizer",
+        "Normal",
+    );
+    let out3 = tmp3.0.join("summary.tsv");
+    let r3 = run_summary(&[
+        "--outbase",
+        outbase3.to_str().unwrap(),
+        "--bam-genes",
+        "CYP2D6",
+        "--vcf-genes",
+        "",
+        "--vcf",
+        vcf3.to_str().unwrap(),
+        "--out",
+        out3.to_str().unwrap(),
+        "--pypgx-data",
+        data3.to_str().unwrap(),
+    ]);
+    assert_eq!(r3.code, 0, "{}", r3.err);
+    let rows3 = tsv(&out3);
+    assert_eq!(rows3[1][10], VERIFIED, "{rows3:?}");
+    assert_eq!(rows3[1][2], "Poor Metabolizer", "{rows3:?}");
 }
 
 /// The CYP2C19 marker is read from single-sample records only: a second
@@ -2747,7 +2924,7 @@ fn cyp2d6_is_verified_only_when_the_alt_copies_fit_a_two_copy_call() {
         Option<&'static str>,
         &'static str,
     );
-    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_DOSAGE_OK;
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_VERIFIED;
     const HELD: &str = "Indeterminate (CYP2D6 variant evidence)";
     let (c611, c803, c941, c945) = (
         ("42126611", "C", "G"),
@@ -2788,11 +2965,57 @@ fn cyp2d6_is_verified_only_when_the_alt_copies_fit_a_two_copy_call() {
             "the call needs 2",
         ),
         (
-            "het-pair",
+            "het-pair-unphased",
             "*2/*4",
             vec![at(c611, "0/1"), at(c941, "0/1"), at(c945, "0/1")],
+            None,
+            "phase does not verify",
+        ),
+        (
+            "het-pair-phased-cis-conflict",
+            "*2/*4",
+            vec![at(c611, "1|0"), at(c941, "1|0"), at(c945, "1|0")],
+            None,
+            "phase does not verify",
+        ),
+        (
+            "het-pair-phased-trans",
+            "*2/*4",
+            vec![at(c611, "1|0"), at(c941, "1|0"), at(c945, "0|1")],
             Some("Intermediate Metabolizer"),
             "",
+        ),
+        (
+            "het-pair-phased-opposite-orientation",
+            "*2/*4",
+            vec![at(c611, "0|1"), at(c941, "0|1"), at(c945, "1|0")],
+            Some("Intermediate Metabolizer"),
+            "",
+        ),
+        (
+            "het-pair-phased-swapped-diplotype",
+            "*4/*2",
+            vec![at(c611, "1|0"), at(c941, "1|0"), at(c945, "0|1")],
+            Some("Intermediate Metabolizer"),
+            "",
+        ),
+        (
+            "extra-alt-at-other-defining-site",
+            "*4/*4",
+            vec![at(c803, "0/1"), at(c945, "1/1")],
+            None,
+            "unexplained ALT",
+        ),
+        (
+            "extra-alt-at-same-defining-site",
+            "*2/*4",
+            vec![
+                at(c611, "1|0"),
+                at(c941, "1|0"),
+                ("42128945", "C", "T,A", "2|1"),
+            ],
+            None,
+            "unexplained ALT",
         ),
         (
             "het-on-hom",
@@ -2873,6 +3096,109 @@ fn cyp2d6_is_verified_only_when_the_alt_copies_fit_a_two_copy_call() {
             }
         }
     }
+}
+
+/// Step 36 boundary: when PyPGx's CYP2D6 row is held by the strict phase or
+/// unexplained-ALT check, an agreeing PASS Cyrius call with an `ok` depth check
+/// still passes consensus while flagging weak PyPGx evidence.
+#[test]
+fn cyp2d6_held_by_phase_still_passes_step36_with_agreeing_cyrius_as_weak_evidence() {
+    let tmp = Scratch::new("cyp2d6-cyrius-boundary");
+    let row = cyp2d6_summary(
+        &tmp,
+        "*4/*41",
+        &[
+            ("42126611", "C", "G", "1|0"),
+            ("42127803", "C", "T", "1|0"),
+            ("42127941", "G", "A", "1|0"),
+            ("42128945", "C", "T", "1|0"),
+        ],
+    );
+    assert_eq!(row[2], "Indeterminate (CYP2D6 variant evidence)");
+    assert!(row[9].contains("phase does not verify"), "{row:?}");
+    let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n";
+    let table = format!("{head}{}\n", row.join("\t"));
+    let pypgx_tsv = tmp.path("pypgx.tsv");
+    let cyrius_tsv = tmp.path("cyrius.tsv");
+    let depth_tsv = tmp.path("depth.tsv");
+    fs::write(&pypgx_tsv, &table).unwrap();
+    let cyrius_head = "Sample\tGenotype\tFilter\n";
+    fs::write(&cyrius_tsv, format!("{cyrius_head}S\t*4/*41\tPASS\n")).unwrap();
+    fs::write(&depth_tsv, "status\tok\nmessage\t\n").unwrap();
+    let inputs = og_steps::pgx_rules::Inputs {
+        pypgx: Some(pypgx_tsv),
+        cyrius: Some(cyrius_tsv),
+        depth_check: Some(depth_tsv),
+        ..Default::default()
+    };
+    let rows = og_steps::pgx_rules::decide(&inputs).unwrap();
+    let cyp = rows.iter().find(|r| r.gene == "CYP2D6").unwrap();
+    assert_eq!(
+        cyp.decision,
+        og_steps::pgx_rules::Decision::Passed("*4/*41".to_owned())
+    );
+    assert!(
+        cyp.evidence
+            .contains("weak evidence (CYP2D6 phase does not verify"),
+        "{}",
+        cyp.evidence
+    );
+}
+
+#[test]
+fn cyp2d6_rejects_disconnected_phase_sets_for_multi_site_pair() {
+    let tmp = Scratch::new("cyp2d6-disconnected-ps");
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::copy(
+        fixtures().join("summary/gene-table.csv"),
+        data.join("gene-table.csv"),
+    )
+    .unwrap();
+    fs::write(data.join("allele-table.csv"), CYP2D6_ALLELES).unwrap();
+    let vcf_text = "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr22,length=50818468>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+         ##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"p\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+         chr22\t42126611\t.\tC\tG\t50\tPASS\t.\tGT:GQ:AD:PS\t1|0:50:20,20:100\n\
+         chr22\t42127941\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD:PS\t1|0:50:20,20:100\n\
+         chr22\t42128945\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD:PS\t0|1:50:20,20:200\n";
+    let vcf = tmp.0.join("cyp2d6.vcf.gz");
+    write_indexed_vcf(&vcf, vcf_text);
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join("CYP2D6/results.zip"),
+        "*2/*4",
+        "Indeterminate",
+        "Normal",
+    );
+    let out = tmp.path("cyp2d6.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: vec!["CYP2D6".to_owned()],
+        vcf_genes: Vec::new(),
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        depth_check: None,
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    let row: Vec<String> = fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(row[2], "Indeterminate (CYP2D6 variant evidence)", "{row:?}");
+    assert!(row[9].contains("phase does not verify"), "{row:?}");
+    assert_ne!(row[10], og_steps::pgx_rules::CYP2D6_GT_VERIFIED, "{row:?}");
 }
 
 /// A table of this step 32 whose status column has lost its name, or has a
@@ -4304,4 +4630,172 @@ fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
                 .to_owned()
         )
     );
+}
+
+/// Malformed GT tokens (e.g. `+1/+1`) at CYP2C19 rs4244285 must never be
+/// dropped into verified zero or NotRead: both standalone marker and summary
+/// return Unresolved with blank Core_dosage, alone and beside 0/0 in either
+/// order, while a clean 0/0 control stays verified Dosage(0).
+#[test]
+fn cyp2c19_malformed_gt_returns_unresolved_and_blank_core_dosage() {
+    use og_steps::pypgx_summary::{Cyp2c19Marker, cyp2c19_vcf_marker};
+    let d = Scratch::new("cyp2c19-malformed-gt");
+    let zero = "chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ\t0/0:50\n";
+    let bad = "chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ\t+1/+1:50\n";
+
+    // Clean zero control
+    let vcf_clean = d.0.join("clean.vcf.gz");
+    write_indexed_vcf(&vcf_clean, &format!("{CYP2C19_VCF_HEADER}{zero}"));
+    assert_eq!(
+        cyp2c19_vcf_marker(&vcf_clean.display().to_string(), 20).unwrap(),
+        Cyp2c19Marker::Dosage(0)
+    );
+    let clean_row = cyp2c19_summary(
+        &d,
+        &vcf_clean.to_string_lossy(),
+        fx("summary"),
+        Some("*17/*17"),
+    );
+    assert_eq!(clean_row[11], "0", "{clean_row:?}");
+    assert_eq!(clean_row[1], "*17/*17", "{clean_row:?}");
+
+    let bad_low_gq = "chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ\t+1/+1:12\n";
+    let bad_lowqual = "chr10\t94781859\t.\tG\tA\t50\tLowQual\t.\tGT:GQ\t+1/+1:50\n";
+    let bad_ft = "chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:FT\t+1/+1:50:LowGQ\n";
+
+    // Malformed alone (passing, low GQ, LowQual, failed FT), 0/0 then +1/+1,
+    // and +1/+1 then 0/0 -> all Unresolved + blank Core_dosage + review phenotype.
+    for (tag, body) in [
+        ("bad-alone", bad.to_owned()),
+        ("bad-low-gq", bad_low_gq.to_owned()),
+        ("bad-lowqual", bad_lowqual.to_owned()),
+        ("bad-failed-ft", bad_ft.to_owned()),
+        ("zero-then-bad", format!("{zero}{bad}")),
+        ("bad-then-zero", format!("{bad}{zero}")),
+    ] {
+        let vcf = d.0.join(format!("{tag}.vcf.gz"));
+        write_indexed_vcf(&vcf, &format!("{CYP2C19_VCF_HEADER}{body}"));
+        assert_eq!(
+            cyp2c19_vcf_marker(&vcf.display().to_string(), 20).unwrap(),
+            Cyp2c19Marker::Unresolved,
+            "{tag}: standalone marker"
+        );
+        let row = cyp2c19_summary(&d, &vcf.to_string_lossy(), fx("summary"), Some("*17/*17"));
+        assert_eq!(row[11], "", "{tag}: Core_dosage must stay blank: {row:?}");
+        assert_eq!(row[1], "Indeterminate", "{tag}: {row:?}");
+        assert!(
+            row[2].contains("rs4244285-A needs diplotype review"),
+            "{tag}: {row:?}"
+        );
+    }
+}
+
+/// Duplicate evidence FORMAT keys (`GT:GT`, `FT:FT`, `GQ:GQ`, `PS:PS`) cannot
+/// supply positive proof for CYP2D6 or hide a called ALT at an unused defining
+/// site, in either field order, while a clean single-GT record and a genuinely
+/// missing unused defining site still receive `CYP2D6_GT_VERIFIED`.
+#[test]
+fn duplicate_format_keys_cannot_supply_positive_proof_or_hide_unexplained_alt() {
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_VERIFIED;
+    const HELD: &str = "Indeterminate (CYP2D6 variant evidence)";
+    let alleles = concat!(
+        "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n",
+        "CYP2D6,*1,1.0,Normal Function,N/A,N/A,N/A,N/A,FALSE\n",
+        "CYP2D6,*4,0.0,No Function,N/A,N/A,22-42128945-C-T,N/A,FALSE\n",
+        "CYP2D6,*10,0.25,Decreased Function,N/A,N/A,22-42130692-G-A,N/A,FALSE\n",
+    );
+    let run_cyp2d6 = |tag: &str, body: &str| {
+        let tmp = Scratch::new(tag);
+        let data = tmp.0.join("pypgx-data");
+        fs::create_dir_all(&data).unwrap();
+        fs::copy(
+            fixtures().join("summary/gene-table.csv"),
+            data.join("gene-table.csv"),
+        )
+        .unwrap();
+        fs::write(data.join("allele-table.csv"), alleles).unwrap();
+        let vcf = tmp.0.join("cyp2d6.vcf.gz");
+        write_indexed_vcf(
+            &vcf,
+            &format!(
+                "##fileformat=VCFv4.2\n##contig=<ID=chr22,length=50818468>\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{body}"
+            ),
+        );
+        let outbase = tmp.0.join("out");
+        results_zip(
+            &outbase.join("CYP2D6/results.zip"),
+            "*4/*4",
+            "Indeterminate",
+            "Normal",
+        );
+        let out = tmp.path("cyp2d6.tsv");
+        let args = og_steps::pypgx_summary::Args {
+            outbase: outbase.display().to_string(),
+            bam_genes: vec!["CYP2D6".to_owned()],
+            vcf_genes: Vec::new(),
+            vcf: vcf.display().to_string(),
+            out: out.clone(),
+            not_callable: Vec::new(),
+            depth_check: None,
+            gq_floor: 20,
+            pypgx_data: Some(data.display().to_string()),
+        };
+        og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+        fs::read_to_string(out)
+            .unwrap()
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split('\t')
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+
+    // Clean single-GT control (unused *10 site genuinely missing -> allowed)
+    let clean = run_cyp2d6(
+        "dup-fmt-clean",
+        "chr22\t42128945\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t1/1:50\n",
+    );
+    assert_eq!(
+        (clean[2].as_str(), clean[9].as_str(), clean[10].as_str()),
+        ("Poor Metabolizer", "PASS", VERIFIED),
+        "{clean:?}"
+    );
+
+    // Duplicate GT, FT, GQ, and PS on the defining site in both orders -> held
+    for (tag, fmt_col, sample_col) in [
+        ("dup-gt-11-00", "GT:GT:GQ", "1/1:0/0:50"),
+        ("dup-gt-00-11", "GT:GT:GQ", "0/0:1/1:50"),
+        ("dup-ft-pass-fail", "FT:FT:GT:GQ", "PASS:LowGQ:1/1:50"),
+        ("dup-ft-fail-pass", "FT:FT:GT:GQ", "LowGQ:PASS:1/1:50"),
+        ("dup-gq-50-10", "GQ:GQ:GT", "50:10:1/1"),
+        ("dup-gq-10-50", "GQ:GQ:GT", "10:50:1/1"),
+        ("dup-ps-100-200", "GT:GQ:PS:PS", "1/1:50:100:200"),
+        ("dup-ps-200-100", "GT:GQ:PS:PS", "1/1:50:200:100"),
+        ("dup-ad-0-40-40-0", "GT:GQ:AD:AD", "1/1:50:0,40:40,0"),
+    ] {
+        let row = run_cyp2d6(
+            tag,
+            &format!("chr22\t42128945\t.\tC\tT\t50\tPASS\t.\t{fmt_col}\t{sample_col}\n"),
+        );
+        assert_eq!(row[2], HELD, "{tag}: must hold: {row:?}");
+        assert_ne!(row[10], VERIFIED, "{tag}: must not verify: {row:?}");
+    }
+
+    // Duplicate GT on unused defining site (*10) hiding 0/1 behind 0/0 in both orders -> held
+    for (tag, sample_col) in [
+        ("dup-unused-00-01", "0/0:0/1:50"),
+        ("dup-unused-01-00", "0/1:0/0:50"),
+    ] {
+        let row = run_cyp2d6(
+            tag,
+            &format!(
+                "chr22\t42128945\t.\tC\tT\t50\tPASS\t.\tGT:GQ\t1/1:50\n\
+                 chr22\t42130692\t.\tG\tA\t50\tPASS\t.\tGT:GT:GQ\t{sample_col}\n"
+            ),
+        );
+        assert_eq!(row[2], HELD, "{tag}: must hold: {row:?}");
+        assert_ne!(row[10], VERIFIED, "{tag}: must not verify: {row:?}");
+    }
 }

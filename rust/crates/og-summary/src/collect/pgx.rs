@@ -9,10 +9,11 @@ use super::scan::FolderIndex;
 use super::sections::Data;
 use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
+pub use og_steps::pgx_rules::{CYP2D6_GT_DOSAGE_OK, CYP2D6_GT_PRESENT, CYP2D6_GT_VERIFIED};
 use og_steps::pgx_rules::{
-    CYP2D6_GT_DOSAGE_OK, Columns, GeneRows, depth_check_table, gene_depth_verdicts, gene_name,
-    is_cyp2d6_call, is_gene_call, pypgx_columns, pypgx_gene_rows, pypgx_status_counts,
-    pypgx_uncalled_status, same_diplotype,
+    Columns, GeneRows, depth_check_table, gene_depth_verdicts, gene_name, is_cyp2d6_call,
+    is_gene_call, pypgx_columns, pypgx_gene_rows, pypgx_status_counts, pypgx_uncalled_status,
+    same_diplotype,
 };
 use og_steps::pypgx_summary::{DEPTH_STATUS, LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
@@ -975,12 +976,11 @@ pub struct Cyp2d6 {
 
 /// The PyPGx evidence needed to keep a probable, one-caller CYP2D6 call:
 /// step 32 gave the row the status `called`, the depth check passed, every
-/// defining variant passed, and step 32 counted the ALT copies
-/// ([`CYP2D6_GT_DOSAGE_OK`]). The quality step 32 wrote before it counted
-/// them ([`CYP2D6_GT_PRESENT`](og_steps::pgx_rules::CYP2D6_GT_PRESENT)) is
-/// no proof: such a run needs step 32 again. A row with the proof and
-/// another status, or none, was not written by the step that counts
-/// copies: that step writes `called` beside every call.
+/// defining variant passed, and step 32 verified ALT copies, strict phase,
+/// and all CYP2D6 defining sites ([`CYP2D6_GT_VERIFIED`]). Prior tokens
+/// ([`CYP2D6_GT_DOSAGE_OK`] and [`CYP2D6_GT_PRESENT`]) are no longer proof:
+/// such a run needs step 32 again. A row with the proof and another status,
+/// or none, was not written by the step that verifies calls.
 pub fn verified_cyp2d6_evidence(
     status: Option<&str>,
     depth_status: Option<&str>,
@@ -990,7 +990,7 @@ pub fn verified_cyp2d6_evidence(
     status == Some("called")
         && depth_status == Some("ok")
         && defining_filter == Some("PASS")
-        && quality == Some(CYP2D6_GT_DOSAGE_OK)
+        && quality == Some(CYP2D6_GT_VERIFIED)
 }
 
 /// [`verified_cyp2d6_evidence`] for `diplotype`, which must be a call the
@@ -1012,6 +1012,28 @@ pub fn verified_cyp2d6_call(
     og_steps::pypgx_summary::cyp2d6_two_copy_call(diplotype)
         && cnv.is_some_and(og_steps::pypgx_summary::cyp2d6_cnv_normal)
         && verified_cyp2d6_evidence(status, depth_status, defining_filter, quality)
+}
+
+/// Shared saved-summary predicate for both report rendering and facts export:
+/// confirms that a saved probable CYP2D6 call matches the saved PyPGx row and
+/// carries current verified proof ([`CYP2D6_GT_VERIFIED`]).
+#[allow(clippy::too_many_arguments)]
+pub fn verified_saved_cyp2d6_probable(
+    called: &str,
+    phenotype: Option<&str>,
+    calls_pypgx: Option<&str>,
+    pypgx_cyp2d6: Option<&str>,
+    cnv: Option<&str>,
+    status: Option<&str>,
+    depth_status: Option<&str>,
+    defining_filter: Option<&str>,
+    quality: Option<&str>,
+) -> bool {
+    pypgx_cyp2d6.is_some_and(|d| same_diplotype(d, called))
+        && calls_pypgx.is_some_and(|d| same_diplotype(d, called))
+        && phenotype.is_some()
+        && phenotype == cyp2d6_phenotype(called)
+        && verified_cyp2d6_call(called, cnv, status, depth_status, defining_filter, quality)
 }
 
 /// `probable_cyp2d6`: pypgx's call when it is the only usable one.
@@ -1366,7 +1388,7 @@ mod tests {
             probable("*2/*41", Some("Normal"), e.as_ref(), c, Some(depth))
         };
         assert_eq!(
-            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), None, "ok"),
+            p(ev("PASS", CYP2D6_GT_VERIFIED), None, "ok"),
             Some(Probable {
                 diplotype: "*2/*41".into(),
                 phenotype: "Normal Metabolizer".into()
@@ -1376,21 +1398,17 @@ mod tests {
         // another status, or none, is not its proof of a call.
         for status in ["failed", "no call", "", "Called", "no call (depth check)"] {
             assert!(
-                p(with_status("PASS", CYP2D6_GT_DOSAGE_OK, status), None, "ok").is_none(),
+                p(with_status("PASS", CYP2D6_GT_VERIFIED, status), None, "ok").is_none(),
                 "status {status:?}"
             );
         }
-        // The quality of a run from before the copies were counted, and the
-        // proof beside a call it cannot be for, keep no call.
-        assert!(
-            p(
-                ev("PASS", og_steps::pgx_rules::CYP2D6_GT_PRESENT),
-                None,
-                "ok"
-            )
-            .is_none(),
-            "the unversioned quality"
-        );
+        // Prior proofs (dosage-only and presence-only) are no longer accepted.
+        for prior in [CYP2D6_GT_DOSAGE_OK, CYP2D6_GT_PRESENT] {
+            assert!(
+                p(ev("PASS", prior), None, "ok").is_none(),
+                "prior proof {prior:?}"
+            );
+        }
         for structural in [
             "*2x2/*41",
             "*4/*5",
@@ -1405,7 +1423,7 @@ mod tests {
             "*4/*2x≥3",
             "*4xN/*41",
         ] {
-            let e = ev("PASS", CYP2D6_GT_DOSAGE_OK);
+            let e = ev("PASS", CYP2D6_GT_VERIFIED);
             assert!(
                 probable(structural, Some("Normal"), e.as_ref(), None, Some("ok")).is_none(),
                 "{structural}"
@@ -1421,7 +1439,7 @@ mod tests {
             Some(""),
             Some("not called: pypgx gave no copy-number call"),
         ] {
-            let e = ev("PASS", CYP2D6_GT_DOSAGE_OK);
+            let e = ev("PASS", CYP2D6_GT_VERIFIED);
             assert!(
                 probable("*2/*41", cnv, e.as_ref(), None, Some("ok")).is_none(),
                 "{cnv:?}"
@@ -1429,16 +1447,16 @@ mod tests {
         }
         let none = cy("None", "Not_assigned_to_haplotypes");
         assert!(
-            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), Some(&none), "ok").is_some(),
+            p(ev("PASS", CYP2D6_GT_VERIFIED), Some(&none), "ok").is_some(),
             "Cyrius ran, no call"
         );
         assert!(
-            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), None, "unreliable").is_none(),
+            p(ev("PASS", CYP2D6_GT_VERIFIED), None, "unreliable").is_none(),
             "a failed depth check"
         );
         let call = cy("*2/*41", "PASS");
         assert!(
-            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), Some(&call), "ok").is_none(),
+            p(ev("PASS", CYP2D6_GT_VERIFIED), Some(&call), "ok").is_none(),
             "two callers decide"
         );
         for (filter, quality) in [
@@ -1459,7 +1477,7 @@ mod tests {
             p(None, None, "ok").is_none(),
             "a summary without the columns"
         );
-        let verified = ev("PASS", CYP2D6_GT_DOSAGE_OK);
+        let verified = ev("PASS", CYP2D6_GT_VERIFIED);
         let normal = Some("Normal");
         assert!(probable("*2/*41", normal, verified.as_ref(), None, None).is_none());
         assert!(probable("None", normal, verified.as_ref(), None, Some("ok")).is_none());
