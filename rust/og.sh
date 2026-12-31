@@ -107,6 +107,7 @@ EMBEDDED_ASSETS=(
   assets/clingen_region_dosage.tsv
   assets/caveats.tsv
   assets/caveat_surfaces.tsv
+  assets/gene_overlap_exons.tsv
   bin/cn_loci.tsv
 )
 
