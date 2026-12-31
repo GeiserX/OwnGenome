@@ -15767,3 +15767,56 @@ fn a_gene_the_variant_is_not_in_takes_no_part_in_the_fact() {
     let (b, _) = run("shared-pair", &clinvar(&format!("{real},{other}")));
     assert_ne!(of(&b, "HADHB"), ["carrier"], "{:?}", facts(&b));
 }
+
+/// A hit held for a gene is no second hit beside a deletion of that gene: the
+/// one deleted copy stays a carrier finding, and the hit a call left out.
+#[test]
+fn a_hit_held_for_a_gene_leaves_its_deletion_a_carrier_finding() {
+    let table = sv_table(&[del("HADHB", "2", 26_255_000, 26_265_000)]);
+    let shared = named(
+        &hit(
+            "chr2",
+            26_244_572,
+            "HADHA,HADHB",
+            "het",
+            "Pathogenic",
+            1,
+            None,
+        ),
+        "Mitochondrial trifunctional protein deficiency",
+    );
+    let held = shared.replace(
+        r#""gene":"HADHA,HADHB","#,
+        r#""gene":"HADHA,HADHB","genes_elsewhere":["HADHB"],"gene_note":"not in HADHB","#,
+    );
+    assert_ne!(held, shared);
+    for (name, record, category) in [
+        ("held", &held, "carrier"),
+        // Control: without the mark the same hit can be the second change.
+        ("shared", &shared, "monogenic_pathogenic"),
+    ] {
+        let b = sv_run_with(
+            &format!("sv-gene-elsewhere-{name}"),
+            &swap("clinvar", &clinvar(record)),
+            &but(&[(ANNOTSV, table.clone())]),
+            |s| s,
+        );
+        let f = only(&b);
+        let said = st(f, &["summary"]);
+        assert_eq!(st(f, &["gene"]), "HADHB", "{name}");
+        assert_eq!(st(f, &["category"]), category, "{name}: {said}");
+        assert_eq!(
+            said.contains("ClinVar match") || said.contains("another disease-causing change"),
+            name == "shared",
+            "{name}: {said}"
+        );
+        assert_eq!(
+            coverage(&b, "HADHB")
+                .iter()
+                .any(|c| st(c, &["note"]).contains("not in HADHB")),
+            name == "held",
+            "{name}: {:?}",
+            coverage(&b, "HADHB")
+        );
+    }
+}
