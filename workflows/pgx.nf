@@ -192,10 +192,13 @@ workflow PGX {
             Channel.value(file("${projectDir}/scripts/lib/cyrius.sh", checkIfExists: true))
         )
         ch_cyrius_results = CYRIUS.out.cyp2d6_results.map { meta, tsv ->
-            def call = tsv.text
-            if (call.contains('not_run_long_reads')) {
+            def filters = tsv.readLines().drop(1).collect { line ->
+                def cols = line.split('\t', -1)
+                cols.size() > 2 ? cols[2].trim() : ''
+            }
+            if (filters.contains('not_run_long_reads')) {
                 log.warn 'Cyrius did not run (not_run_long_reads). Unsupported platform (long reads).'
-            } else if (call.contains('not_installed')) {
+            } else if (filters.contains('not_installed')) {
                 log.warn 'Cyrius did not run (not_installed). Run scripts/setup.sh --cyrius for this version.'
             }
             tuple(meta, tsv)
