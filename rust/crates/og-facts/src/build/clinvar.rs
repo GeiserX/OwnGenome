@@ -602,7 +602,6 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         }
         // The other genes keep it as a call left out, with the reason.
         for g in genes.iter().filter(|g| !attributed(g) && gene_ok(g)) {
-            ctx.sv.add_sequence_call(g, false);
             let why = text(h, &["gene_note"]).unwrap_or("the variant lies in another gene");
             ctx.leave_out(g, &format!("{sig} {g} {at}"), why);
         }
