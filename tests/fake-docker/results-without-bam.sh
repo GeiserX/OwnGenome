@@ -162,8 +162,9 @@ run_expect 1 stop-08 "${SCRIPTS}/08-hla-typing.sh" sample1
 output_has stop-08 '^ERROR: File not found: .*sample1_sorted\.bam\.bai$'
 gone stop-08 "$HLA" "$OPTITYPE" "$KIR_TYPES" "$CALLS_36" "$TABLE_36"
 restore
+rm -f "${BAM}.bai"
 run_expect 1 stop-21 "${SCRIPTS}/21-cyrius.sh" sample1
-output_has stop-21 '^ERROR: Cyrius .* is not installed'
+output_has stop-21 '^ERROR: Required file not found: .*sample1_sorted\.bam\.bai$'
 gone stop-21 "$CYP" "$CALLS_36" "$TABLE_36"
 
 # A result of 1.0.1 made in a way this release has replaced.

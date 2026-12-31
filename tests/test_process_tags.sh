@@ -13,7 +13,7 @@ scan() {
     FNR == 1 {name = ""}
     /^process [A-Z0-9_]+ *\{/ {name = $2; tag = "no"; meta = 0}
     name == "" {next}
-    /^ *tag *["{].*meta\.id/ {tag = "yes"}
+    /^ *tag *("\$(\{meta\.id\}|meta\.id)(["]|[:])|\{ *("\$(\{meta\.id\}|meta\.id)(["]|[:])|meta\.id *\}))/ {tag = "yes"}
     /val\(meta\)/ {meta = 1}
     /^ *(script|shell|exec):/ {if (meta) print FILENAME, name, tag; name = ""}' "$@"
 }
@@ -27,3 +27,7 @@ echo "PASS $n processes with a meta have its tag"
 sed '/^ *tag /d' "$root/modules/local/cyrius/main.nf" > "$d/planted.nf"
 [ "$(scan "$d/planted.nf")" = "$d/planted.nf CYRIUS no" ] || { echo 'FAIL a process without a tag was not reported' >&2; exit 1; }
 echo 'PASS control: a process without a tag is reported'
+# A prefix before the sample ID hides the task from is_sample.
+sed 's/^ *tag .*/    tag "CYRIUS:$meta.id"/' "$root/modules/local/cyrius/main.nf" > "$d/prefixed.nf"
+[ "$(scan "$d/prefixed.nf")" = "$d/prefixed.nf CYRIUS no" ] || { echo 'FAIL a tag with a prefix before meta.id was not reported' >&2; exit 1; }
+echo 'PASS control: a tag with a prefix before meta.id is reported'
