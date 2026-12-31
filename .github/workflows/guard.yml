@@ -294,8 +294,10 @@ jobs:
     needs: [guard-scope, og]
     if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    # Keep the margin for slow runners. Serial runs took 15 to 18 minutes.
-    timeout-minutes: 30
+    # The two workers took 19 to 29 minutes in late December 2026, depending on
+    # the runner, and slow runners needed more than 30. A case that hangs is
+    # stopped by the suite after 5 minutes, so this limit has to fit a slow run.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/verify-pr-merge
@@ -350,6 +352,7 @@ jobs:
           pid=$!
           rc=0
           scripts/ci/run-fake-docker-suite.sh "${left[@]}" || rc=1
+          echo "The first worker has run its ${#left[@]} cases. Waiting for the other ${#right[@]}; their log follows when they are done."
           wait "$pid" || rc=1
           cat "$tmp/right.log"
           exit "$rc"
@@ -552,7 +555,8 @@ jobs:
   rust:
     if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 40
+    # 21 to 37 minutes in late December 2026, and slow runners reached 40.
+    timeout-minutes: 55
     env: &rust_controls
       # The planted-fault controls (each proves a test can fail) run on main,
       # schedules, manual runs and batch tips, not on every pull request:
