@@ -24,7 +24,8 @@ use std::net::TcpStream;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime};
 
 const OG: &str = env!("CARGO_BIN_EXE_og");
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -518,6 +519,8 @@ fn mcp_of(work: &Path, root: &Path, samples: &[(&str, &str)]) -> Said {
             .unwrap();
         let mut to = child.stdin.take().unwrap();
         let mut from = BufReader::new(child.stdout.take().unwrap());
+        // Its own answers and output: another server's do not count for it.
+        let (mut answers, mut said) = (String::new(), String::new());
         // a server that stopped is seen by its missing answers below
         let ask = |to: &mut std::process::ChildStdin, v: serde_json::Value| {
             let _ = writeln!(to, "{v}");
@@ -531,7 +534,7 @@ fn mcp_of(work: &Path, root: &Path, samples: &[(&str, &str)]) -> Said {
             &mut to,
             serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         );
-        from.read_line(&mut text).unwrap();
+        from.read_line(&mut answers).unwrap();
         for (id, tool, args) in [
             (2, "og_findings", serde_json::json!({"limit": 50})),
             (3, "og_status", serde_json::json!({})),
@@ -542,17 +545,30 @@ fn mcp_of(work: &Path, root: &Path, samples: &[(&str, &str)]) -> Said {
                 serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
                 "params": {"name": tool, "arguments": args}}),
             );
-            from.read_line(&mut text).unwrap();
+            from.read_line(&mut answers).unwrap();
         }
         drop(to);
         child
             .stderr
             .take()
             .unwrap()
-            .read_to_string(&mut output)
+            .read_to_string(&mut said)
             .unwrap();
-        child.wait().unwrap();
-        assert!(text.contains("\"id\":4"), "{text}{output}");
+        let status = child.wait().unwrap();
+        let replies: Vec<serde_json::Value> = answers
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let ids: Vec<_> = replies.iter().map(|r| r["id"].as_i64()).collect();
+        assert_eq!(ids, [1, 2, 3, 4].map(Some), "{s}: {answers}{said}");
+        // An error has its question's id too, as a reply or inside a result.
+        for r in &replies {
+            let good = r["result"].is_object() && r["error"].is_null();
+            assert!(good && r["result"]["isError"] != true, "{s}: {r}{said}");
+        }
+        assert!(status.success(), "{s}: {status}: {said}");
+        text += &answers;
+        output += &said;
     }
     Said { text, output }
 }
@@ -689,17 +705,75 @@ fn problems(
     bad
 }
 
-/// A fresh folder for a case, with the results of a family that passed and the
-/// reports made then.
+/// A file, folder or link of [`base`].
+enum Entry {
+    Dir(u32),
+    File(Vec<u8>, u32, SystemTime),
+    Link(PathBuf),
+}
+
+/// What is in `dir`, a folder before the entries in it, by the path from `root`.
+fn read_tree(root: &Path, dir: &Path, all: &mut Vec<(PathBuf, Entry)>) {
+    for e in fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let of = fs::symlink_metadata(&p).unwrap();
+        let mode = of.permissions().mode() & 0o7777;
+        let entry = if of.is_symlink() {
+            Entry::Link(fs::read_link(&p).unwrap())
+        } else if of.is_dir() {
+            Entry::Dir(mode)
+        } else {
+            Entry::File(fs::read(&p).unwrap(), mode, of.modified().unwrap())
+        };
+        all.push((p.strip_prefix(root).unwrap().to_owned(), entry));
+        if of.is_dir() {
+            read_tree(root, &p, all);
+        }
+    }
+}
+
+/// The results of a family that passed and the reports made then. They are made
+/// once and kept in memory, so no case can change what the next one gets.
+fn base() -> &'static [(PathBuf, Entry)] {
+    static BASE: OnceLock<Vec<(PathBuf, Entry)>> = OnceLock::new();
+    BASE.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!("og-family-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        results(&root);
+        members(&root.join(FAMILY), "r1", true);
+        check(&root.join(FAMILY), "ok", "ok", true);
+        for s in [A, B, K, C] {
+            render(&root, s, &root.join(s), &[]);
+        }
+        let mut all = Vec::new();
+        read_tree(&root, &root, &mut all);
+        fs::remove_dir_all(&root).unwrap();
+        all
+    })
+}
+
+/// A fresh folder for a case, with [`base`] in it: each file with its mode and
+/// its time, which say what is newer.
 fn start(name: &str) -> (PathBuf, PathBuf) {
     let work = std::env::temp_dir().join(format!("og-family-files-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     let root = work.join("genomes");
-    results(&root);
-    members(&root.join(FAMILY), "r1", true);
-    check(&root.join(FAMILY), "ok", "ok", true);
-    for s in [A, B, K, C] {
-        render(&root, s, &root.join(s), &[]);
+    fs::create_dir_all(&root).unwrap();
+    for (name, entry) in base() {
+        let p = root.join(name);
+        match entry {
+            Entry::Dir(bits) => {
+                fs::create_dir(&p).unwrap();
+                mode(&p, *bits);
+            }
+            Entry::File(bytes, bits, time) => {
+                fs::write(&p, bytes).unwrap();
+                mode(&p, *bits);
+                let file = fs::File::options().write(true).open(&p).unwrap();
+                file.set_modified(*time).unwrap();
+            }
+            Entry::Link(to) => symlink(to, &p).unwrap(),
+        }
     }
     (work, root)
 }
