@@ -48,7 +48,7 @@
 //! the family folder that links out of it is never read, and the page never
 //! shows where it points.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -2313,6 +2313,9 @@ pub struct Families {
     /// counts for who is a child, and no page may name it. Its members are []
     /// unless its files can be read all the same.
     pub closed: Vec<Value>,
+    /// The folders that can be read, by name, when the results folder was not
+    /// listed to its end: nothing is known of any other name.
+    pub only: Option<BTreeSet<String>>,
 }
 
 impl Families {
@@ -2323,10 +2326,10 @@ impl Families {
         crate::runs::child_of(self.open.iter().chain(&self.closed), sample)
     }
 
-    /// Whether `name` is that of a closed folder.
+    /// Whether `name` is that of a closed folder, or can be.
     pub fn hides(&self, name: &str) -> bool {
         let named = |f: &Value| matches!(get(f, "name"), Ok(Some(Value::Str(n))) if n == name);
-        self.closed.iter().any(named)
+        self.closed.iter().any(named) || self.only.as_ref().is_some_and(|o| !o.contains(name))
     }
 }
 
@@ -2334,6 +2337,8 @@ impl Families {
 pub fn known_families(root: &Path) -> Families {
     let gate = Gate::read(root);
     let folders = Folders::of(root);
+    let whole = !folders.closed.iter().any(|d| d == root);
+    let only = (!whole).then(|| folders.open.iter().map(|(n, _)| n.clone()).collect());
     let closed = folders
         .closed
         .iter()
@@ -2370,7 +2375,7 @@ pub fn known_families(root: &Path) -> Families {
             ])
         })
         .collect();
-    Families { open, closed }
+    Families { open, closed, only }
 }
 
 // --- the command line -------------------------------------------------------------------

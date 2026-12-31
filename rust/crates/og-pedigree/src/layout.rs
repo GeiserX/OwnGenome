@@ -118,6 +118,9 @@ pub(crate) fn read_members_tsv(path: &Path, text: &[String]) -> Result<People, S
             path.display()
         ));
     }
+    if let Some(why) = crate::column_twice(&path.to_string_lossy(), &head) {
+        return Err(why);
+    }
     let head = &head;
     let rows = || {
         let lines = text.iter().skip(1);

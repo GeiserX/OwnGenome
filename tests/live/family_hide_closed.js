@@ -184,6 +184,22 @@ async function closedChecks(core, label) {
     p.main.querySelectorAll('[data-trio=closed]').length === 1 && /DEMO-003’s report is closed/.test(p.text), p.text.slice(-400)]);
   return ok;
 }
+// The server gives no family while it cannot read the folder of one of its members (og-live's plugins.rs).
+async function waitChecks(core) {
+  const all = files(ROWS, true), url = '/runs/DEMO-FAMILY/family.json', fam = all[url];
+  delete all[url];
+  const win = load(core, all);
+  const again = () => pageOf(win).main.querySelectorAll('button').filter((b) => b.textContent === 'Try again')[0];
+  for (let i = 0; i < 400 && !again(); i++) { await tick(); }
+  const none = (t) => !shows(t, 'DEMO-003').length && !shows(t, 'DEMO-005').length;
+  const ok = [['no family: the page says so and has no row', !!again() && none(pageOf(win).text), pageOf(win).text]];
+  if (!again()) { return ok; }
+  all[url] = fam;
+  again().click();
+  const back = await settle(win, () => pageOf(win).main.querySelectorAll('[data-opening]').length === 1);
+  ok.push(['the family is back: its closed rows stay closed until they are opened', back && none(pageOf(win).text), pageOf(win).text]);
+  return ok;
+}
 async function openedChecks(core) {
   const ok = [];
   const win = load(core, files(ROWS, true));
@@ -308,6 +324,7 @@ async function bloodChecks(core) {
   }
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
   for (const c of await bloodChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await waitChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await sideChecks(CORE)) { check(c[0], c[1], c[2]); }

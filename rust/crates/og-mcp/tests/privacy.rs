@@ -699,6 +699,18 @@ fn a_child_or_an_unreadable_family_keeps_everything_closed() {
         assert_eq!(shown, kid != "S1", "{kid}");
     }
     std::fs::remove_dir_all(&hidden).unwrap();
+    // A pedigree with a column twice does not say who is a child.
+    let twice = g.dir.join("genomes/twice");
+    std::fs::create_dir_all(&twice).unwrap();
+    std::fs::write(
+        twice.join("pedigree.tsv"),
+        "sample\tfather\tFather\nS1\tdad\t.\ndad\t.\t.\n",
+    )
+    .unwrap();
+    assert_eq!(closed(&server(&g, &both)), json!(["act", "sensitive"]));
+    assert!(!finds(&server(&g, &both)).contains("APC"));
+    std::fs::remove_dir_all(&twice).unwrap();
+    assert_eq!(closed(&server(&g, &both)), json!([]));
     // A link at the top: the scan cannot see what it points at.
     std::os::unix::fs::symlink("/", g.dir.join("genomes/link")).unwrap();
     assert_eq!(closed(&server(&g, &both)), json!(["act", "sensitive"]));

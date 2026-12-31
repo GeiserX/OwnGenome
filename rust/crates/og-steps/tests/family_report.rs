@@ -511,6 +511,23 @@ fn check_against_somalier() {
         rc == 2 && out.contains("no row for dad and mum"),
         "check: a pair somalier did not compare stops it: {out}"
     );
+    let twice = d.j("twice.tsv");
+    fs::write(&twice, "sample\tfather\tFather\nkid\tdad\t.\ndad\t.\t.\n").unwrap();
+    let (rc, out) = run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--pedigree",
+        &twice,
+        "--out",
+        &out_tsv,
+    ]);
+    assert!(
+        rc == 2 && out.contains("the column 'father' is in the header twice: keep one"),
+        "check: a pedigree with a column twice stops it (exit {rc}): {out}"
+    );
 }
 
 /// Second cousins and first cousins once removed: c, d and e below are

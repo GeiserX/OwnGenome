@@ -572,7 +572,12 @@ workflow {
     // checks the rest before the joint call starts.
     def pedigree   = params.pedigree
     // The family's folder under --outdir: --family_name, else 'family'
-    def family_dir = params.family_name ?: 'family'
+    def family_dir = (params.family_name ?: 'family').toString()
+    // Checked without --pedigree too: then the name would be ignored.
+    def bad_folder = family_name_error(family_dir)
+    if (bad_folder) {
+        error "--family_name '${family_dir}' ${bad_folder}"
+    }
     def family_ids = []
     def couple_ids = []
     def family_people = []
@@ -589,10 +594,6 @@ workflow {
         def twice = ped_cols.find { c -> c && ped_cols.count(c) > 1 }
         if (twice) {
             error "--pedigree ${pedigree}: the column '${twice}' is in the header twice: keep one."
-        }
-        def bad_folder = family_name_error(family_dir)
-        if (bad_folder) {
-            error "--family_name '${family_dir}' ${bad_folder}"
         }
         def ped_rows = ped_lines.drop(1).findAll { l -> !l.startsWith('#') }
             .collect { l -> l.split('\t', -1).collect { c -> c.trim() } }
@@ -1978,13 +1979,13 @@ workflow {
     // this run, beside a data file this run replaced, it may index other
     // data; a hard link shares its time with the task's file in work/, and
     // touching that would make the next -resume run its downstream tasks
-    // again. The search covers each sample's folder and the family's under
+    // again. The search covers each sample's folder and, with --pedigree, the family's under
     // --outdir, six levels down, and skips the folder that holds the work
     // directory (run-all.sh puts it in <sample>/nextflow/). An index named
     // sample.bai or sample.crai belongs to sample.bam or sample.cram when
     // there is no sample.bai's data file.
     def index_ext   = ['.bai', '.crai', '.csi', '.tbi']
-    def index_roots = (samplesheet_rows.collect { row -> row.sample } + [params.family_name ?: 'family']).unique()
+    def index_roots = (samplesheet_rows.collect { row -> row.sample } + (pedigree ? [family_dir] : [])).unique()
         .collect { d -> file("${params.outdir}/${d}") }
     def index_skip  = workflow.workDir.toAbsolutePath().normalize().toString() + '/'
     run_info.onComplete {

@@ -95,7 +95,8 @@ pub fn child_of<'a>(families: impl IntoIterator<Item = &'a Value>, name: &str) -
 
 /// The runs under `root`, by name: the person runs' folders, then the runs
 /// known from `known` (their stored messages), then the family folders. The
-/// folders that cannot be listed or entered are left out.
+/// folders that cannot be listed or entered are left out, and while `root`
+/// cannot be listed to its end, so is every name that was not seen in it.
 pub fn list(root: &Path, known: &[String], families: &Families) -> BTreeMap<String, Run> {
     let mut out = BTreeMap::new();
     let mut names: Vec<String> = fs::read_dir(root)
@@ -145,7 +146,8 @@ pub fn list(root: &Path, known: &[String], families: &Families) -> BTreeMap<Stri
         let Some(Value::Str(name)) = get(f, "name") else {
             continue;
         };
-        if out.contains_key(name) {
+        // Messages alone do not say what a run is: the family's folder does.
+        if out.get(name).is_some_and(|r| r.dir.is_some()) {
             continue;
         }
         let dir = match get(f, "dir") {

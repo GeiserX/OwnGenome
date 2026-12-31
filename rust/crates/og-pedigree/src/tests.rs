@@ -144,7 +144,21 @@ fn a_new_family_name_is_refused_wherever_it_stands() {
         let said = ask(&format!("{head}\nA\tB\tA\n"), None).unwrap_err();
         let want = format!("{path}: the column '{column}' is in the header twice: keep one");
         assert!(said.contains(&want), "{said}");
+        // Every other reader of the file says the same.
+        assert!(read_pedigree(path).unwrap().1.contains(&want), "{column}");
+        assert!(layout::load(&file).unwrap_err().contains(&want), "{column}");
     }
+    let table = "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced";
+    let row = "kid\tmale\tdad\t\t\tyes\tyes";
+    std::fs::write(path, format!("{table}\n{row}\n")).unwrap();
+    assert_eq!(
+        read_members(path).unwrap()["kid"].father.as_deref(),
+        Some("dad")
+    );
+    std::fs::write(path, format!("{table}\tfather\n{row}\t\n")).unwrap();
+    let want = format!("{path}: the column 'father' is in the header twice: keep one");
+    assert_eq!(read_members(path).unwrap_err().lines, [want.as_str()]);
+    assert_eq!(layout::load(&file).unwrap_err(), want);
     for name in ["_fa", "f.a", "0"] {
         assert!(ask(one, Some(name)).is_ok(), "{name}");
     }

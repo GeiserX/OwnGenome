@@ -399,6 +399,10 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
         let Some(Value::Str(sample)) = get(p, "sample") else {
             continue;
         };
+        // Their results may have to stay closed, and nothing here can say so.
+        if families.hides(sample) {
+            return Err(format!("the folder of {sample} cannot be read"));
+        }
         let Some(r) = listed.get(sample) else {
             continue;
         };

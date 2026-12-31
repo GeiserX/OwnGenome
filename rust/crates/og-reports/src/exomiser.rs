@@ -347,6 +347,12 @@ fn read_pedigree(path: &str) -> Result<HashMap<String, HashMap<String, String>>,
                     "{path}: the first line must be a header with a 'sample' column"
                 )));
             }
+            let twice = |c: &&String| !c.is_empty() && h.iter().filter(|x| x == c).count() > 1;
+            if let Some(c) = h.iter().find(twice) {
+                return Err(Error(format!(
+                    "{path}: the column '{c}' is in the header twice: keep one"
+                )));
+            }
             header = Some(h);
             continue;
         };
@@ -1223,6 +1229,18 @@ mod tests {
                 .starts_with("not an HPO id: HP:123.")
         );
         assert_eq!(split_list(" HP:1,HP:2\tHP:3 ,, "), ["HP:1", "HP:2", "HP:3"]);
+    }
+
+    #[test]
+    fn a_pedigree_with_a_column_twice_is_refused() {
+        let d = Dir::new("exo-twice");
+        let one = d.put("one.tsv", "sample\tfather\nkid\tdad\n");
+        assert_eq!(read_pedigree(&one).unwrap()["kid"]["father"], "dad");
+        let two = d.put("two.tsv", "sample\tfather\tFather\nkid\tdad\t.\n");
+        assert_eq!(
+            read_pedigree(&two).unwrap_err().0,
+            format!("{two}: the column 'father' is in the header twice: keep one")
+        );
     }
 
     const VHEAD: &str = "#RANK\tID\tGENE_SYMBOL\tENTREZ_GENE_ID\tMOI\tP-VALUE\tEXOMISER_GENE_COMBINED_SCORE\tEXOMISER_GENE_PHENO_SCORE\tEXOMISER_GENE_VARIANT_SCORE\tEXOMISER_VARIANT_SCORE\tCONTRIBUTING_VARIANT\tWHITELIST_VARIANT\tFUNCTIONAL_CLASS\tHGVS\tEXOMISER_ACMG_CLASSIFICATION\tEXOMISER_ACMG_EVIDENCE\tEXOMISER_ACMG_DISEASE_ID\tEXOMISER_ACMG_DISEASE_NAME\tCLINVAR_VARIANT_ID\tCLINVAR_PRIMARY_INTERPRETATION\tCLINVAR_STAR_RATING\tGENE_CONSTRAINT_LOEUF\tGENE_CONSTRAINT_LOEUF_LOWER\tGENE_CONSTRAINT_LOEUF_UPPER\tMAX_FREQ_SOURCE\tMAX_FREQ\tALL_FREQ\tMAX_PATH_SOURCE\tMAX_PATH\tALL_PATH\tCONTIG\tSTART\tEND\tREF\tALT\tGENOTYPE\n";

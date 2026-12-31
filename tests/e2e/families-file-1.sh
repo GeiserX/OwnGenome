@@ -12,7 +12,7 @@
 #   - the stub pedigree without the column still publishes under
 #     <outdir>/family/ (couple-carrier-1.sh checks that on real tools);
 #   - a name that no new family can have (it starts with a dot), given with
-#     --family_name or anywhere in the file, and a column that is there twice
+#     --family_name, without --pedigree too, or anywhere in the file, and a column that is there twice
 #     stop the run before any task, and nothing in the folder moves;
 #   - a family folder that holds the results of another family, or of this one
 #     with a person exchanged, stops the run, at launch or when that family
@@ -86,14 +86,16 @@ check "and has no family_b/ folder" test ! -e "${CASE_TMP}/plain/out/family_b"
 # --- 4a. names that no new family can have --------------------------------------------------
 NAMES="${CASE_TMP}/names-out"
 rm -rf "${NAMES:?}"
-refused() {  # refused NAME TEXT PEDIGREE [nextflow options]: the run stops with TEXT, and earlier results stay
+# refused NAME TEXT PEDIGREE [nextflow options]: the run stops with TEXT, and earlier results stay. '' is no
+# --pedigree at all.
+refused() {
   local name=$1 text=$2 ped=$3 d; shift 3
   for d in family .fa family_b; do
     mkdir -p "${NAMES}/${d}"
     printf 'sample\tsex\nstub_bam\tmale\nstub_fastq\tmale\n' > "${NAMES}/${d}/members.tsv"
     echo earlier > "${NAMES}/${d}/de_novo.tsv"
   done
-  stub "$REPO" "$name" --pedigree "$ped" --outdir "$NAMES" "$@"
+  stub "$REPO" "$name" ${ped:+--pedigree "$ped"} --outdir "$NAMES" "$@"
   RC=$?
   check "${name}: the run stops (exit ${RC})" test "$RC" -ne 0
   check "${name}: it says why" grep -qF -- "$text" "${CASE_TMP}/${name}.log"
@@ -110,6 +112,8 @@ printf '##sample\tsex\tSample\nstub_bam\tmale\tstub_bam\nstub_fastq\tmale\tstub_
 refused dot-only "the family name '.fa' ${DOT}" "$ONE"
 refused dot-other "the family name '.fa' ${DOT}" "$OTHER" --family_name family_b
 refused dot-given "--family_name '.fa' ${DOT}" "${REPO}/assets/stub/pedigree.tsv" --family_name .fa
+refused no-pedigree-dot "--family_name '.fa' ${DOT}" '' --family_name .fa
+refused no-pedigree-up "--family_name '..' ${DOT%"'fa'."}'family'." '' --family_name ..
 refused column-twice "the column 'sample' is in the header twice: keep one." "$TWICE"
 sed 's/^family_a/f a/' "$FAMS" > "$OTHER"
 refused space-other "the family name 'f a' names the family's folder: use only a-z" "$OTHER" --family_name family_b
@@ -117,7 +121,7 @@ refused space-other "the family name 'f a' names the family's folder: use only a
 { printf '##'; cat "${REPO}/assets/stub/pedigree.tsv"; } > "$ONE"
 stub "$REPO" hashes --pedigree "$ONE"
 check_eq "a header with two '#': exit" "$?" 0
-rm -rf "${NAMES:?}" "${CASE_TMP:?}"/{dot-only,dot-other,dot-given,column-twice,space-other,hashes}
+rm -rf "${NAMES:?}" "${CASE_TMP:?}"/{dot-only,dot-other,dot-given,no-pedigree-dot,no-pedigree-up,column-twice,space-other,hashes}
 
 # --- 4b. a second family never goes into the folder of another one --------------------------
 # The stubs write no people, so the members.tsv of the earlier run is written here.

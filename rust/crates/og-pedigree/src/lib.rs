@@ -185,9 +185,8 @@ fn columns(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// A column that the header, the first line that is not blank, names twice.
-fn column_twice(path: &str, lines: &[String]) -> Option<String> {
-    let head = columns(lines.iter().find(|l| !strip(l, None).is_empty())?);
+/// Why a file with this header is refused: a column that is there twice.
+fn column_twice(path: &str, head: &[String]) -> Option<String> {
     let twice = |c: &&String| head.iter().filter(|x| x == c).count() > 1;
     let c = head.iter().filter(|c| !c.is_empty()).find(twice)?;
     Some(format!(
@@ -230,6 +229,7 @@ pub fn parse_pedigree(path: &str, lines: &[String]) -> (Vec<Row>, Vec<String>) {
                     COLUMNS.join(", ")
                 ));
             }
+            errors.extend(column_twice(path, &head));
             header = Some(head);
             continue;
         };
@@ -594,8 +594,7 @@ pub fn family_rows(
         return Err(Die::one(why));
     }
     let lines = text_lines(path)?;
-    let (rows, mut errors) = parse_pedigree(path, &lines);
-    errors.extend(column_twice(path, &lines));
+    let (rows, errors) = parse_pedigree(path, &lines);
     if !errors.is_empty() {
         return Err(Die::new(errors));
     }
@@ -729,8 +728,13 @@ pub fn cell<'a>(r: &'a IndexMap<String, String>, k: &str, path: &str) -> Result<
 
 /// The `members.tsv` that `og family prepare` writes.
 pub fn read_members(path: &str) -> Result<Members, Die> {
+    let lines = text_lines(path)?;
+    let head = layout::header(lines.first().map_or("", String::as_str));
+    if let Some(why) = column_twice(path, &head) {
+        return Err(Die::one(why));
+    }
     let mut members = Members::new();
-    for r in read_table(path, false)? {
+    for r in table_rows(lines, false) {
         let opt = |k: &str| -> Result<Option<String>, Die> {
             let v = cell(&r, k, path)?;
             Ok((!v.is_empty()).then(|| v.to_owned()))
