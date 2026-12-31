@@ -857,7 +857,7 @@ CYOK=""
 if cyrius_installed "${CY}/INSTALLED" "$PYTHON_IMAGE" "$(_digest sha256 "${SCRIPT_DIR}/cyrius-constraints.txt")"; then CYOK=yes; fi
 # Explicit selection goes to the workflow even without an installation.
 # Only a short-read row needs the install. Default selection stays opt-in.
-if [[ ",${T// /}," == *",cyrius,"* ]]; then
+if [ -z "$EV" ] && [[ ",${T// /}," == *",cyrius,"* ]]; then
   if [ -n "$CYOK" ]; then
     plan "21 Cyrius CYP2D6" cyrius && NF+=(--cyrius_install "$CY")
   elif plan "21 Cyrius CYP2D6" cyrius "" "platform check only"; then
