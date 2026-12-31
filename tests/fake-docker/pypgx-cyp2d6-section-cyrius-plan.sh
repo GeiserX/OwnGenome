@@ -69,3 +69,10 @@ output_has explicit-stale 'short reads.*not_installed.*setup.sh --cyrius'
 args=$(nf_args)
 [[ " $args " == *" --tools cyrius "* && " $args " != *" --cyrius_install "* ]] || fail "stale install routed incorrectly"
 echo "PASS Cyrius selection with current, missing and stale installs"
+# EVERYTHING=true with missing Cyrius must fail preflight and name cyrius in EVMISS.
+rm -rf "${CY}"
+: > "$FAKE_DOCKER_LOG"
+run_expect 2 everything-missing env SKIP_VALIDATION=true EVERYTHING=true "${SCRIPTS}/run-all.sh" sample1 male
+output_has everything-missing '^  21 Cyrius CYP2D6 +skipped +\(not installed: setup\.sh --cyrius'
+output_has everything-missing '21 Cyrius CYP2D6:.*install: setup\.sh --cyrius'
+echo "PASS EVERYTHING=true keeps Cyrius install preflight"
