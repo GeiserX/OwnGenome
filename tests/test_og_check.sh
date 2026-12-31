@@ -59,7 +59,7 @@ committed_hash() {
     HEAD:assets/callability_exons.tsv HEAD:assets/chip_genes.tsv \
     HEAD:assets/cpsr_acmg_primary.txt HEAD:assets/ownhealth/sensitive_genes.tsv \
     HEAD:assets/ownhealth/grch38_refget.tsv \
-    HEAD:assets/clingen_region_dosage.tsv HEAD:assets/caveats.tsv HEAD:assets/caveat_surfaces.tsv HEAD:bin/cn_loci.tsv) || return 1
+    HEAD:assets/clingen_region_dosage.tsv HEAD:assets/caveats.tsv HEAD:assets/caveat_surfaces.tsv HEAD:assets/gene_overlap_exons.tsv HEAD:bin/cn_loci.tsv) || return 1
   printf '%s\n' "$(g rev-parse HEAD:rust)" "$assets" | g hash-object --stdin
 }
 h0=$(bash "$OG" tree-hash)
@@ -127,7 +127,7 @@ out=$(bash "$OG" built); [ "$out" = "$h0" ] && ok "built prints the one hash" ||
 for extra_asset in assets/acmg_sf.tsv assets/acmg_sf_extra_spans.tsv assets/carrier_genes.tsv assets/callability_genes.tsv \
   assets/callability_exons.tsv assets/chip_genes.tsv \
   assets/cpsr_acmg_primary.txt assets/ownhealth/sensitive_genes.tsv assets/ownhealth/grch38_refget.tsv \
-  bin/cn_loci.tsv; do
+  assets/gene_overlap_exons.tsv bin/cn_loci.tsv; do
   cp "${C}/${extra_asset}" "${T}/extra.saved"
   printf '\n# edited source\n' >> "${C}/${extra_asset}"
   if he=$(bash "$OG" tree-hash) && [ -n "$he" ] && [ "$he" != "$h0" ]; then
