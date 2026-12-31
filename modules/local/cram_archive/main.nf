@@ -23,10 +23,11 @@ process CRAM_ARCHIVE {
     label 'process_medium'
 
     // The CRAM is tens of GB: as for the BAM in modules/local/align_minimap2/main.nf
-    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, pattern: '*.cram', overwrite: 'standard', enabled: { !meta.realigned }
-    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, pattern: '*.cram.{crai,flagstat,checksum}', overwrite: true, enabled: { !meta.realigned }
-    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, pattern: '*.cram', overwrite: 'standard', enabled: { meta.realigned && !meta.archive_check }, saveAs: { n -> "${meta.realign_key}/${meta.realign_gen}/archive/${n}" }
-    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: params.publish_dir_mode, pattern: '*.cram.{crai,flagstat,checksum}', overwrite: true, enabled: { meta.realigned && !meta.archive_check }, saveAs: { n -> "${meta.realign_key}/${meta.realign_gen}/archive/${n}" }
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, pattern: '*.cram', overwrite: 'standard', saveAs: { n -> !meta.realigned ? n : null }
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, pattern: '*.cram.{crai,flagstat,checksum}', overwrite: true, saveAs: { n -> !meta.realigned ? n : null }
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: 'link', pattern: '*.cram', overwrite: 'standard', saveAs: { n -> meta.realigned && !meta.archive_check && meta.archive_mode == 'link' ? "realigned/${meta.realign_key}/${meta.realign_gen}/archive/${n}" : null }
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: 'copy', pattern: '*.cram', overwrite: 'standard', saveAs: { n -> meta.realigned && !meta.archive_check && meta.archive_mode != 'link' ? "realigned/${meta.realign_key}/${meta.realign_gen}/archive/${n}" : null }
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: 'copy', pattern: '*.cram.{crai,flagstat,checksum}', overwrite: true, saveAs: { n -> meta.realigned && !meta.archive_check ? "realigned/${meta.realign_key}/${meta.realign_gen}/archive/${n}" : null }
 
     input:
     tuple val(meta), path(bam), path(bai), path(prior, stageAs: 'prior/*')

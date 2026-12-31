@@ -619,6 +619,85 @@ if [[ $input_mode == auto && -n $alignment && -n $fv && ( -e $CALL_PROOF || -L $
   row=",,$effective,$effective.bai,$fv,$fvi"
   echo "Using verified calls from $effective_dir. Original input: $alignment"
 fi
+# recovery_calls_proven SAMPLE_OUT: true when SAMPLE_OUT/vcf holds only the five
+# DeepVariant call files produced by an intact recovery generation for $alignment.
+recovery_calls_proven() {
+  local out=$1 calls=$1/vcf realigned=$1/aligned/realigned
+  local src_sha receipt ver r_key key gen bam_sha bai_sha saved_src extra
+  local rec rec_gen rec_sha rec_idx gen_dir manifest man_sha m_key m_idx m_bam m_bai
+  local line_n f_name f_sum f_extra bad_rec entry name expected_sum seen matched=0
+  local -A want_sha=()
+  [ -n "$alignment" ] && [ -d "$calls" ] && [ ! -L "$calls" ] && [ -d "$realigned" ] && [ ! -L "$realigned" ] || return 1
+  plain_path "$out" "aligned/realigned" || return 1
+  src_sha=$(_digest sha256 "$alignment") || return 1
+  [[ $src_sha =~ ^[0-9a-f]{64}$ ]] || return 1
+  for receipt in "$realigned"/*/.calls-g.*.tsv; do
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || continue
+    key=${receipt%/*}; key=${key##*/}
+    [[ $key =~ ^[0-9a-f]{64}$ ]] || continue
+    plain_path "$out" "aligned/realigned/$key" || continue
+    IFS=$'\t' read -r ver r_key gen bam_sha bai_sha saved_src extra < "$receipt" || continue
+    [[ $ver == v1 && $r_key == "$key" && $gen =~ ^g\.[a-zA-Z0-9]{8}$ && ${receipt##*/} == ".calls-$gen.tsv" &&
+       $bam_sha =~ ^[0-9a-f]{64}$ && $bai_sha =~ ^[0-9a-f]{64}$ && $saved_src == "$src_sha" && -z ${extra:-} ]] || continue
+    if [ -f "$realigned/$key/complete" ] && [ ! -L "$realigned/$key/complete" ]; then
+      rec=$realigned/$key/complete
+    elif [ -f "$realigned/$key/.pending-$gen" ] && [ ! -L "$realigned/$key/.pending-$gen" ]; then
+      rec=$realigned/$key/.pending-$gen
+    else
+      continue
+    fi
+    IFS=$'\t' read -r rec_gen rec_sha rec_idx extra < "$rec" || continue
+    [[ $rec_gen == "$gen" && $rec_sha =~ ^[0-9a-f]{64}$ && $rec_idx =~ ^[0-9a-f]{64}$ && -z ${extra:-} ]] || continue
+    gen_dir=$realigned/$key/$gen
+    plain_path "$out" "aligned/realigned/$key/$gen" || continue
+    manifest=$gen_dir/manifest.json
+    [ -f "$manifest" ] && [ ! -L "$manifest" ] &&
+      [ -f "$gen_dir/${SAMPLE}_sorted.bam" ] && [ ! -L "$gen_dir/${SAMPLE}_sorted.bam" ] &&
+      [ -f "$gen_dir/${SAMPLE}_sorted.bam.bai" ] && [ ! -L "$gen_dir/${SAMPLE}_sorted.bam.bai" ] &&
+      [ -f "$gen_dir/${SAMPLE}_read_count.tsv" ] && [ ! -L "$gen_dir/${SAMPLE}_read_count.tsv" ] || continue
+    man_sha=$(_digest sha256 "$manifest") || continue
+    [ "$man_sha" = "$rec_sha" ] || continue
+    m_key=$(sed -n 's/.*"key":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    m_idx=$(sed -n 's/.*"index":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    m_bam=$(sed -n 's/.*"bam":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    m_bai=$(sed -n 's/.*"bai":"\([0-9a-f]\{64\}\)".*/\1/p' "$manifest")
+    [[ $m_key == "$key" && $m_idx == "$rec_idx" && $m_bam == "$bam_sha" && $m_bai == "$bai_sha" ]] || continue
+    want_sha=()
+    line_n=0 bad_rec=""
+    while IFS=$'\t' read -r f_name f_sum f_extra; do
+      line_n=$((line_n + 1))
+      [ "$line_n" -gt 1 ] || continue
+      if [[ -n ${f_extra:-} || ! $f_sum =~ ^[0-9a-f]{64}$ ]]; then bad_rec=1; break; fi
+      case "$f_name" in
+        "${SAMPLE}.vcf.gz"|"${SAMPLE}.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz"|"${SAMPLE}.g.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz.pair.tsv")
+          want_sha[$f_name]=$f_sum ;;
+        *) bad_rec=1; break ;;
+      esac
+    done < "$receipt"
+    [ -z "$bad_rec" ] && [ "${#want_sha[@]}" -eq 5 ] || continue
+    seen=0 bad_rec=""
+    while IFS= read -r -d '' entry; do
+      name=${entry##*/}
+      if [ "$name" = versions.yml ]; then
+        [ -f "$entry" ] && [ ! -L "$entry" ] || { bad_rec=1; break; }
+        continue
+      fi
+      expected_sum=${want_sha[$name]:-}
+      if [ -z "$expected_sum" ] || [ ! -f "$entry" ] || [ -L "$entry" ] || [ "$(_digest sha256 "$entry")" != "$expected_sum" ]; then
+        bad_rec=1; break
+      fi
+      seen=$((seen + 1))
+    done < <(find "$calls" -mindepth 1 -maxdepth 1 -print0)
+    if [ -z "$bad_rec" ] && [ "$seen" -eq 5 ]; then matched=$((matched + 1)); fi
+  done
+  [ "$matched" -eq 1 ]
+}
+proven_recovery_calls=""
+if [[ $input_mode == auto && -n $alignment && -n $fv && -z $effective_dir ]] && recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
+  proven_recovery_calls=1
+  fv="" fvi=""
+  row="$f1,$f2,$fb,$fbi,,"
+fi
 decision=deferred
 if ! on SKIP_VALIDATION; then
   CHECK_DIR=$(mktemp -d)
@@ -646,8 +725,14 @@ fi
 if [ "$decision" = recover ]; then
   calls=$NF_OUTDIR/$SAMPLE/vcf
   if [ -n "$fv" ] || [ -L "$calls" ] || { [ -d "$calls" ] && [ -n "$(ls -A "$calls")" ]; }; then
-    echo 'ERROR: The VCF belongs to another or unverified alignment. Choose BAM or CRAM alone to realign and call into an empty results folder, or choose VCF-only Path C.' >&2
-    exit 1
+    if [ -n "$proven_recovery_calls" ]; then
+      :
+    elif [ -z "$fv" ] && recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
+      proven_recovery_calls=1
+    else
+      echo 'ERROR: The VCF belongs to another or unverified alignment. Choose BAM or CRAM alone to realign and call into an empty results folder, or choose VCF-only Path C.' >&2
+      exit 1
+    fi
   fi
 fi
 # publish_mode OPTION...: how Nextflow publishes the results. The last --publish_dir_mode counts.
@@ -952,6 +1037,7 @@ keep_other_files() {
     there=""
     for x in "$f" "${f}.bai" "${f}.tbi" "${f}.csi" "${f}.pair.tsv"; do if [ -e "$x" ] || [ -L "$x" ]; then there=1; fi; done
     if [ -z "$there" ] || made_here "$f"; then continue; fi
+    if [ -n "$proven_recovery_calls" ] && [[ $f == "${out}/vcf/"* ]]; then continue; fi
     i="${f}.tbi"; [[ "$f" != *.bam ]] || i="${f}.bai"
     half=""; ! half_copied "$f" || half=1
     if [ "$input_mode" != auto ] || [ -n "$unfinished" ] || { [ ! -e "$f" ] && [ ! -L "$f" ]; } || [ -n "$half" ]; then
@@ -983,6 +1069,11 @@ keep_other_files() {
     set_aside "$f" || { echo "ERROR: could not move ${f} to previous/. The run was not started." >&2; return 2; }
   done
 }
+if [ -z "$proven_recovery_calls" ] && [ "$decision" = deferred ] && [ -n "$alignment" ] && [ -z "$fv" ] &&
+   [ -d "$NF_OUTDIR/$SAMPLE/vcf" ] && [ -n "$(ls -A "$NF_OUTDIR/$SAMPLE/vcf")" ] &&
+   recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
+  proven_recovery_calls=1
+fi
 keep_other_files || exit 2
 NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
 NOBAM+=$fc

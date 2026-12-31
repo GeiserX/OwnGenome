@@ -618,8 +618,8 @@ process VERIFY_REALIGN {
 process PUBLISH_REALIGN {
     tag "$meta.id"
     label 'process_low'
-    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: 'link', pattern: '*.bam', overwrite: 'standard', enabled: { meta.bam_mode == 'link' }, saveAs: { n -> "${meta.realign_key}/${meta.realign_gen}/${n}" }
-    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: 'copy', pattern: '*.bam', overwrite: 'standard', enabled: { meta.bam_mode != 'link' }, saveAs: { n -> "${meta.realign_key}/${meta.realign_gen}/${n}" }
+    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: 'link', pattern: '*.bam', overwrite: 'standard', saveAs: { n -> meta.bam_mode == 'link' ? "${meta.realign_key}/${meta.realign_gen}/${n}" : null }
+    publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: 'copy', pattern: '*.bam', overwrite: 'standard', saveAs: { n -> meta.bam_mode != 'link' ? "${meta.realign_key}/${meta.realign_gen}/${n}" : null }
     publishDir { "${params.outdir}/${meta.id}/aligned/realigned" }, mode: 'copy', pattern: '*.{bai,tsv,json}', overwrite: true, saveAs: { n -> "${meta.realign_key}/${meta.realign_gen}/${n}" }
 
     input:

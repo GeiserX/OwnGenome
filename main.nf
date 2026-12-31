@@ -169,12 +169,128 @@ def private_path(path) {
     dir
 }
 
-def require_empty_calls(sample) {
+def file_sha256(path) {
+    def md = java.security.MessageDigest.getInstance('SHA-256')
+    java.nio.file.Files.newInputStream(path).withCloseable { stream ->
+        def dis = new java.security.DigestInputStream(stream, md)
+        dis.transferTo(java.io.OutputStream.nullOutputStream())
+    }
+    md.digest().encodeHex().toString()
+}
+
+def delete_private_tree(path) {
+    if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return }
+    if (java.nio.file.Files.isSymbolicLink(path)) { throw new IllegalStateException("Linked recovery path: ${path}") }
+    if (java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        java.nio.file.Files.list(path).withCloseable { stream ->
+            stream.iterator().toList().each { child -> delete_private_tree(child) }
+        }
+    }
+    java.nio.file.Files.deleteIfExists(path)
+}
+
+def record_recovery_calls(ctx, plan, id, vcf, vcf_tbi, gvcf, gvcf_tbi) {
+    if (ctx.stub || !(plan?.route in ['hit', 'miss'])) { return }
+    if (!plan.key || !plan.gen || !plan.bam_sha || !plan.bai_sha || !plan.source_sha) { return }
+    def pair = gvcf.parent.resolve("${id}.g.vcf.gz.pair.tsv")
+    if (!java.nio.file.Files.isRegularFile(pair)) { return }
+    def base = private_path(ctx.root.resolve("${id}/aligned/realigned/${plan.key}"))
+    def items = [
+        ["${id}.vcf.gz", vcf],
+        ["${id}.vcf.gz.tbi", vcf_tbi],
+        ["${id}.g.vcf.gz", gvcf],
+        ["${id}.g.vcf.gz.tbi", gvcf_tbi],
+        ["${id}.g.vcf.gz.pair.tsv", pair]
+    ]
+    def lines = ["v1\t${plan.key}\t${plan.gen}\t${plan.bam_sha}\t${plan.bai_sha}\t${plan.source_sha}"]
+    items.each { name, f -> lines.add("${name}\t${file_sha256(f)}") }
+    def receipt = base.resolve(".calls-${plan.gen}.tsv")
+    def tmp = java.nio.file.Files.createTempFile(base, '.calls-', '.part')
+    try {
+        tmp.text = lines.join('\n') + '\n'
+        java.nio.file.Files.move(tmp, receipt, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    } catch (Throwable e) {
+        java.nio.file.Files.deleteIfExists(tmp)
+        throw e
+    }
+}
+
+def recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha, allow_links) {
+    if (!id || !key || !gen || !bam_sha || !bai_sha || !source_sha) { return false }
     def calls = sample.resolve('vcf')
-    if (java.nio.file.Files.isSymbolicLink(calls) ||
-        (java.nio.file.Files.isDirectory(calls) && java.nio.file.Files.list(calls).withCloseable { stream -> stream.findAny().isPresent() })) {
+    if (java.nio.file.Files.isSymbolicLink(calls) || !java.nio.file.Files.isDirectory(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        return false
+    }
+    def receipt = sample.resolve("aligned/realigned/${key}/.calls-${gen}.tsv")
+    if (!java.nio.file.Files.isRegularFile(receipt, java.nio.file.LinkOption.NOFOLLOW_LINKS) || receipt.size() > 4096) {
+        return false
+    }
+    def lines = receipt.readLines()
+    if (lines.size() != 6) { return false }
+    def header = lines[0].split('\t', -1)
+    if (header.size() != 6 || header[0] != 'v1' || header[1] != key || header[2] != gen ||
+        header[3] != bam_sha || header[4] != bai_sha || header[5] != source_sha) {
+        return false
+    }
+    def want_names = ["${id}.vcf.gz", "${id}.vcf.gz.tbi", "${id}.g.vcf.gz", "${id}.g.vcf.gz.tbi", "${id}.g.vcf.gz.pair.tsv"] as Set
+    def expected = [:]
+    def ok_receipt = lines.drop(1).every { line ->
+        def parts = line.split('\t', -1)
+        if (parts.size() != 2 || !want_names.contains(parts[0]) || !(parts[1] ==~ /[0-9a-f]{64}/)) { return false }
+        expected[parts[0]] = parts[1]
+        true
+    }
+    if (!ok_receipt || expected.size() != 5) { return false }
+    def entries = java.nio.file.Files.list(calls).withCloseable { stream -> stream.iterator().toList() }
+    def seen = [] as Set
+    def ok_entries = entries.every { entry ->
+        def name = entry.fileName.toString()
+        def ok_file = allow_links ? java.nio.file.Files.isRegularFile(entry) : java.nio.file.Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        if (name == 'versions.yml') { return ok_file }
+        if (!expected.containsKey(name) || !ok_file || file_sha256(entry) != expected[name]) { return false }
+        seen.add(name)
+        true
+    }
+    ok_entries && seen.size() == 5
+}
+
+def require_empty_calls(sample, id = '', key = '', gen = '', bam_sha = '', bai_sha = '', source_sha = '', allow_links = false) {
+    def calls = sample.resolve('vcf')
+    if (!java.nio.file.Files.exists(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return }
+    if (java.nio.file.Files.isSymbolicLink(calls) || !java.nio.file.Files.isDirectory(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
         throw new IllegalStateException("Recovery requires an empty call directory at ${calls}")
     }
+    def non_empty = java.nio.file.Files.list(calls).withCloseable { stream -> stream.findAny().isPresent() }
+    if (!non_empty) { return }
+    if (recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha, allow_links)) { return }
+    throw new IllegalStateException("Recovery requires an empty call directory at ${calls}")
+}
+
+def verify_manifest_bundle(dir, id, key, expected_sha, expected_index, source) {
+    def paths = bundle_paths(dir, id)
+    if (java.nio.file.Files.isSymbolicLink(dir)) { throw new IllegalStateException('Linked generation') }
+    if (paths.any { f -> java.nio.file.Files.isSymbolicLink(f) ||
+            (java.nio.file.Files.exists(f, java.nio.file.LinkOption.NOFOLLOW_LINKS) && java.nio.file.Files.isSameFile(f, source)) }) {
+        throw new IllegalStateException('Changed recovery bundle. Use a fresh work and results directory.')
+    }
+    if (paths.any { f -> !java.nio.file.Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS) }) { return null }
+    def manifest = paths.last()
+    if (manifest.size() > 4096 || manifest_digest(manifest) != expected_sha) { return null }
+    def parsed
+    try {
+        parsed = new groovy.json.JsonSlurper().parseText(manifest.text)
+    } catch (Throwable _e) {
+        return null
+    }
+    if (!(parsed instanceof Map) || parsed.version != 1 || parsed.key != key || parsed.sample != id ||
+        parsed.index != expected_index || !(parsed.bam ==~ /[0-9a-f]{64}/) ||
+        !(parsed.bai ==~ /[0-9a-f]{64}/) || !(parsed.counts ==~ /[0-9a-f]{64}/)) {
+        return null
+    }
+    if (file_sha256(paths[0]) != parsed.bam || file_sha256(paths[1]) != parsed.bai || file_sha256(paths[2]) != parsed.counts) {
+        return null
+    }
+    [bam_sha: parsed.bam.toString(), bai_sha: parsed.bai.toString(), files: paths]
 }
 
 def recovery_lock(ctx, lock) {
@@ -230,13 +346,12 @@ def seal_once(path, text) {
 
 // A reservation records the expected manifest before publishDir starts.
 // A fully copied but uncommitted generation must pass VERIFY_REALIGN again.
-def candidate(ctx, id, key, source) {
-    def empty = [sha: '', files: [], gen: '', committed: false]
+def candidate(ctx, id, key, source, source_sha) {
+    def empty = [sha: '', files: [], gen: '', committed: false, bam_sha: '', bai_sha: '']
     if (ctx.stub) {
-        return id == 'stub_hit' ? [sha: 'f' * 64, files: ctx.fixtures, gen: 'g.00000000', committed: true] : empty
+        return id == 'stub_hit' ? [sha: 'f' * 64, files: ctx.fixtures, gen: 'g.00000000', committed: true, bam_sha: '', bai_sha: ''] : empty
     }
     def sample = ctx.root.resolve(id)
-    require_empty_calls(sample)
     def base = private_path(sample.resolve("aligned/realigned/${key}"))
     def complete = base.resolve('complete')
     def committed = java.nio.file.Files.exists(complete, java.nio.file.LinkOption.NOFOLLOW_LINKS)
@@ -253,17 +368,23 @@ def candidate(ctx, id, key, source) {
             throw new IllegalStateException('Malformed generation record')
         }
         def dir = base.resolve(fields[0])
-        def paths = bundle_paths(dir, id)
-        if (java.nio.file.Files.isSymbolicLink(dir)) { throw new IllegalStateException('Linked generation') }
-        if (!committed && paths.any { f -> java.nio.file.Files.notExists(f) }) { return null }
-        if (paths.any { f -> !java.nio.file.Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
-                java.nio.file.Files.isSameFile(f, source) } || manifest_digest(paths.last()) != fields[1]) {
-            throw new IllegalStateException('Changed recovery bundle. Use a fresh work and results directory.')
+        def checked = verify_manifest_bundle(dir, id, key, fields[1], fields[2], source)
+        if (checked == null) {
+            if (committed) {
+                throw new IllegalStateException('Changed recovery bundle. Use a fresh work and results directory.')
+            }
+            delete_private_tree(dir)
+            java.nio.file.Files.deleteIfExists(p)
+            java.nio.file.Files.deleteIfExists(base.resolve(".calls-${fields[0]}.tsv"))
+            return null
         }
-        [gen: fields[0], sha: fields[1], index: fields[2], files: paths, committed: committed]
+        [gen: fields[0], sha: fields[1], index: fields[2], bam_sha: checked.bam_sha, bai_sha: checked.bai_sha,
+         files: checked.files, committed: committed]
     }.findAll { item -> item != null }
     if (found.size() > 1) { throw new IllegalStateException('Conflicting recovery generations') }
-    found ? found.first() : empty
+    def hit = found ? found.first() : empty
+    require_empty_calls(sample, id, key, hit.gen, hit.bam_sha, hit.bai_sha, source_sha, ctx.allow_call_links)
+    hit
 }
 
 def finish_routes(ctx, success) {
@@ -284,6 +405,7 @@ def finish_routes(ctx, success) {
                     archive_files(plan.archive_dir, id)
                     if (!plan.archive_receipt) { throw new IllegalStateException("Missing archive verification for ${id}") }
                     if (!plan.prior) { seal_once(plan.archive_dir.resolve('archive.sha256'), plan.archive_receipt) }
+                    if (plan.archive_pending) { java.nio.file.Files.deleteIfExists(plan.archive_pending) }
                 }
                 def record = "${plan.gen}\t${plan.sha}\t${plan.index}\n".toString()
                 if (!plan.committed) { seal_once(base.resolve('complete'), record) }
@@ -1055,20 +1177,6 @@ workflow {
     ch_fastq = ch_rows
         .filter { meta, row -> row.fastq_1 }
         .map { meta, row -> [meta, file(row.fastq_1, checkIfExists: true), file(row.fastq_2, checkIfExists: true)] }
-    ch_vcf_raw = ch_rows
-        .filter { meta, row -> row.vcf && !row.gvcf }
-        .map { meta, row -> [meta, file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)] }
-    ch_gvcf_raw = ch_rows
-        .filter { meta, row -> row.gvcf }
-        .map { meta, row ->
-            def proof = file(row.gvcf_provenance ?: "${row.gvcf}.pair.tsv")
-            if (!proof.exists()) {
-                error "Sample '${meta.id}': companion gVCF has no call-pair provenance at ${proof}. " +
-                      "Supply gvcf_provenance (docs/nextflow.md) or remove the companion gVCF columns."
-            }
-            [meta, file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true),
-             file(row.gvcf, checkIfExists: true), file(row.gvcf_index, checkIfExists: true), proof]
-        }
 
     // ─── Reference genome ───────────────────────────────────────────────
     ch_reference      = Channel.value(file(params.reference, checkIfExists: true))
@@ -1108,6 +1216,7 @@ workflow {
     def ctx = [plans: plans, run: report_run_id, receipt: file("${workflow.launchDir}/alignment-route.tsv"),
                stub: is_stub, preview: workflow.preview, leases: [], budget: [:], root: file(params.outdir),
                work: workflow.workDir, common: file("${projectDir}/scripts/lib/common.sh"),
+               allow_call_links: params.publish_dir_mode in ['symlink', 'rellink'],
                fixtures: ['sample.bam','sample.bam.bai','sample.cram','sample.cram.crai'].collect { n -> file("${projectDir}/assets/stub/${n}") }]
     route_record(ctx)
     def recipes = ['versions.env','modules/local/realign/main.nf','scripts/lib/realign.sh'].collect { name -> file("${projectDir}/${name}", checkIfExists: true) }
@@ -1153,12 +1262,13 @@ workflow {
                 if (verdict.size() != 5 || !(verdict[4] ==~ /[a-f0-9]{64}/) || verdict[0] != 'recover' || !(verdict[1] ==~ /[a-f0-9]{64}/) ||
                     !(verdict[2] ==~ /[a-f0-9]{64}/) || !(verdict[3] ==~ /-|[a-f0-9]{64}/)) { error 'Invalid alignment verdict' }
                 def key = verdict[1]
-                def hit = candidate(ctx, id, key, src)
+                def hit = candidate(ctx, id, key, src, verdict[2])
                 plan.route = hit.files ? 'hit' : 'miss'
                 plan.key = key
                 plan.gen = hit.gen
                 plan.committed = hit.committed
                 plan.index = hit.index
+                plan.source_sha = verdict[2]
                 if (!hit.files) {
                     if (!is_stub && !ctx.space_lock) {
                         recovery_lock(ctx, ctx.root.resolve('.realign-space.lock'))
@@ -1195,10 +1305,24 @@ workflow {
     // No supplied calls enter the pipeline until their companion passes.
     ch_allowed = ch_supplied_bam.map { meta, bam, bai -> [meta.id, meta] }
         .mix(ch_rows.filter { meta, row -> !row.bam && !row.cram }.map { meta, row -> [meta.id, meta] })
-    ch_vcf_given = ch_vcf_raw.map { meta, v, i -> [meta.id, v, i] }.join(ch_allowed)
-        .map { id, v, i, meta -> [meta, v, i] }
-    ch_gvcf_given = ch_gvcf_raw.map { meta, v, i, g, gi, proof -> [meta.id, v, i, g, gi, proof] }.join(ch_allowed)
-        .map { id, v, i, g, gi, proof, meta -> [meta, v, i, g, gi, proof] }
+    ch_vcf_given = ch_rows
+        .filter { meta, row -> row.vcf && !row.gvcf }
+        .map { meta, row -> [meta.id, row] }
+        .join(ch_allowed)
+        .map { id, row, meta -> [meta, file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)] }
+    ch_gvcf_given = ch_rows
+        .filter { meta, row -> row.gvcf }
+        .map { meta, row -> [meta.id, row] }
+        .join(ch_allowed)
+        .map { id, row, meta ->
+            def proof = file(row.gvcf_provenance ?: "${row.gvcf}.pair.tsv")
+            if (!proof.exists()) {
+                error "Sample '${meta.id}': companion gVCF has no call-pair provenance at ${proof}. " +
+                      "Supply gvcf_provenance (docs/nextflow.md) or remove the companion gVCF columns."
+            }
+            [meta, file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true),
+             file(row.gvcf, checkIfExists: true), file(row.gvcf_index, checkIfExists: true), proof]
+        }
 
     // Probe only CRAM misses. The network task takes a list of M5s alone,
     // shared by samples with identical needs, with no sample tag or path.
@@ -1299,9 +1423,10 @@ workflow {
                 plan.mode = 'copy'
                 if (is_stub) {
                     plan.gen = plan.gen ?: 'g.11111111'
+                    if (archive_enabled && plan.route == 'hit') { plan.prior = ctx.fixtures.take(1) }
                 } else {
                     def sample = ctx.root.resolve(id)
-                    require_empty_calls(sample)
+                    require_empty_calls(sample, id, plan.key, plan.route == 'hit' ? plan.gen : '', plan.bam_sha, plan.bai_sha, plan.source_sha, ctx.allow_call_links)
                     def base = private_path(sample.resolve("aligned/realigned/${plan.key}"))
                     if (plan.route == 'miss') {
                         def same_disk = java.nio.file.Files.getFileStore(paths[0]) == java.nio.file.Files.getFileStore(base)
@@ -1311,14 +1436,40 @@ workflow {
                         java.nio.file.Files.createDirectory(base.resolve(plan.gen))
                         seal_once(base.resolve(".pending-${plan.gen}"), "${plan.gen}\t${plan.sha}\t${plan.index}\n")
                     }
-                    if (archive_enabled && !cram_ids.contains(id)) {
-                        def archive_dir = base.resolve("${plan.gen}/archive")
-                        def prior = plan.route == 'hit' && java.nio.file.Files.isDirectory(archive_dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                        if (!prior) { java.nio.file.Files.createDirectory(archive_dir) }
-                        recovery_lock(ctx, archive_dir.resolve('.archive.lock'))
+                    if (archive_enabled) {
+                        def gen_dir = base.resolve(plan.gen)
+                        def archive_dir = gen_dir.resolve('archive')
+                        def archive_pending = gen_dir.resolve('.archive-pending')
+                        def receipt = archive_dir.resolve('archive.sha256')
+                        recovery_lock(ctx, base.resolve(".archive-${plan.gen}.lock"))
+                        if (java.nio.file.Files.isSymbolicLink(archive_dir) || java.nio.file.Files.isSymbolicLink(archive_pending)) {
+                            error "Linked archive path for ${id}. Use a fresh results directory."
+                        }
+                        def archive_exists = java.nio.file.Files.exists(archive_dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        def receipt_exists = java.nio.file.Files.exists(receipt, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        def pending_exists = java.nio.file.Files.isRegularFile(archive_pending, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        def prior = false
+                        if (archive_exists) {
+                            if (!java.nio.file.Files.isDirectory(archive_dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                                error "Invalid archive path for ${id}. Use a fresh results directory."
+                            }
+                            if (receipt_exists) {
+                                prior = true
+                            } else if (pending_exists) {
+                                delete_private_tree(archive_dir)
+                                java.nio.file.Files.createDirectory(archive_dir)
+                            } else {
+                                error "Missing or invalid archive receipt for ${id}. Use a fresh results directory."
+                            }
+                        } else {
+                            if (!pending_exists) { seal_once(archive_pending, "${plan.gen}\n") }
+                            java.nio.file.Files.createDirectory(archive_dir)
+                        }
+                        def same_archive_disk = java.nio.file.Files.getFileStore(ctx.work) == java.nio.file.Files.getFileStore(archive_dir)
+                        plan.archive_mode = (requested_mode == 'link' && same_archive_disk) ? 'link' : 'copy'
                         plan.archive_dir = archive_dir
+                        plan.archive_pending = archive_pending
                         if (prior) {
-                            def receipt = archive_dir.resolve('archive.sha256')
                             if (!java.nio.file.Files.isRegularFile(receipt, java.nio.file.LinkOption.NOFOLLOW_LINKS) || receipt.size() != 5 * (64 + 1)) {
                                 error "Missing or invalid archive receipt for ${id}. Use a fresh results directory."
                             }
@@ -1364,9 +1515,16 @@ workflow {
 
     // Every sample's VCF: the one given, or the one DeepVariant called; and
     // its gVCF, when the samplesheet gives one or DeepVariant wrote one
+    ch_upstream_calls = UPSTREAM.out.vcf.map { meta, vcf, vcf_tbi -> [meta.id, meta, vcf, vcf_tbi] }
+        .join(UPSTREAM.out.gvcf.map { meta, gvcf, gvcf_tbi -> [meta.id, gvcf, gvcf_tbi] })
+        .multiMap { id, meta, vcf, vcf_tbi, gvcf, gvcf_tbi ->
+            record_recovery_calls(ctx, plans[id], id, vcf, vcf_tbi, gvcf, gvcf_tbi)
+            vcf:  [meta, vcf, vcf_tbi]
+            gvcf: [meta, gvcf, gvcf_tbi]
+        }
     GVCF_PRECHECK(ch_gvcf_given, ch_reference_fai, ch_input_validator)
-    ch_vcf_input = ch_vcf_given.mix(GVCF_PRECHECK.out.vcf, UPSTREAM.out.vcf)
-    ch_gvcf = GVCF_PRECHECK.out.gvcf.mix(UPSTREAM.out.gvcf)
+    ch_vcf_input = ch_vcf_given.mix(GVCF_PRECHECK.out.vcf, ch_upstream_calls.vcf)
+    ch_gvcf = GVCF_PRECHECK.out.gvcf.mix(ch_upstream_calls.gvcf)
 
     // ─── Input check ────────────────────────────────────────────────────
     // VCF_PRECHECK reads each VCF once before any analysis. Three problems
@@ -1823,17 +1981,19 @@ workflow {
 
     // ─── CRAM archive (opt-in: cram_archive) ────────────────────────────
     // The CRAM of every BAM, checked against it, published beside it; a row
-    // given as CRAM already has one. The BAM is never deleted here.
+    // given as CRAM already has one unless it was recovered onto the target
+    // reference. The BAM is never deleted here.
     ch_cram_versions = Channel.empty()
     if (tools_list.contains('cram_archive')) {
-        ch_archive = ch_bam.filter { meta, bam, bai -> !cram_ids.contains(meta.id) }
+        ch_archive = ch_bam.filter { meta, bam, bai -> !cram_ids.contains(meta.id) || plans[meta.id]?.key != null }
             .map { meta, bam, bai ->
                 def plan = plans[meta.id]
                 // Force a fresh byte check on every stored archive, even if its
                 // size and timestamps match a previous launch. Only this task
                 // sees the nonce, never the upstream analysis or stub runs.
                 def archive = [realigned: plan?.key != null, realign_key: plan?.key, realign_gen: plan?.gen,
-                               bam_sha: plan?.bam_sha, archive_check: plan?.prior ? UUID.randomUUID().toString() : '']
+                               archive_mode: plan?.archive_mode ?: 'copy',
+                               bam_sha: plan?.bam_sha, archive_check: plan?.prior ? (is_stub ? 'stub' : UUID.randomUUID().toString()) : '']
                 [meta + archive, bam, bai, plan?.prior ?: []]
             }
         CRAM_ARCHIVE(ch_archive, ch_reference, ch_reference_fai)

@@ -54,6 +54,70 @@ output_has link-deferred 'has not checked whether the alignment matches'
 run_expect 0 link-match "${checked[@]}" "$launch" "$id" male --publish_dir_mode symlink
 [ "$(calls)" = "$((n + 1))" ] || fail "a matching alignment needs no such stop"
 
+# --- recovery retry with proven calls from the same generation ----------------------------
+sha() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+seed_proven_recovery_calls() {
+  local key gen gen_dir bam_sha bai_sha cnt_sha man_sha src_sha f
+  key=$(printf '%064d' 1)
+  gen=g.12345678
+  gen_dir=$sample/aligned/realigned/$key/$gen
+  mkdir -p "$gen_dir" "$sample/vcf"
+  printf 'recovered-bam\n' > "$gen_dir/${id}_sorted.bam"
+  printf 'recovered-bai\n' > "$gen_dir/${id}_sorted.bam.bai"
+  printf 'read_count_check\tok\n' > "$gen_dir/${id}_read_count.tsv"
+  bam_sha=$(sha "$gen_dir/${id}_sorted.bam")
+  bai_sha=$(sha "$gen_dir/${id}_sorted.bam.bai")
+  cnt_sha=$(sha "$gen_dir/${id}_read_count.tsv")
+  printf '{"version":1,"key":"%s","sample":"%s","aligner":"minimap2","index":"%s","bam":"%s","bai":"%s","counts":"%s"}\n' \
+    "$key" "$id" "$key" "$bam_sha" "$bai_sha" "$cnt_sha" > "$gen_dir/manifest.json"
+  man_sha=$(sha "$gen_dir/manifest.json")
+  printf '%s\t%s\t%s\n' "$gen" "$man_sha" "$key" > "$sample/aligned/realigned/$key/.pending-$gen"
+  for f in "${id}.vcf.gz" "${id}.vcf.gz.tbi" "${id}.g.vcf.gz" "${id}.g.vcf.gz.tbi" "${id}.g.vcf.gz.pair.tsv"; do
+    printf 'call-%s\n' "$f" > "$sample/vcf/$f"
+  done
+  src_sha=$(sha "$bam")
+  {
+    printf 'v1\t%s\t%s\t%s\t%s\t%s\n' "$key" "$gen" "$bam_sha" "$bai_sha" "$src_sha"
+    for f in "${id}.vcf.gz" "${id}.vcf.gz.tbi" "${id}.g.vcf.gz" "${id}.g.vcf.gz.tbi" "${id}.g.vcf.gz.pair.tsv"; do
+      printf '%s\t%s\n' "$f" "$(sha "$sample/vcf/$f")"
+    done
+  } > "$sample/aligned/realigned/$key/.calls-$gen.tsv"
+}
+vendor retrycall
+seed_proven_recovery_calls
+run_expect 0 retry-proven-bam env -u SKIP_VALIDATION FAKE_CLASSIFY=recover FAKE_ALIGNMENT_ROUTE=hit INPUT=bam "$launch" "$id" male
+[ ! -d "$sample/vcf/previous" ] || fail "moved proven recovery calls aside"
+rm -f "$proof" "$sheet"
+vendor retryauto
+seed_proven_recovery_calls
+run_expect 0 retry-proven-auto env -u SKIP_VALIDATION FAKE_CLASSIFY=recover FAKE_ALIGNMENT_ROUTE=hit "$launch" "$id" male
+awk -F, 'NR == 2 { exit !($4 != "" && $6 == "") }' "$sheet" || fail "auto retry with proven recovery calls kept VCF column in samplesheet"
+vendor retrybad
+seed_proven_recovery_calls
+n=$(calls)
+cp "$sample/vcf/$id.vcf.gz" "$CASE_WORK/retrybad.vcf.gz"
+printf 'tampered' >> "$sample/vcf/$id.vcf.gz"
+run_expect 1 retry-tampered env -u SKIP_VALIDATION FAKE_CLASSIFY=recover INPUT=bam "$launch" "$id" male
+output_has retry-tampered 'unverified alignment'
+mv "$CASE_WORK/retrybad.vcf.gz" "$sample/vcf/$id.vcf.gz"
+printf 'extra\n' > "$sample/vcf/stray.vcf.gz"
+run_expect 1 retry-extra env -u SKIP_VALIDATION FAKE_CLASSIFY=recover INPUT=bam "$launch" "$id" male
+output_has retry-extra 'unverified alignment'
+rm -f "$sample/vcf/stray.vcf.gz"
+header "$id" swapped | gzip -nc > "$bam"
+run_expect 1 retry-swapped env -u SKIP_VALIDATION FAKE_CLASSIFY=recover INPUT=bam "$launch" "$id" male
+output_has retry-swapped 'unverified alignment'
+vendor retryvendor
+mkdir -p "$sample/vcf"
+printf 'vendor-vcf\n' > "$sample/vcf/$id.vcf.gz"
+printf 'vendor-tbi\n' > "$sample/vcf/$id.vcf.gz.tbi"
+run_expect 1 retry-unrelated env -u SKIP_VALIDATION FAKE_CLASSIFY=recover INPUT=bam "$launch" "$id" male
+output_has retry-unrelated 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "launched recovery with tampered, extra, swapped or unrelated calls"
+
 # The receipt hashes the reference. No need for a sparse 3 GB fixture from here on.
 printf '>chr1\nA\n' > "$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 
