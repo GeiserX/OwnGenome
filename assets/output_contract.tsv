@@ -113,6 +113,7 @@ file	{sample}/coverage/{sample}.regions.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	
 file	{sample}/coverage/{sample}.thresholds.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	nextflow	-
 file	{sample}/coverage/{sample}_callability.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	nextflow	-
 file	{sample}/coverage/{sample}_callability_exons.bed.gz	16b	MOSDEPTH	nextflow	bed	stable	nextflow	-
+file	{sample}/cpic/{sample}_cpic.proof	27	CPIC_LOOKUP	both	text	experimental	-	-
 file	{sample}/cpic/{sample}_cpic_recommendations.txt	27	CPIC_LOOKUP	both	text	stable	both	-
 file	{sample}/cpic/{sample}_phenotypes.tsv	27	CPIC_LOOKUP	both	tsv	stable	both	-
 file	{sample}/cpsr/{sample}.cpsr.grch38.classification.tsv.gz	17	CPSR	both	tsv	stable	-	-
@@ -212,6 +213,7 @@ file	{sample}/pharmcat/{sample}.phenotype.json	07	PHARMCAT	nextflow	json	stable	
 file	{sample}/pharmcat/{sample}.preprocessed.vcf.bgz	07	PHARMCAT_PREPROCESS	nextflow	vcf	internal	-	-
 file	{sample}/pharmcat/{sample}.report.html	07	PHARMCAT	nextflow	html	stable	nextflow	-
 file	{sample}/pharmcat/{sample}.report.json	07	PHARMCAT	nextflow	json	stable	nextflow	-
+file	{sample}/pharmcat/{sample}.report.pair.tsv	07	PHARMCAT	nextflow	text	experimental	-	-
 file	{sample}/prs/pgsc_calc	25	PRS	both	dir	stable	-	-
 file	{sample}/prs/{sample}_prs_summary.*.tsv	25	PRS_SUMMARY	nextflow	tsv	stable	-	-
 file	{sample}/prs/{sample}_prs_summary.tsv	25	PRS_SUMMARY	both	tsv	stable	-	-
@@ -259,6 +261,7 @@ file	{sample}/vcf/{sample}.g.vcf.gz.pair.tsv	03	DEEPVARIANT	both	text	experiment
 file	{sample}/vcf/{sample}.pharmcat_run.tsv	07	-	bash	tsv	experimental	-	-
 file	{sample}/vcf/{sample}.report.html	07	-	bash	html	stable	bash	-
 file	{sample}/vcf/{sample}.report.json	07	-	bash	json	stable	bash	-
+file	{sample}/vcf/{sample}.report.pair.tsv	07	-	bash	text	experimental	-	-
 file	{sample}/vcf/{sample}.vcf.gz	03	DEEPVARIANT	both	vcf	stable	bash	FORMAT/GT,FORMAT/GQ,FORMAT/DP
 file	{sample}/vcf/{sample}.vcf.gz.tbi	03	DEEPVARIANT	both	index	stable	bash	-
 file	{sample}/vcf/{sample}_roh.txt	11	-	bash	text	stable	bash	-

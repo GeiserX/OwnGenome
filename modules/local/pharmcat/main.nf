@@ -190,7 +190,7 @@ process PHARMCAT {
         HTML_SZ=\$(wc -c < "${meta.id}.report.html" | tr -d ' ')
         JSON_SHA=\$(sha256sum "${meta.id}.report.json" | awk '{print \$1}')
         HTML_SHA=\$(sha256sum "${meta.id}.report.html" | awk '{print \$1}')
-        printf 'version\tpharmcat-pair-v1\njson\t%s\t%s\nhtml\t%s\t%s\n' \\
+        printf 'version\\tpharmcat-pair-v1\\njson\\t%s\\t%s\\nhtml\\t%s\\t%s\\n' \\
             "\$JSON_SZ" "\$JSON_SHA" "\$HTML_SZ" "\$HTML_SHA" > "${meta.id}.report.pair.tsv.part" \\
             && mv -f "${meta.id}.report.pair.tsv.part" "${meta.id}.report.pair.tsv"
     else
