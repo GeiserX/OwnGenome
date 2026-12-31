@@ -234,7 +234,7 @@ if ! read_check_out=$(run_in -v "$MOUNT" --cpus 1 --memory 1g "$SAMTOOLS_IMAGE" 
     hit=$(samtools view -F "$excl" -X "$bam" "$idx" "$c" 2>"$err" | awk "NR == 1 { print; exit }")
     st=${PIPESTATUS[0]}
     set -e
-    if [ -n "$hit" ] && { [ "$st" -eq 0 ] || [ "$st" -eq 141 ]; }; then
+    if [ -n "$hit" ] && { [ "$st" -eq 0 ] || [ "$st" -eq 141 ] || { [ -s "$err" ] && ! grep -qv "Broken pipe" "$err"; }; }; then
       continue
     fi
     if [ -z "$hit" ] && [ "$st" -eq 0 ]; then
