@@ -13,9 +13,27 @@ export REPO_ROOT="$root" CASE_WORK="$d" FAKE_DOCKER_LOG="$d/docker.log"
 # shellcheck source=../../versions.env
 . "$root/versions.env"
 use_output_hook
+og=${OG:-$root/bin/og}
+export OG_REAL="$og"
+cat >"$d/hook-publish" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$#" -ge 4 ] && [ "$2 $3 $4" = '/pgp-bin/og report publish' ]; then
+  # shellcheck source=/dev/null
+  . "${CASE_WORK:?}/host-path.sh"
+  shift 2
+  args=()
+  for a in "$@"; do
+    if [[ $a == /* ]] && h=$(host_path "$a"); then args+=("$h"); else args+=("$a"); fi
+  done
+  exec "${OG_REAL:?}" "${args[@]}"
+fi
+exec "${CASE_WORK:?}/hook-outputs" "$@"
+HOOK
+chmod +x "$d/hook-publish"
+export FAKE_DOCKER_RUN_HOOK="$d/hook-publish"
 mkdir "$d/bin"
 ln -s "$root/scripts/ci/fake-docker/docker" "$d/bin/docker"
-og=${OG:-$root/bin/og}
 ln -s "$og" "$d/bin/og"
 NEXTFLOW=$(command -v nextflow)
 export NEXTFLOW PATH="$d/bin:$PATH" SKIP_VALIDATION=true
