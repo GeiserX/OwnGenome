@@ -21,7 +21,10 @@
 //! 5. a family folder that cannot be listed or entered: its name is in no
 //!    answer, also when the site has messages for it, and its children stay
 //!    children on every page;
-//! 6. a family whose name starts with `.` or `_` opens like any other one.
+//! 6. a family whose name starts with `.` or `_` opens like any other one;
+//! 7. a member whose name starts with `_` or `.` and who opted out of secondary
+//!    findings: the family report and the couple's files are in no list and
+//!    answer 404, and they open again once the member opts in.
 
 mod util;
 
@@ -673,6 +676,80 @@ fn a_family_with_a_dot_or_underscore_name_opens() {
         // Any other hidden folder is no run.
         for path in ["/runs/.owngenome-live/", "/runs/.none/", "/runs/.../"] {
             assert_eq!(get(port, path).status, 404, "{path}");
+        }
+    }
+}
+
+/// Such a name is one that `og` accepts for a sample, so the opt-out of that
+/// member counts for the family's files like any other member's.
+#[test]
+fn a_member_with_a_dot_or_underscore_name_can_opt_out() {
+    for member in ["_p", ".p"] {
+        opts_out_and_in(member);
+    }
+}
+
+fn opts_out_and_in(p: &str) {
+    let w = Work::new(&format!("member{p}"));
+    let couple = format!(
+        "gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n\
+                  PLANTGENE1\tCondition\tshared\t1 in 4\t{p}\tc.1A>G\tq\tc.2A>G\twhy\n"
+    );
+    for family in ["fam", "_fam"] {
+        let d = w.root().join(family);
+        let members = format!(
+            "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\trun\n\
+                       {p}\tfemale\t\t\tq\tyes\tyes\tr1\nq\tmale\t\t\t{p}\tyes\tyes\tr1\n"
+        );
+        write(&d.join("members.tsv"), &members);
+        let mark = og_pedigree::run_mark::of_bytes(members.as_bytes());
+        for (name, text) in [
+            (
+                "relationships.tsv",
+                format!("sample_a\tsample_b\tverdict\treason\trun\n{p}\tq\tok\tr\t{mark}\n"),
+            ),
+            (
+                "sex_check.tsv",
+                format!("sample\tverdict\treason\trun\n{p}\tok\tr\t{mark}\nq\tok\tr\t{mark}\n"),
+            ),
+            (
+                "family_report.md",
+                format!("# Family\n\n{}", og_pedigree::run_mark::line(&mark)),
+            ),
+            (format!("couple_{p}_q.tsv").as_str(), couple.clone()),
+            (
+                format!("couple_{p}_q.md").as_str(),
+                format!("# Couple carrier screen: {p} and q\n"),
+            ),
+        ] {
+            write(&d.join(name), &text);
+        }
+    }
+    let choice = w
+        .root()
+        .join(p)
+        .join(og_summary::secondary_findings::PREFERENCE);
+    write(&choice, "true\n");
+    write(&w.root().join("q/logs/run_status.tsv"), "step\t06\tok\n");
+    let srv = start(config(&w));
+    for (wants, status) in [("true\n", 200), ("false\n", 404), ("true\n", 200)] {
+        write(&choice, wants);
+        for family in ["fam", "_fam"] {
+            let page = get(srv.port(), &format!("/runs/{family}/family.json"));
+            assert_eq!(page.status, 200, "{family}: {}", page.text());
+            for file in [
+                format!("couple_{p}_q.tsv").as_str(),
+                format!("couple_{p}_q.md").as_str(),
+                "family_report.md",
+            ] {
+                let at = format!("{family}/{file}, secondary findings {}", wants.trim());
+                assert_eq!(page.text().contains(file), status == 200, "{at}");
+                let file = get(srv.port(), &format!("/family/{family}/{file}"));
+                assert_eq!(file.status, status, "{at}");
+            }
+            // Its relationship check names no finding, so it stays.
+            let table = get(srv.port(), &format!("/family/{family}/relationships.tsv"));
+            assert_eq!(table.status, 200, "{family}");
         }
     }
 }

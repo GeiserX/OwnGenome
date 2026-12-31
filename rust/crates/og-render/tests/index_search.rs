@@ -1102,3 +1102,195 @@ fn js_why(index: &str) -> Option<String> {
     let out = node.wait_with_output().unwrap();
     Some(String::from_utf8(out.stdout).unwrap().trim().to_owned())
 }
+
+/// The folder of the sample S1 with a summary and a search index: ClinVar
+/// names FAS and the ranking the genes of `ranked`. LDLR and MYH7 are on the
+/// list of secondary findings alone, FAS and CFTR are not.
+struct Saved(Dir);
+
+impl Saved {
+    fn new(tag: &str) -> Saved {
+        let work = Dir::new(tag);
+        std::fs::create_dir(work.0.join("S1")).unwrap();
+        Saved(work)
+    }
+
+    fn file(&self, name: &str) -> String {
+        self.0.path(&format!("S1/{name}"))
+    }
+
+    fn summary(filtered: bool, ranked: &[&str]) -> Value {
+        let genes: Vec<String> = ranked
+            .iter()
+            .map(|g| format!(r#"{{"gene": "{g}"}}"#))
+            .collect();
+        let mark = if filtered {
+            r#""secondary_findings": false,"#
+        } else {
+            ""
+        };
+        json(&format!(
+            r#"{{"sample": "S1", "generated_utc": "2026-01-01 00:00 UTC", {mark} "sections": {{
+                "clinvar": {{"title": "ClinVar", "step": "06", "state": "ok", "data": {{"hits": [{{"gene": "FAS"}}]}}}},
+                "exomiser": {{"title": "Ranking", "step": "48", "state": "ok", "data": {{"genes": [{}]}}}}}}}}"#,
+            genes.join(",")
+        ))
+    }
+
+    fn save(&self, index: &Value, summary: &Value) {
+        write_json(&self.file("S1_search_index.json"), index);
+        write_json(&self.file("summary.json"), summary);
+    }
+
+    /// The sample's setting: a text, a link to nowhere, or none.
+    fn choose(&self, choice: Choice) {
+        let p = self.file(og_summary::secondary_findings::PREFERENCE);
+        let _ = std::fs::remove_file(&p);
+        match choice {
+            Choice::Says(text) => std::fs::write(p, text).unwrap(),
+            Choice::LinkToNowhere => {
+                std::os::unix::fs::symlink(self.file("not-there"), p).unwrap();
+            }
+            Choice::None => {}
+        }
+    }
+
+    fn ask(&self, gene: &str) -> (u8, String, String) {
+        run(&["query", "--index", &self.file("S1_search_index.json"), gene])
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Choice {
+    Says(&'static str),
+    LinkToNowhere,
+    None,
+}
+
+/// What the command prints for `gene` of an index alone.
+fn answer(index: &Value, gene: &str) -> (u8, String, String) {
+    let lines = query_lines(&query(index, gene));
+    (0, lines.join("\n") + "\n", String::new())
+}
+
+/// A query takes the ranking and the answers of `why` from the summary beside
+/// the index. A summary of before the opt-out still names genes that the
+/// filtered index must not show, and so may any while the choice cannot be read.
+#[test]
+fn a_query_takes_nothing_from_a_summary_that_ignores_the_opt_out() {
+    let s = Saved::new("opt-out");
+    let filtered = index(&Saved::summary(true, &["FAS"]), None);
+    let without = index(&Saved::summary(true, &[]), None);
+    s.save(&filtered, &Saved::summary(false, &["LDLR", "FAS", "CFTR"]));
+    let status = s.file("logs/run_status.tsv");
+    std::fs::create_dir(s.0.0.join("S1/logs")).unwrap();
+    for (choice, launched) in [
+        (Choice::Says("false\n"), ""),
+        (Choice::Says("maybe\n"), ""),
+        (Choice::LinkToNowhere, ""),
+        // An older run has no such file, only what its launch recorded.
+        (Choice::None, "meta\tcpsr_secondary_findings\tfalse\n"),
+    ] {
+        s.choose(choice);
+        std::fs::write(&status, launched).unwrap();
+        for gene in ["LDLR", "MYH7", "ldl"] {
+            assert_eq!(s.ask(gene), answer(&filtered, gene), "{choice:?}: {gene}");
+        }
+        let (_, cftr, _) = s.ask("CFTR");
+        assert!(!cftr.contains("Ranking"), "{choice:?}: {cftr}");
+        let (code, fas, _) = s.ask("FAS");
+        let clinvar = answer(&without, "FAS").1;
+        let first = clinvar.lines().next().unwrap();
+        assert!(code == 0 && fas.starts_with(first), "{choice:?}: {fas}");
+    }
+
+    // A filtered summary refreshes the filtered index.
+    s.choose(Choice::Says("false\n"));
+    s.save(&filtered, &Saved::summary(true, &["CFTR"]));
+    let now = index(&Saved::summary(true, &["CFTR"]), None);
+    for gene in ["LDLR", "FAS", "CFTR"] {
+        assert_eq!(s.ask(gene), answer(&now, gene), "{gene}");
+    }
+
+    // A sample that shows them gets all of it, and so does an older run that
+    // recorded no choice.
+    let full = Saved::summary(false, &["LDLR", "FAS", "CFTR"]);
+    s.save(&index(&Saved::summary(false, &[]), None), &full);
+    std::fs::write(&status, "").unwrap();
+    for choice in [Choice::Says("true\n"), Choice::None] {
+        s.choose(choice);
+        for gene in ["LDLR", "FAS", "CFTR"] {
+            assert_eq!(s.ask(gene), answer(&index(&full, None), gene), "{gene}");
+        }
+    }
+}
+
+/// An index of before the opt-out names secondary findings itself, so a query
+/// gives none of it: no result, no name that starts with the question and no
+/// answer of `why`.
+#[test]
+fn a_query_does_not_answer_from_an_unfiltered_index_after_the_opt_out() {
+    let s = Saved::new("old-index");
+    let full = Saved::summary(false, &["LDLR", "FAS"]);
+    let old = index(&full, None);
+    let refused = (
+        1,
+        String::new(),
+        "og report index: secondary findings are off for this sample, or its setting cannot be \
+         read, and this saved search index may still show them. Make a new report with \
+         scripts/24-html-report.sh SAMPLE.\n"
+            .to_owned(),
+    );
+    // One that names no sample, or a blank one, is the folder's.
+    let mut unnamed = old.clone();
+    let Value::Object(top) = &mut unnamed else {
+        panic!("an index")
+    };
+    top.shift_remove("sample");
+    let named = |to: Value| {
+        let mut index = old.clone();
+        set(&mut index, &["sample"], to);
+        index
+    };
+    let blank = ["", "   "].map(|name| named(Value::Str(name.into())));
+    let null = named(Value::Null);
+    let off = [
+        Choice::Says("false\n"),
+        Choice::Says("maybe\n"),
+        Choice::LinkToNowhere,
+    ];
+    for summary in [&full, &Saved::summary(true, &["FAS"])] {
+        for saved in [&old, &unnamed, &null, &blank[0], &blank[1]] {
+            s.save(saved, summary);
+            for choice in off {
+                s.choose(choice);
+                for question in ["LDLR", "FAS", "LD", "MYH7", "rs1"] {
+                    let at = format!("{:?}, {choice:?}: {question}", get(saved, &["sample"]));
+                    assert_eq!(s.ask(question), refused, "{at}");
+                }
+            }
+        }
+    }
+    // A sample that shows them, or never said, is answered.
+    s.save(&old, &full);
+    for choice in [Choice::Says("true\n"), Choice::None] {
+        s.choose(choice);
+        for question in ["LDLR", "FAS", "LD"] {
+            assert_eq!(s.ask(question), answer(&old, question), "{choice:?}");
+        }
+    }
+    // A copy that lies in no folder of its sample is shown as it is, whatever
+    // stands beside it.
+    let copy = s.0.0.join("sent");
+    std::fs::create_dir(&copy).unwrap();
+    let file = copy.join("S1_search_index.json").display().to_string();
+    write_json(&file, &old);
+    let choice = copy.join(og_summary::secondary_findings::PREFERENCE);
+    for beside in [None, Some("false\n")] {
+        if let Some(text) = beside {
+            std::fs::write(&choice, text).unwrap();
+        }
+        let said = run(&["query", "--index", &file, "LDLR"]);
+        assert_eq!(said, answer(&old, "LDLR"), "{beside:?}");
+    }
+}
