@@ -1259,6 +1259,7 @@ bam_can_link() (
   other=$(find "$w" -type f "(" -name '*.bam' -o -name '*.cram' ")" ! -user "$(id -u)" -print -quit 2>/dev/null) && [ -z "$other" ] || exit 1
   p=$(mktemp -d "${w}/.pgp-link-probe.XXXXXX") || exit 1
   trap 'rm -rf "$p"' EXIT
+  # shellcheck disable=SC2030 # probe subshell checks docker directly
   CONTAINER_ENGINE=docker
   run_in "$OG_IMAGE" sh -c ": > '/genome/${SAMPLE}/nextflow/work/${p##*/}/bam'" >/dev/null 2>&1 || exit 1
   ln "${p}/bam" "${to}/.pgp-link-probe.$$" 2>/dev/null || exit 1
@@ -1499,6 +1500,7 @@ copy_pair() (
   if [[ ! $free =~ ^[0-9]+$ ]] || (( free * 1024 < bytes * 6 / 5 )); then
     echo "ERROR: private alignment needs $((bytes * 6 / 5)) bytes, ${free:-0} KiB available." >&2; exit 1
   fi
+  # shellcheck disable=SC2031,SC2016 # bam_can_link changes CONTAINER_ENGINE only in its subshell; inner bash expands $1
   "$CONTAINER_ENGINE" run --rm --network none --user "$(id -u):$(id -g)" \
     -v "$path:/source/input.bam:ro" -v "$path.bai:/source/input.bam.bai:ro" -v "$dir:/private" \
     "$SAMTOOLS_IMAGE" bash -euc 'set -C; cat /source/input.bam > "$1"; cat /source/input.bam.bai > "$1.bai"' \
