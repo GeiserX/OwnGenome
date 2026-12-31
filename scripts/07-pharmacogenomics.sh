@@ -194,7 +194,10 @@ rm -f "${OUTPUT_DIR}/${SAMPLE}.pharmcat_input.vcf" "${OUTPUT_DIR}/${SAMPLE}.pgx_
 PAIR_FILE="${OUTPUT_DIR}/${SAMPLE}.report.pair.tsv"
 if [ -s "${OUTPUT_DIR}/${SAMPLE}.report.json" ]; then
   REPORT_ROW=$(calls_row report "${OUTPUT_DIR}/${SAMPLE}.report.json")
-  printf '%s\n' "$MADE_FROM" "$REPORT_ROW" > "${RUN_FILE}.part" && mv -f "${RUN_FILE}.part" "$RUN_FILE"
+  # Without the record nothing says which calls the report is from: stop.
+  {
+    printf '%s\n' "$MADE_FROM" "$REPORT_ROW" > "${RUN_FILE}.part" && mv -f "${RUN_FILE}.part" "$RUN_FILE"
+  } || exit 1
   if [ -s "${OUTPUT_DIR}/${SAMPLE}.report.html" ]; then
     JSON_SZ=$(wc -c < "${OUTPUT_DIR}/${SAMPLE}.report.json" | tr -d ' ')
     HTML_SZ=$(wc -c < "${OUTPUT_DIR}/${SAMPLE}.report.html" | tr -d ' ')
@@ -205,7 +208,9 @@ if [ -s "${OUTPUT_DIR}/${SAMPLE}.report.json" ]; then
       JSON_SHA=$(shasum -a 256 "${OUTPUT_DIR}/${SAMPLE}.report.json" | awk '{print $1}')
       HTML_SHA=$(shasum -a 256 "${OUTPUT_DIR}/${SAMPLE}.report.html" | awk '{print $1}')
     fi
-    printf 'version\tpharmcat-pair-v1\njson\t%s\t%s\nhtml\t%s\t%s\n'       "$JSON_SZ" "$JSON_SHA" "$HTML_SZ" "$HTML_SHA" > "${PAIR_FILE}.part"       && mv -f "${PAIR_FILE}.part" "$PAIR_FILE"
+    printf 'version\tpharmcat-pair-v1\njson\t%s\t%s\nhtml\t%s\t%s\n' \
+      "$JSON_SZ" "$JSON_SHA" "$HTML_SZ" "$HTML_SHA" > "${PAIR_FILE}.part"
+    mv -f "${PAIR_FILE}.part" "$PAIR_FILE"
   else
     rm -f "$PAIR_FILE"
   fi

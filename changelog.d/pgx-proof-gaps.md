@@ -1,0 +1,6 @@
+- Closed gaps in the checks that keep unproven PharmCAT results and hidden secondary findings out of view:
+  - The live site checks a link by the file it leads to, also when the link has another name. This covers search index files, charts files and raw result files.
+  - An undocumented variation in a PharmCAT report is held also when unexpected objects or lists stand between the guidance source and the gene. Step 27 takes no result from a report that is nested deeper than it reads.
+  - The summary finds step 27's proof and comparison for a sample whose name holds brackets.
+  - When step 27 made no PharmCAT/pypgx comparison, the summary ignores one that an earlier run left, and does not name it as an older file. Before, that file hid the whole CPIC table.
+  - Step 07 and the Nextflow PharmCAT task stop when they cannot write the file that proves the two PharmCAT reports belong together. Step 07 also stops when it cannot write its record of the calls it read.
