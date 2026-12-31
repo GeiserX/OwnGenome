@@ -1004,6 +1004,19 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     };
     let p = d.join(&rel);
     let top = realpath(d);
+    // The name in the run folder that a link leads to.
+    let resolved = || {
+        realpath(&p)
+            .strip_prefix(&top)
+            .ok()
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+    };
+    let leads_to_raw =
+        |to: Option<&str>| hide && to.is_some_and(og_summary::secondary_findings::raw_result);
+    if leads_to_raw(resolved().as_deref()) {
+        req.log("file", name, &rel, 404);
+        return req.deny(404, None);
+    }
     if p.is_dir()
         && inside(&p, &top)
         && inside(&p, &root)
@@ -1039,8 +1052,28 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         return req.deny(404, Some(family_hold::FILE_HELD));
     }
     let mut body = body;
-    let rel_lower = rel.to_lowercase();
-    if rel_lower.ends_with("_search_index.json") {
+    // A link can give the file another name, so both names count.
+    let final_rel = resolved();
+    let is_sidecar = |suffix: &str| {
+        [Some(rel.as_str()), final_rel.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|name| name.to_lowercase().ends_with(suffix))
+    };
+    let is_search = is_sidecar("_search_index.json");
+    let is_charts = is_sidecar("_charts.json");
+    let stale = publication.as_ref().is_some_and(|p| {
+        (hide && (is_search || is_charts) && state::published_annotsv_artifacts_stale(p))
+            || (is_search && state::published_pgx_artifacts_stale(name, d, p))
+    });
+    if stale
+        || leads_to_raw(final_rel.as_deref())
+        || (hide && is_charts && !crate::search::filtered_json(&body))
+    {
+        req.log("file", name, &rel, 404);
+        return req.deny(404, None);
+    }
+    if is_search {
         let Ok(saved) = pycompat::json::loads(&String::from_utf8_lossy(&body)) else {
             req.log("file", name, &rel, 404);
             return req.deny(404, None);
@@ -1057,14 +1090,7 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         if now != saved {
             body = state::dumps_compact(&now).into_bytes();
         }
-    } else if hide && rel_lower.ends_with("_charts.json") && !crate::search::filtered_json(&body) {
-        req.log("file", name, &rel, 404);
-        return req.deny(404, None);
     }
-    let final_rel = realpath(&p)
-        .strip_prefix(&top)
-        .ok()
-        .map(|rel| rel.to_string_lossy().replace('\\', "/"));
     let is_cpic = runs::is_cpic_recommendations_rel(&rel)
         || final_rel
             .as_deref()

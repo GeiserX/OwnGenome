@@ -5573,6 +5573,188 @@ fn step27_structural_malformed_genes_layouts_cannot_leak_clean_gene_results() {
     assert_eq!(cell(&r_ok.rows, "TPMT", 3), "normal");
 }
 
+/// An object that PharmCAT does not write between a guidance source and its
+/// genes (`genes.CPIC.wrapper.TPMT`) must not hide an undocumented variation
+/// beside a clean `geneResults` call. The next test has the deeper ones.
+#[test]
+fn step27_an_object_between_source_and_gene_cannot_hide_an_undocumented_variation() {
+    let work = Scratch::new("undoc-wrapped-genes");
+    let flagged =
+        r#"{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true}"#;
+    let clean = r#"{"geneSymbol":"NUDT15","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}"#;
+    let cases = [
+        (
+            "WRAPPED",
+            format!(r#""CPIC":{{"wrapper":{{"TPMT":{flagged}}}}}"#),
+        ),
+        (
+            "WRAPPED_TWICE",
+            format!(r#""CPIC":{{"outer":{{"inner":{{"TPMT":{flagged}}}}}}}"#),
+        ),
+        (
+            "WRAPPED_LIST",
+            format!(r#""CPIC":{{"wrapper":{{"entries":[{flagged}]}}}}"#),
+        ),
+        (
+            "WRAPPED_LIST_AFTER_MESSAGES",
+            format!(r#""CPIC":{{"wrapper":{{"messages":[],"entries":[{flagged}]}}}}"#),
+        ),
+        (
+            "WRAPPED_LIST_BEFORE_MESSAGES",
+            format!(r#""CPIC":{{"wrapper":{{"entries":[{flagged}],"messages":[]}}}}"#),
+        ),
+        (
+            "WRAPPED_LIST_OF_WRAPPERS",
+            format!(
+                r#""CPIC":{{"wrapper":{{"messages":[],"entries":[{{"inner":{{"TPMT":{flagged}}}}}]}}}}"#
+            ),
+        ),
+        (
+            "WRAPPED_LIST_IN_A_LIST",
+            format!(r#""CPIC":{{"wrapper":{{"messages":[],"entries":[[{flagged}]]}}}}"#),
+        ),
+        (
+            "LIST_INSIDE_ANOTHER_GENE",
+            format!(
+                r#""NUDT15":{{"geneSymbol":"NUDT15","callSource":"MATCHER","entries":[{flagged}]}}"#
+            ),
+        ),
+        (
+            "IN_A_MESSAGE",
+            format!(
+                r#""NUDT15":{{"geneSymbol":"NUDT15","callSource":"MATCHER","messages":[{{"TPMT":{flagged}}}]}}"#
+            ),
+        ),
+        (
+            "DEEPEST_THAT_IS_READ",
+            format!(r#""CPIC":{{"w1":{{"w2":{{"w3":{{"w4":{{"TPMT":{flagged}}}}}}}}}}}"#),
+        ),
+        (
+            "SOURCE_IN_SOURCE",
+            format!(r#""CPIC":{{"DPWG":{{"TPMT":{flagged}}}}}"#),
+        ),
+        (
+            "BESIDE_A_CLEAN_GENE",
+            format!(r#""CPIC":{{"NUDT15":{clean},"wrapper":{{"TPMT":{flagged}}}}}"#),
+        ),
+        (
+            "INSIDE_ANOTHER_GENE",
+            format!(
+                r#""CPIC":{{"NUDT15":{{"geneSymbol":"NUDT15","callSource":"MATCHER","wrapper":{{"TPMT":{flagged}}}}}}}"#
+            ),
+        ),
+        (
+            "UNLISTED_SOURCE",
+            format!(r#""CustomSource":{{"messages":[],"wrapper":{{"TPMT":{flagged}}}}}"#),
+        ),
+    ];
+    let results = r#""geneResults":[{"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}]"#;
+    let mut leaks = Vec::new();
+    for (tag, genes) in cases {
+        for (order, raw) in [
+            (
+                "GENES_FIRST",
+                format!(r#"{{"genes":{{{genes}}},{results}}}"#),
+            ),
+            (
+                "RESULTS_FIRST",
+                format!(r#"{{{results},"genes":{{{genes}}}}}"#),
+            ),
+        ] {
+            let tag = format!("{tag}_{order}");
+            let doc: Value = pycompat::json::loads(&raw).unwrap();
+            if og_pgx::report::validate_pharmcat_report(&doc).is_ok() {
+                leaks.push(format!("{tag}: passed strict validation"));
+            }
+            let r = plain(&work, &tag, &doc);
+            assert_eq!(r.rc, 0, "{tag}");
+            let row = [1, 2, 3].map(|i| cell(&r.rows, "TPMT", i));
+            if row[0] != "Unknown/Unknown"
+                || !row[1].starts_with(og_pgx::report::UNDOCUMENTED_HOLD_PREFIX)
+                || row[2] != "not called"
+            {
+                leaks.push(format!("{tag}: TPMT reads {row:?}"));
+            }
+        }
+    }
+    assert!(leaks.is_empty(), "{leaks:#?}");
+
+    // The 2.x layout itself, and a source's own object with no gene in it,
+    // still pass.
+    let doc: Value = pycompat::json::loads(&format!(
+        r#"{{"genes":{{"CPIC":{{"NUDT15":{clean},"TPMT":{{
+          "geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":false,
+          "relatedDrugs":[{{"name":"azathioprine","id":"RxNorm:1256"}}],
+          "messages":[{{"rule_name":"r","matches":{{"gene":"TPMT","hapsCalled":["*1"]}},"exception_type":"note","message":"A note."}}],
+          "matcherComponentHaplotypes":[{{"gene":"TPMT","label":"*1"}}],
+          "recommendationDiplotypes":[{{"gene":"TPMT","label":"*1/*1","phenotypes":["Normal Metabolizer"]}}],
+          "variants":[{{"gene":"TPMT","chromosome":"chr6","position":18130687,"dbSnpId":"rs1142345","call":"T/T","hasUndocumentedVariations":false}}],
+          "variantsOfInterest":[],
+          "sourceDiplotypes":[{{"allele1":{{"gene":"TPMT","name":"*1"}},"allele2":{{"gene":"TPMT","name":"*1"}},
+            "gene":"TPMT","label":"*1/*1","phenotypes":["Normal Metabolizer"]}}]
+        }},"metadata":{{"release":{{"version":"2.x"}}}}}}}}}}"#
+    ))
+    .unwrap();
+    assert!(og_pgx::report::validate_pharmcat_report(&doc).is_ok());
+    let r = plain(&work, "LAYOUT_2X", &doc);
+    assert_eq!(cell(&r.rows, "TPMT", 1), "*1/*1");
+    assert_eq!(cell(&r.rows, "TPMT", 3), "normal");
+}
+
+/// Beyond the depth that is searched, nothing says what a report holds. Step 27
+/// then takes no call from it, also not a clean one of another section.
+#[test]
+fn step27_takes_no_call_from_a_report_nested_deeper_than_it_reads() {
+    let work = Scratch::new("undoc-too-deep");
+    let flagged =
+        r#"{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":true}"#;
+    let results = r#""geneResults":[{"gene":"TPMT","callSource":"MATCHER","diplotype":"*1/*1","phenotype":"Normal Metabolizer"}]"#;
+    let nest = |levels: usize, open: &str, close: &str| {
+        format!("{}{flagged}{}", open.repeat(levels), close.repeat(levels))
+    };
+    let mut leaks = Vec::new();
+    for (tag, genes, read) in [
+        ("FOUR_WRAPPERS", nest(5, r#"{"w":"#, "}"), true),
+        ("FIVE_WRAPPERS", nest(6, r#"{"w":"#, "}"), false),
+        ("EIGHT_WRAPPERS", nest(9, r#"{"w":"#, "}"), false),
+        (
+            "NINE_LISTS",
+            format!(r#"{{"w":{}}}"#, nest(9, "[", "]")),
+            false,
+        ),
+    ] {
+        for (order, raw) in [
+            (
+                "GENES_FIRST",
+                format!(r#"{{"genes":{{"CPIC":{genes}}},{results}}}"#),
+            ),
+            (
+                "RESULTS_FIRST",
+                format!(r#"{{{results},"genes":{{"CPIC":{genes}}}}}"#),
+            ),
+        ] {
+            let tag = format!("{tag}_{order}");
+            let doc: Value = pycompat::json::loads(&raw).unwrap();
+            assert!(
+                og_pgx::report::validate_pharmcat_report(&doc).is_err(),
+                "{tag}: passed strict validation"
+            );
+            let r = plain(&work, &tag, &doc);
+            let clean = cell(&r.rows, "TPMT", 3) == "normal";
+            if clean || (r.rc == 0) != read {
+                leaks.push(format!("{tag}: exit {}, rows {:?}", r.rc, r.rows));
+            }
+            if !read {
+                assert_eq!(
+                    og_pgx::report::parse_genes(&doc),
+                    og_pgx::report::Parsed::TooDeep
+                );
+            }
+        }
+    }
+    assert!(leaks.is_empty(), "{leaks:#?}");
+}
+
 /// List items with missing or blank `geneSymbol`/`gene` in `geneResults`,
 /// top-level `genes` lists, or source arrays (`genes.CPIC: [...]`) must NEVER
 /// produce an `"UNKNOWN"` or blank normal row; when no usable gene remains,

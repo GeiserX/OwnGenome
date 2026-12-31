@@ -787,6 +787,20 @@ fn read_rest(
     [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar]
 }
 
+/// Whether the proof of step 27's table, `cpic/<sample>_cpic.proof`, says that
+/// the step made no comparison with pypgx. A comparison file is then from an
+/// earlier run and no section reads it.
+pub(super) fn step27_made_no_comparison(input: &Input, index: &FolderIndex) -> bool {
+    read_file_bytes(index, &cpic_proof_path(input))
+        .is_some_and(|proof| og_pgx::origin::proof_has_no_comparison(&proof))
+}
+
+/// The path is a name, not a pattern: the sample's name as it is.
+fn cpic_proof_path(input: &Input) -> String {
+    let rel = format!("cpic/{}_cpic.proof", input.sample);
+    crate::join(&input.sample_dir, &rel)
+}
+
 fn read_file_bytes(index: &FolderIndex, path: &str) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let mut f = index.open(path).ok()?;
@@ -884,15 +898,23 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
     // Fail-closed undocumented-variation verification across report.json,
     // phenotypes.tsv, cpic_recommendations.txt, optional comparison TSV,
     // and exact held rows (exact == against producer formatter).
-    let proof_path = crate::join(&input.sample_dir, &format!("cpic/{s}_cpic.proof"));
-    let proof_bytes = read_file_bytes(index, &proof_path);
+    let proof_bytes = read_file_bytes(index, &cpic_proof_path(input));
     let comp_path = crate::join(
         &input.sample_dir,
-        &format!("pypgx/{s}_pharmcat_comparison.tsv"),
+        &format!("pypgx/{}_pharmcat_comparison.tsv", input.sample),
     );
-    let comp_on_disk = comp_exact
-        .clone()
-        .or_else(|| read_file_bytes(index, &comp_path));
+    // Step 27 without step 32's summary makes no comparison and leaves the file
+    // of an earlier run as it was. Nothing of this run stands behind that file.
+    let no_comparison = proof_bytes
+        .as_deref()
+        .is_some_and(og_pgx::origin::proof_has_no_comparison);
+    let comp_on_disk = if no_comparison {
+        None
+    } else {
+        comp_exact
+            .clone()
+            .or_else(|| read_file_bytes(index, &comp_path))
+    };
 
     let verify_result: Result<(String, bool), &'static str> = (|| {
         let report_bytes = report_raw.as_deref().ok_or(UNVERIFIED_CPIC)?;
@@ -960,16 +982,15 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
                 data.undocumented_held = held;
                 data.recommendations_sha256 = Some(rec_sha);
             }
+            if no_comparison {
+                clear_comparison(&mut pypgx);
+            }
         }
         Err(why) => {
             if matches!(&cpic, Ok(Some(_))) {
                 cpic = Err(why.to_owned());
             }
-            if let Ok(Some((_, _, Data::Pypgx(data)))) = &mut pypgx {
-                data.comparison = None;
-                data.conflict_genes.clear();
-                data.unresolved_comparisons = 0;
-            }
+            clear_comparison(&mut pypgx);
         }
     }
 
@@ -984,6 +1005,15 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
         );
     }
     [pharmcat, cpic, pypgx]
+}
+
+/// Takes out what pypgx's section says from step 27's comparison.
+fn clear_comparison(pypgx: &mut Read) {
+    if let Ok(Some((_, _, Data::Pypgx(data)))) = pypgx {
+        data.comparison = None;
+        data.conflict_genes.clear();
+        data.unresolved_comparisons = 0;
+    }
 }
 
 fn finalize_pgx_selection(
