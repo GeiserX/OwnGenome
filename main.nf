@@ -82,25 +82,39 @@ def publish_run(publisher, String action, sample, String id, stage = null) {
     }
 }
 
+// A cell of a pedigree or of members.tsv without the white space around it, the
+// characters that og takes off (pycompat's py_isspace): trim() keeps a no-break space.
+def pedigree_cell(text) {
+    def space = /[\x09-\x0d\x1c-\x20\x85\xa0\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]/
+    text.replaceAll("^${space}+|${space}+\\z", '')
+}
+
+// The names of the columns in the header of such a file, as og reads them.
+def pedigree_columns(line) {
+    line.replaceFirst(/^#+/, '').split('\t', -1).collect { c -> pedigree_cell(c).toLowerCase(java.util.Locale.ROOT) }
+}
+
 // One family folder holds one family. members.tsv there names the people of the
 // last run that wrote it. When this run's pedigree leaves one of them out and
 // also names somebody new, it is another family, or the same one with a person
 // exchanged, and this run would replace those results. A family that only lost
 // people, or only gained some, goes into its folder again. A members.tsv with a
-// column twice does not say who is in it.
+// column twice, or without a 'sample' column, does not say who is in it.
 // Returns the message to stop with, or null when the run can use the folder.
 def family_folder_error(folder, people) {
     def members = folder.resolve('members.tsv')
-    def lines   = members.exists() ? members.readLines() : []
-    // The names of the columns as og-pedigree reads them
-    def cols    = lines ? lines[0].replaceFirst(/^#+/, '').split('\t', -1).collect { c -> c.trim().toLowerCase() } : []
+    def lines   = members.exists() ? members.readLines('UTF-8') : []
+    def cols    = lines ? pedigree_columns(lines[0]) : []
     def twice   = cols.find { c -> c && cols.count(c) > 1 }
     if (twice) {
         return "${members}: the column '${twice}' is in the header twice: keep one."
     }
-    def at      = Math.max(cols.indexOf('sample'), 0)
-    def before  = lines.drop(1).collect { l -> l.split('\t', -1) }.findAll { v -> v.size() > at }
-        .collect { v -> v[at].trim() }.findAll { s -> s }
+    def at      = cols.indexOf('sample')
+    if (at < 0 && lines.any { l -> pedigree_cell(l) }) {
+        return "${members}: the first line must be a header with a 'sample' column."
+    }
+    def before  = at < 0 ? [] : lines.drop(1).collect { l -> l.split('\t', -1) }.findAll { v -> v.size() > at }
+        .collect { v -> pedigree_cell(v[at]) }.findAll { s -> s }
     def gone    = before.findAll { s -> !people.contains(s) }
     def added   = people.findAll { s -> !before.contains(s) }.sort()
     gone && added ? "${folder} holds the results of a family with ${gone.join(', ')}, not in --pedigree, which names " +
@@ -593,8 +607,8 @@ workflow {
     def family_people = []
     def glnexus_preset = params.glnexus_preset
     if (pedigree) {
-        def ped_lines = file(pedigree, checkIfExists: true).readLines().findAll { l -> l.trim() }
-        def ped_cols  = ped_lines ? ped_lines[0].replaceFirst(/^#+/, '').split('\t').collect { c -> c.trim().toLowerCase() } : []
+        def ped_lines = file(pedigree, checkIfExists: true).readLines('UTF-8').findAll { l -> pedigree_cell(l) }
+        def ped_cols  = ped_lines ? pedigree_columns(ped_lines[0]) : []
         def si        = ped_cols.indexOf('sample')
         if (si < 0) {
             error "--pedigree ${pedigree}: the first line must be a header with a 'sample' column " +
@@ -606,7 +620,7 @@ workflow {
             error "--pedigree ${pedigree}: the column '${twice}' is in the header twice: keep one."
         }
         def ped_rows = ped_lines.drop(1).findAll { l -> !l.startsWith('#') }
-            .collect { l -> l.split('\t', -1).collect { c -> c.trim() } }
+            .collect { l -> l.split('\t', -1).collect { c -> pedigree_cell(c) } }
         def fi = ped_cols.indexOf('family')
         if (fi >= 0) {
             // Every name in the file is checked, also of a family that does not run. An empty cell, '.', '0' and

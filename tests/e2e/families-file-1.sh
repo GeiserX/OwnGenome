@@ -18,7 +18,7 @@
 #     with a person exchanged, stops the run, at launch or when that family
 #     wrote it during the setup or while the samples were called. A family
 #     that only lost people, or only gained some, runs into its folder again.
-#     A folder whose members.tsv has a column twice stops the run too;
+#     A folder whose members.tsv has a column twice, or no 'sample' column, stops the run too;
 #   - red controls: without the check the exchange runs, and a check that stops
 #     for every missing person stops the smaller family too.
 # It also checks the joint-calling presets for WGS, exome, and supplied gVCFs.
@@ -105,6 +105,7 @@ refused() {
     check_eq "${name}: ${d}/ is as it was" "$(cat "${NAMES}/${d}/de_novo.tsv")$(find "${NAMES}/${d}" -name previous)" earlier
   done
 }
+NBSP=$'\302\240'
 DOT="names the family's folder, and a name that starts with '.' hides it: remove the dot, for example 'fa'."
 ONE="${CASE_TMP}/one-family.tsv" OTHER="${CASE_TMP}/other-family.tsv" TWICE="${CASE_TMP}/twice.tsv"
 sed -n -e 's/^family_b/.fa/p' -e '/^family\t/p' "$FAMS" > "$ONE"
@@ -116,13 +117,17 @@ refused dot-given "--family_name '.fa' ${DOT}" "${REPO}/assets/stub/pedigree.tsv
 refused no-pedigree-dot "--family_name '.fa' ${DOT}" '' --family_name .fa
 refused no-pedigree-up "--family_name '..' ${DOT%"'fa'."}'family'." '' --family_name ..
 refused column-twice "the column 'sample' is in the header twice: keep one." "$TWICE"
+# og takes a no-break space off a name too
+printf 'sample\tsex\t%sSample\nstub_bam\tmale\tstub_bam\nstub_fastq\tmale\tstub_fastq\n' "$NBSP" > "$TWICE"
+refused column-space "the column 'sample' is in the header twice: keep one." "$TWICE"
 sed 's/^family_a/f a/' "$FAMS" > "$OTHER"
 refused space-other "the family name 'f a' names the family's folder: use only a-z" "$OTHER" --family_name family_b
-# Every '#' before the header goes, as in og family prepare.
-{ printf '##'; cat "${REPO}/assets/stub/pedigree.tsv"; } > "$ONE"
+# Every '#' before the header goes, and a no-break space beside a name, as in og family prepare.
+{ printf '##'; sed "s/^sample/${NBSP}Sample${NBSP}/; s/^stub_bam/${NBSP}stub_bam/" "${REPO}/assets/stub/pedigree.tsv"; } > "$ONE"
+check_eq "hashes: two no-break spaces in the header, one before a sample" "$(grep -o "$NBSP" "$ONE" | grep -c .)" 3
 stub "$REPO" hashes --pedigree "$ONE"
-check_eq "a header with two '#': exit" "$?" 0
-rm -rf "${NAMES:?}" "${CASE_TMP:?}"/{dot-only,dot-other,dot-given,no-pedigree-dot,no-pedigree-up,column-twice,space-other,hashes}
+check_eq "a header with two '#' and no-break spaces: exit" "$?" 0
+rm -rf "${NAMES:?}" "${CASE_TMP:?}"/{dot-only,dot-other,dot-given,no-pedigree-dot,no-pedigree-up,column-twice,column-space,space-other,hashes}
 
 # --- 4b. a second family never goes into the folder of another one --------------------------
 # The stubs write no people, so the members.tsv of the earlier run is written here.
@@ -167,21 +172,29 @@ members "${SWAP}/family/members.tsv" child_1 stub_bam stub_fastq
 cp "${SWAP}/family/members.tsv" "${CASE_TMP}/before.tsv"
 stub_in "$REPO" exchanged "$CHILD2" "$SWAP"; RC=$?
 stops exchanged "$SWAP" 'child_1, not in --pedigree, which names child_2'
-# A members.tsv with a column twice does not say who is in it
-members "${DOUBLE}/family/members.tsv" stub_bam stub_fastq
-awk -F'\t' -v OFS='\t' '{ $1 = $1 OFS (NR == 1 ? "Sample" : NR == 2 ? "child_1" : $1) } 1' "${DOUBLE}/family/members.tsv" > "${CASE_TMP}/before.tsv"
-check_eq "column-double: the earlier members.tsv has two lists" "$(cut -f1,2 "${CASE_TMP}/before.tsv" | tr '\t\n' ', ')" \
-  'sample,Sample stub_bam,child_1 stub_fastq,stub_fastq '
-cp "${CASE_TMP}/before.tsv" "${DOUBLE}/family/members.tsv"
-echo child_1 > "${DOUBLE}/family/de_novo.tsv"
-stub_in "$REPO" column-double "$COUPLE" "$DOUBLE"; RC=$?
-check "column-double: the run stops (exit ${RC})" test "$RC" -ne 0
-check "column-double: it says why" \
-  grep -qF "${DOUBLE}/family/members.tsv: the column 'sample' is in the header twice: keep one." "${CASE_TMP}/column-double.log"
-check_eq "column-double: before any task" "$(tasks "${CASE_TMP}/column-double/work" .)" 0
-check "column-double: the earlier members.tsv is as it was" cmp "${CASE_TMP}/before.tsv" "${DOUBLE}/family/members.tsv"
-check_eq "column-double: the earlier de_novo.tsv too, with no previous/" \
-  "$(cat "${DOUBLE}/family/de_novo.tsv")$(find "${DOUBLE}/family" -name previous)" child_1
+# A members.tsv with a column twice, or without a 'sample' column, does not say who is in it.
+# unclear NAME FIRST SECOND TEXT: the first two columns are called FIRST and SECOND, and the run stops with TEXT
+unclear() {
+  local name=$1 first=$2 second=$3 text=$4
+  rm -rf "${DOUBLE:?}"
+  members "${DOUBLE}/family/members.tsv" stub_bam stub_fastq
+  awk -F'\t' -v OFS='\t' -v a="$first" -v b="$second" '{ $1 = (NR == 1 ? a : $1) OFS (NR == 1 ? b : NR == 2 ? "child_1" : $1) } 1' \
+    "${DOUBLE}/family/members.tsv" > "${CASE_TMP}/before.tsv"
+  check_eq "${name}: the earlier members.tsv has two lists" "$(cut -f1,2 "${CASE_TMP}/before.tsv" | tr '\t\n' ', ')" \
+    "${first},${second} stub_bam,child_1 stub_fastq,stub_fastq "
+  cp "${CASE_TMP}/before.tsv" "${DOUBLE}/family/members.tsv"
+  echo child_1 > "${DOUBLE}/family/de_novo.tsv"
+  stub_in "$REPO" "$name" "$COUPLE" "$DOUBLE"; RC=$?
+  check "${name}: the run stops (exit ${RC})" test "$RC" -ne 0
+  check "${name}: it says why" grep -qF "${DOUBLE}/family/members.tsv: ${text}" "${CASE_TMP}/${name}.log"
+  check_eq "${name}: before any task" "$(tasks "${CASE_TMP}/${name}/work" .)" 0
+  check "${name}: the earlier members.tsv is as it was" cmp "${CASE_TMP}/before.tsv" "${DOUBLE}/family/members.tsv"
+  check_eq "${name}: the earlier de_novo.tsv too, with no previous/" \
+    "$(cat "${DOUBLE}/family/de_novo.tsv")$(find "${DOUBLE}/family" -name previous)" child_1
+}
+unclear column-double sample Sample "the column 'sample' is in the header twice: keep one."
+unclear column-double-space sample "${NBSP}Sample" "the column 'sample' is in the header twice: keep one."
+unclear column-none name note "the first line must be a header with a 'sample' column."
 # The people are in the column named sample, wherever it stands
 awk -F'\t' -v OFS='\t' '{ print $2, $1 }' "${CASE_TMP}/before.tsv" | sed '1s/.*/note\tSample/' > "${DOUBLE}/family/members.tsv"
 stub_in "$REPO" column-moved "$COUPLE" "$DOUBLE"
@@ -237,7 +250,7 @@ members "${LESS}/family/members.tsv" child_2 grandma old_partner stub_bam stub_f
 stub_in "$RED" red "$CHILD2" "$LESS"; RC=$?
 check "red: a check for missing people alone stops the smaller family (exit ${RC})" test "$RC" -ne 0
 check "red: with this check's message" grep -q 'holds the results of a family with grandma, old_partner, not in --pedigree' "${CASE_TMP}/red.log"
-rm -rf "${CASE_TMP:?}"/{both,famb,plain,taken,taken-named,exchanged,column-double,column-moved,removed,added,late,setup,red}
+rm -rf "${CASE_TMP:?}"/{both,famb,plain,taken,taken-named,exchanged,column-double,column-double-space,column-none,column-moved,removed,added,late,setup,red}
 rm -rf "${RED:?}" "${DOUBLE:?}" "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}" "${SETUP:?}"
 
 # --- 5. family preset follows the assay when every member is called here -------------------
