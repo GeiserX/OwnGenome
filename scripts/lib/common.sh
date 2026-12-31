@@ -533,17 +533,62 @@ hits_of_other_calls() {
   return 1
 }
 
-# bam_sample BAM: the sample names (SM) of its read groups, joined with commas, or
-# '-'. Read from the header without a container.
+# bam_sample ALIGNMENT: the sample names (SM) of its @RG header records, joined
+# with commas, or '-' when none are present or header extraction fails.
+# Reads BAM headers directly with gzip and CRAM headers with samtools in a container.
 bam_sample() (
   set +o pipefail
-  local hdr="" s=""
+  set +e
+  local tmp="" s="" rc=0 awk_rc=0 magic="" b0 b1 b2 b3 l_text=0
+  local -a ps=()
+  parse_rg_sm() {
+    LC_ALL=C awk -F'\t' '
+      substr($0, 1, 1) != "@" { exit }
+      $1 == "@RG" {
+        for (i = 2; i <= NF; i++) {
+          if (substr($i, 1, 3) == "SM:") {
+            v = substr($i, 4)
+            sub(/\r$/, "", v)
+            if (v != "") print v
+          }
+        }
+      }
+    '
+  }
+  tmp=$(mktemp) || { printf '%s' "-"; return 0; }
+  trap 'rm -f -- "$tmp"' EXIT
   if [[ $1 == *.cram ]]; then
-    if hdr=$(run_in -v "$(cd "$(dirname -- "$1")" && pwd -P)/${1##*/}:/source/input.cram:ro" "$SAMTOOLS_IMAGE" samtools view -H /source/input.cram 2>/dev/null); then
-      s=$(printf '%s\n' "$hdr" | head -c 4194304 | LC_ALL=C grep -ao '@RG'$'\t''.*' | tr '\t' '\n' | sed -n 's/^SM://p' | LC_ALL=C sort -u | paste -sd, -)
+    if run_in -v "$(cd "$(dirname -- "$1")" && pwd -P)/${1##*/}:/source/input.cram:ro" "$SAMTOOLS_IMAGE" samtools view -H /source/input.cram > "$tmp" 2>/dev/null; then
+      s=$(parse_rg_sm < "$tmp" | LC_ALL=C sort -u | paste -sd, -)
     fi
   else
-    s=$(gzip -cd "$1" 2>/dev/null | head -c 4194304 | LC_ALL=C grep -ao '@RG'$'\t''.*' | tr '\t' '\n' | sed -n 's/^SM://p' | LC_ALL=C sort -u | paste -sd, -)
+    gzip -cd "$1" 2>/dev/null | head -c 8 > "$tmp"
+    rc=${PIPESTATUS[0]}
+    if [ "$rc" -eq 0 ] || [ "$rc" -eq 141 ]; then
+      magic=$(head -c 4 "$tmp" | od -An -tx1 | tr -d ' \n')
+      if [ "$magic" = 42414d01 ]; then
+        if read -r b0 b1 b2 b3 < <(dd bs=1 skip=4 count=4 if="$tmp" 2>/dev/null | od -An -tu1) && [ -n "${b3:-}" ]; then
+          l_text=$(( b0 + b1 * 256 + b2 * 65536 + b3 * 16777216 ))
+          if [ "$l_text" -gt 0 ]; then
+            gzip -cd "$1" 2>/dev/null | { dd bs=1 count=8 of=/dev/null 2>/dev/null && head -c "$l_text"; } | tr -d '\000' | parse_rg_sm > "$tmp"
+            ps=("${PIPESTATUS[@]}")
+            rc=${ps[0]:-1}
+            awk_rc=${ps[3]:-1}
+            if { [ "$rc" -eq 0 ] || [ "$rc" -eq 141 ]; } && [ "$awk_rc" -eq 0 ]; then
+              s=$(LC_ALL=C sort -u "$tmp" | paste -sd, -)
+            fi
+          fi
+        fi
+      else
+        gzip -cd "$1" 2>/dev/null | parse_rg_sm > "$tmp"
+        ps=("${PIPESTATUS[@]}")
+        rc=${ps[0]:-1}
+        awk_rc=${ps[1]:-1}
+        if { [ "$rc" -eq 0 ] || [ "$rc" -eq 141 ]; } && [ "$awk_rc" -eq 0 ]; then
+          s=$(LC_ALL=C sort -u "$tmp" | paste -sd, -)
+        fi
+      fi
+    fi
   fi
   printf '%s' "${s:--}"
 )

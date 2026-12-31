@@ -194,6 +194,15 @@ run_expect 1 linked-vcf-dir "$launch" "$id" male
 output_has linked-vcf-dir 'unverified alignment'
 rm "$sample/vcf"
 mv "$CASE_WORK/store/vcf_dir" "$sample/vcf"
+# Moving the whole sample directory behind a symlink must also be refused before Nextflow starts.
+mv "$sample" "$CASE_WORK/store/sample_dir"
+ln -s "$CASE_WORK/store/sample_dir" "$sample"
+n=$(calls)
+run_expect 1 linked-sample-dir "$launch" "$id" male
+output_has linked-sample-dir 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused calls through a symlinked sample directory"
+rm "$sample"
+mv "$CASE_WORK/store/sample_dir" "$sample"
 # Aligner binding: explicit minimap2 matches unset default, switching to bwamem2 refuses.
 run_expect 0 linked-explicit-minimap2 env REALIGN_ALIGNER=minimap2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
 output_has linked-explicit-minimap2 'Using verified calls from'
@@ -287,5 +296,65 @@ n=$(calls)
 run_expect 2 failhdr-cram env SAME_PERSON=true FAKE_SAMTOOLS_H_FAIL=1 FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
 output_has failhdr-cram 'known, matching sample name'
 [ "$(calls)" = "$n" ] || fail "accepted failed CRAM header extraction under SAME_PERSON=true"
+
+# @CO comment containing an embedded @RG SM must not pass as a real @RG SM on format switch.
+vendor comsm
+seed_sample "$GENOME_DIR" "$id"
+header A vendor | gzip -nc > "$bam"
+run_expect 0 comsm-init "$launch" "$id" male
+rm "$bam" "$bam.bai"
+printf '@HD\tVN:1.6\n@RG\tID:current\n@CO\tprevious header @RG\tID:old\tSM:A\n' > "$cram"
+echo index > "$cram.crai"
+n=$(calls)
+run_expect 2 comsm-cram env SAME_PERSON=true FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
+output_has comsm-cram 'known, matching sample name'
+[ "$(calls)" = "$n" ] || fail "accepted @CO-embedded @RG SM on BAM->CRAM switch"
+
+# A header spanning the 4 MiB boundary (byte 4194304 on A of SM:A2) must read the full SM (A2, not A).
+pad_line=$(printf '@CO\t%01000d' 0)
+make_boundary_header() {
+  local sm=$1 extra=${2:-410} i
+  printf '@HD\tVN:1.6\n'
+  for ((i = 0; i < 4173; i++)); do printf '%s\n' "$pad_line"; done
+  printf '@CO\t%0*d\n' "$extra" 0
+  printf '@RG\tID:1\tSM:%s\n' "$sm"
+}
+vendor bigcram
+seed_sample "$GENOME_DIR" "$id"
+header A vendor | gzip -nc > "$bam"
+run_expect 0 bigcram-init "$launch" "$id" male
+rm "$bam" "$bam.bai"
+make_boundary_header A2 > "$cram"
+echo index > "$cram.crai"
+n=$(calls)
+run_expect 2 bigcram-boundary env SAME_PERSON=true FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
+output_has bigcram-boundary "sample name in the CRAM is now 'A2'; it was 'A'"
+[ "$(calls)" = "$n" ] || fail "truncated 4 MiB CRAM header SM:A2 to A"
+
+# Same 4 MiB boundary test on a binary BAM header (BAM\x01 + little-endian l_text + header + n_ref=0).
+vendor bigbam
+seed_sample "$GENOME_DIR" "$id"
+rm "$bam" "$bam.bai"
+header A vendor > "$cram"
+echo index > "$cram.crai"
+run_expect 0 bigbam-init env FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
+rm "$cram" "$cram.crai"
+make_boundary_header A2 402 > "$CASE_WORK/bigbam.hdr"
+hdr_len=$(wc -c < "$CASE_WORK/bigbam.hdr" | tr -d ' ')
+b0=$((hdr_len & 255))
+b1=$(((hdr_len >> 8) & 255))
+b2=$(((hdr_len >> 16) & 255))
+b3=$(((hdr_len >> 24) & 255))
+len_esc=$(printf '\%03o\%03o\%03o\%03o' "$b0" "$b1" "$b2" "$b3")
+{
+  printf 'BAM\001%b' "$len_esc"
+  cat "$CASE_WORK/bigbam.hdr"
+  printf '\000\000\000\000'
+} | gzip -nc > "$bam"
+echo index > "$bam.bai"
+n=$(calls)
+run_expect 2 bigbam-boundary env SAME_PERSON=true "$launch" "$id" male
+output_has bigbam-boundary "sample name in the BAM is now 'A2'; it was 'A'"
+[ "$(calls)" = "$n" ] || fail "truncated 4 MiB BAM header SM:A2 to A"
 
 echo "Recovered calls: links, optional failures, a restart, aligner binding and a change of format passed"

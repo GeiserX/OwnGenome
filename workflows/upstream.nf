@@ -122,22 +122,28 @@ workflow UPSTREAM {
     // Small variant calling, on the checked BAMs of the rows that need it;
     // an exome on its capture regions ([] for a whole genome)
     //
+    ch_recovered_ids = ch_recovery_counts.map { meta, _counts -> [meta.id, true] }
     ch_call = ch_bam
         .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
         .join(ch_to_call.map { meta, _bam, _bai -> [meta.id, true] })
-        .map { _id, meta, bam, bai, _call -> [meta, bam, bai] }
+        .join(ch_recovered_ids, remainder: true)
+        .filter { row -> row.size() >= 5 && row[1] != null }
+        .map { row -> [row.size() > 5 && row[5] ? row[1] + [realigned: true] : row[1], row[2], row[3]] }
     ch_capture_bed = Channel.value(params.capture_bed ? file(params.capture_bed, checkIfExists: true) : [])
 
     ch_input_validator = Channel.value(file("${projectDir}/scripts/lib/input-validation.sh", checkIfExists: true))
     DEEPVARIANT(ch_call, ch_reference, ch_reference_fai, ch_par_bed, ch_capture_bed, ch_input_validator)
     ch_versions = ch_versions.mix(DEEPVARIANT.out.versions)
 
+    ch_vcf  = DEEPVARIANT.out.vcf.map  { meta, vcf, tbi -> [meta.containsKey('realigned') ? meta.findAll { k, v -> k != 'realigned' } : meta, vcf, tbi] }
+    ch_gvcf = DEEPVARIANT.out.gvcf.map { meta, gvcf, tbi -> [meta.containsKey('realigned') ? meta.findAll { k, v -> k != 'realigned' } : meta, gvcf, tbi] }
+
     emit:
     bam        = ch_bam                  // [meta, bam, bai]: every BAM, after the sex check (an exome's: none here)
     indexcov   = ch_indexcov             // [meta, indexcov/]: goleft's folder, for the report's sex check (none for an exome)
     indexcov_ped = ch_indexcov_ped       // [meta, <id>_indexcov.ped]: goleft's .ped, for the couple screen's sex check (none for an exome)
     read_count = ALIGN_MINIMAP2.out.read_count.mix(ch_recovery_counts) // [meta, sample count table]
-    vcf        = DEEPVARIANT.out.vcf     // [meta, vcf, tbi]
-    gvcf       = DEEPVARIANT.out.gvcf    // [meta, g.vcf.gz, tbi]
+    vcf        = ch_vcf                  // [meta, vcf, tbi]
+    gvcf       = ch_gvcf                 // [meta, g.vcf.gz, tbi]
     versions   = ch_versions
 }

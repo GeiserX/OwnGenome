@@ -589,6 +589,7 @@ call_binding() (
   local links=true
   local gv=${V%.vcf.gz}.g.vcf.gz
   [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
+  [ -d "$S" ] && [ ! -L "$S" ] && plain_path "$G" "$SAMPLE" || exit 1
   plain_path "$S" "aligned/realigned/$key/$gen" || exit 1
   plain_path "$S" "vcf" || exit 1
   whole_record "$CALLED_FROM" && ! grep -qx unchecked "$CALLED_FROM" &&
@@ -633,7 +634,7 @@ recovery_calls_proven() {
   local rec rec_gen rec_sha rec_idx gen_dir manifest man_sha m_key m_idx m_bam m_bai
   local line_n f_name f_sum f_extra bad_rec entry name expected_sum seen matched=0
   local -A want_sha=()
-  [ -n "$alignment" ] && [ -d "$calls" ] && [ ! -L "$calls" ] && [ -d "$realigned" ] && [ ! -L "$realigned" ] || return 1
+  [ -n "$alignment" ] && [ -d "$out" ] && [ ! -L "$out" ] && [ -d "$calls" ] && [ ! -L "$calls" ] && [ -d "$realigned" ] && [ ! -L "$realigned" ] || return 1
   plain_path "$out" "aligned/realigned" || return 1
   plain_path "$out" "vcf" || return 1
   src_sha=$(_digest sha256 "$alignment") || return 1

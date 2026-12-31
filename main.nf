@@ -1520,7 +1520,7 @@ workflow {
         }
     PUBLISH_REALIGN(ch_publications)
     PUBLISH_REALIGN.out.bundle.subscribe { meta, bam, bai, counts, manifest -> plans[meta.id].published = true }
-    ch_recovered = ch_verified.map { row -> [row[0] + [realigned: true], row[3], row[4]] }
+    ch_recovered = ch_verified.map { row -> [row[0], row[3], row[4]] }
     ch_recovery_counts = ch_verified.map { row -> [row[0], row[5]] }
     ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }.mix(ch_recovered)
     ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
@@ -1540,13 +1540,18 @@ workflow {
 
     // Every sample's VCF: the one given, or the one DeepVariant called; and
     // its gVCF, when the samplesheet gives one or DeepVariant wrote one
-    ch_upstream_calls = UPSTREAM.out.vcf.map { meta, vcf, vcf_tbi -> [meta.id, meta, vcf, vcf_tbi] }
-        .join(UPSTREAM.out.gvcf.map { meta, gvcf, gvcf_tbi -> [meta.id, gvcf, gvcf_tbi] })
+    ch_upstream_calls = UPSTREAM.out.vcf.map { meta, vcf, vcf_tbi ->
+            if (meta.containsKey('realigned')) { error "Unexpected realigned metadata on UPSTREAM.vcf for ${meta.id}" }
+            [meta.id, meta, vcf, vcf_tbi]
+        }
+        .join(UPSTREAM.out.gvcf.map { meta, gvcf, gvcf_tbi ->
+            if (meta.containsKey('realigned')) { error "Unexpected realigned metadata on UPSTREAM.gvcf for ${meta.id}" }
+            [meta.id, gvcf, gvcf_tbi]
+        })
         .multiMap { id, meta, vcf, vcf_tbi, gvcf, gvcf_tbi ->
             record_recovery_calls(ctx, plans[id], id, vcf, vcf_tbi, gvcf, gvcf_tbi)
-            def clean_meta = meta.containsKey('realigned') ? meta.findAll { k, v -> k != 'realigned' } : meta
-            vcf:  [clean_meta, vcf, vcf_tbi]
-            gvcf: [clean_meta, gvcf, gvcf_tbi]
+            vcf:  [meta, vcf, vcf_tbi]
+            gvcf: [meta, gvcf, gvcf_tbi]
         }
     GVCF_PRECHECK(ch_gvcf_given, ch_reference_fai, ch_input_validator)
     ch_vcf_input = ch_vcf_given.mix(GVCF_PRECHECK.out.vcf, ch_upstream_calls.vcf)
@@ -1650,7 +1655,10 @@ workflow {
 
     // Every BAM, given or aligned here, once INDEXCOV has checked its sex
     // (an exome's: SAMPLE_QC's somalier check, in BAM_ANALYSIS)
-    ch_bam = UPSTREAM.out.bam
+    ch_bam = UPSTREAM.out.bam.map { meta, bam, bai ->
+        if (meta.containsKey('realigned')) { error "Unexpected realigned metadata on UPSTREAM.bam for ${meta.id}" }
+        [meta, bam, bai]
+    }
 
     // ─── Sequence dictionary ────────────────────────────────────────────
     // Only MITO_VARIANTS and CHIP_MUTECT2 (GATK) read the sequence dictionary
