@@ -715,7 +715,7 @@ fn opted_out_members(d: &Path, people: &People) -> HashSet<String> {
     };
     people
         .keys()
-        .filter(|name| valid_name(name))
+        .filter(|name| family_name(name))
         .filter_map(|name| {
             let member = root.join(name);
             (!inside(&member, root) || !crate::state::secondary_findings_enabled(&member))

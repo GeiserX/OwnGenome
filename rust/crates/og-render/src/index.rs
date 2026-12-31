@@ -1052,27 +1052,51 @@ fn read_json(path: &str) -> Result<Value, String> {
     Ok(v)
 }
 
-/// [`with_family_of`] for an index in the folder of its sample, as the live
-/// site asks it. An index anywhere else is shown as it is. One that names no
-/// sample is the folder's, and is left as it is only while nothing is held.
-fn family_of_folder(path: &str, idx: &mut Value, closable: fn(&Value) -> Vec<Closable>) {
+/// Why a query does not answer from a saved index.
+const NOT_FILTERED: &str = "secondary findings are off for this sample, or its setting cannot be \
+    read, and this saved search index may still show them. Make a new report with \
+    scripts/24-html-report.sh SAMPLE.";
+
+/// A saved index as a query may answer from it, by the rules of the live site.
+/// In the folder of its sample it follows the sample's choice about secondary
+/// findings, or it is refused, and it gets [`with_family_of`]. An index
+/// anywhere else, such as a copy that was sent to someone, is shown as it is:
+/// no choice stands beside it. One that names no sample, or a blank one, is the folder's, and
+/// its family results are left as they are only while nothing is held.
+fn index_of_folder(
+    path: &str,
+    idx: &mut Value,
+    closable: fn(&Value) -> Vec<Closable>,
+) -> Result<(), &'static str> {
     use og_summary::collect::family_hold::{Gate, folder_of};
-    let named = matches!(&*idx, Value::Object(o) if matches!(o.get("sample"), Some(Value::Str(_))));
+    use og_summary::{collect, secondary_findings};
+    let named = matches!(&*idx, Value::Object(o)
+        if matches!(o.get("sample"), Some(Value::Str(s)) if !s.trim().is_empty()));
     let dir = if named {
         folder_of(path.as_ref(), idx)
     } else {
         let path = std::path::absolute(path).unwrap_or_default();
         path.parent().map(std::path::Path::to_owned)
     };
-    let Some(dir) = dir else { return };
-    family_by(Gate::around(&dir), &dir, named, idx, closable);
+    let Some(dir) = dir else { return Ok(()) };
+    // None for a choice that cannot be read, a link to nowhere too.
+    let choice = collect::secondary_findings_enabled_within(&dir).ok();
+    if choice != Some(true) && !secondary_findings::annotsv_spans_filtered(idx) {
+        return Err(NOT_FILTERED);
+    }
+    family_by(Gate::around(&dir), &dir, named, choice, idx, closable);
+    Ok(())
 }
 
-/// [`family_of_folder`] of the folder `dir`, from a `gate` that is read already.
+/// The family results of an index of the folder `dir`, from a `gate` that is
+/// read already. A summary that does not follow the sample's `choice` about
+/// secondary findings, or any while that cannot be read, gives the index
+/// nothing.
 fn family_by(
     gate: og_summary::collect::family_hold::Gate,
     dir: &std::path::Path,
     named: bool,
+    choice: Option<bool>,
     idx: &mut Value,
     closable: fn(&Value) -> Vec<Closable>,
 ) {
@@ -1092,6 +1116,15 @@ fn family_by(
     if !named && !is_held {
         return;
     }
+    // After the hold, which reads the couple of any summary.
+    if choice != Some(true) {
+        summary = summary
+            .filter(|s| choice.is_some() && og_summary::secondary_findings::filtered(s))
+            .map(|mut s| {
+                og_summary::collect::group_c::prune_saved_annotsv(&mut s);
+                s
+            });
+    }
     let spans = summary.as_ref().map(closable).unwrap_or_default();
     with_family_of(idx, summary.as_ref(), is_held, &spans);
 }
@@ -1100,7 +1133,7 @@ fn family_by(
 /// the tests' entry point (og itself runs [`cli_using`]): 0 when the index
 /// is written or a query names an rsID or a gene, 2 for a position, a query
 /// that is none of them or a command line it cannot read, 1 when a file
-/// cannot be read or written.
+/// cannot be read or written or the index may show what the sample hides.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     cli_using(args, out, err, |_| Vec::new())
 }
@@ -1199,7 +1232,9 @@ pub fn cli_using(
                 Ok(i) => i,
                 Err(why) => return fail(err, why),
             };
-            family_of_folder(path, &mut idx, closable);
+            if let Err(why) = index_of_folder(path, &mut idx, closable) {
+                return fail(err, why.to_owned());
+            }
             let a = query(&idx, q);
             for line in query_lines(&a) {
                 let _ = writeln!(out, "{line}");
@@ -1345,7 +1380,9 @@ mod tests {
             }
             for named in [true, false] {
                 let mut now = saved.clone();
-                family_by(gate.clone(), &dir, named, &mut now, |_| Vec::new());
+                family_by(gate.clone(), &dir, named, Some(true), &mut now, |_| {
+                    Vec::new()
+                });
                 assert_eq!(query(&now, "OLD9").items.is_empty(), changes);
                 assert_eq!(shown(&now, "BRCA1"), ["clinvar"]);
             }
