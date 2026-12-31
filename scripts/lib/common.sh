@@ -537,11 +537,14 @@ hits_of_other_calls() {
 # '-'. Read from the header without a container.
 bam_sample() (
   set +o pipefail
-  header() {
-    [[ $1 == *.cram ]] || { gzip -cd "$1"; return; }
-    run_in -v "$(cd "$(dirname -- "$1")" && pwd -P)/${1##*/}:/source/input.cram:ro" "$SAMTOOLS_IMAGE" samtools view -H /source/input.cram
-  }
-  s=$(header "$1" 2>/dev/null | head -c 4194304 | LC_ALL=C grep -ao '@RG'$'\t''.*' | tr '\t' '\n' | sed -n 's/^SM://p' | LC_ALL=C sort -u | paste -sd, -)
+  local hdr="" s=""
+  if [[ $1 == *.cram ]]; then
+    if hdr=$(run_in -v "$(cd "$(dirname -- "$1")" && pwd -P)/${1##*/}:/source/input.cram:ro" "$SAMTOOLS_IMAGE" samtools view -H /source/input.cram 2>/dev/null); then
+      s=$(printf '%s\n' "$hdr" | head -c 4194304 | LC_ALL=C grep -ao '@RG'$'\t''.*' | tr '\t' '\n' | sed -n 's/^SM://p' | LC_ALL=C sort -u | paste -sd, -)
+    fi
+  else
+    s=$(gzip -cd "$1" 2>/dev/null | head -c 4194304 | LC_ALL=C grep -ao '@RG'$'\t''.*' | tr '\t' '\n' | sed -n 's/^SM://p' | LC_ALL=C sort -u | paste -sd, -)
+  fi
   printf '%s' "${s:--}"
 )
 

@@ -182,25 +182,33 @@ if nf_run "$WORK_BASE/case_retry_calls" "$WORK_BASE/case_retry_calls/work" \
     --tools cram_archive > case_retry_calls/run1.log 2>&1; then
   fail "retry_calls setup: run1 should have failed in VCF_PRECHECK"
 fi
-[ -s case_retry_calls/out/S1/vcf/S1.vcf.gz ] || fail "retry_calls setup: DeepVariant did not publish S1.vcf.gz"
+grep -q 'INJECTED_POST_DV_FAILURE' case_retry_calls/run1.log case_retry_calls/.nextflow.log || fail "retry_calls setup: missing injected VCF_PRECHECK failure marker"
+key_dir=$(find case_retry_calls/out/S1/aligned/realigned -mindepth 1 -maxdepth 1 -type d | head -n1)
+key=$(basename "$key_dir")
+gen_dir=$(find "$key_dir" -mindepth 1 -maxdepth 1 -type d -name 'g.*' | head -n1)
+gen=$(basename "$gen_dir")
+[ -s "$key_dir/.pending-$gen" ] && [ ! -e "$key_dir/complete" ] || fail "retry_calls setup: expected uncommitted .pending-$gen before retry"
+for f in S1.vcf.gz S1.vcf.gz.tbi S1.g.vcf.gz S1.g.vcf.gz.tbi S1.g.vcf.gz.pair.tsv; do
+  [ -f "case_retry_calls/out/S1/vcf/$f" ] && [ ! -L "case_retry_calls/out/S1/vcf/$f" ] && [ -s "case_retry_calls/out/S1/vcf/$f" ] \
+    || fail "retry_calls setup: missing regular call file $f before retry"
+done
+[ -s "$key_dir/.calls-$gen.tsv" ] && [ "$(wc -l < "$key_dir/.calls-$gen.tsv")" -eq 6 ] || fail "retry_calls setup: missing 6-line .calls-$gen.tsv before retry"
 rm -f fail-flags/fail-post-dv
 nf_run "$WORK_BASE/case_retry_calls" "$WORK_BASE/case_retry_calls/work" -resume \
   --input "$WORK_BASE/case_retry_calls/input.csv" --outdir "$WORK_BASE/case_retry_calls/out" \
   --tools cram_archive > case_retry_calls/run2.log 2>&1 || fail "retry_calls: -resume failed with recovery calls"
 check_complete_ok case_retry_calls/run2.log case_retry_calls/.nextflow.log "retry_calls -resume"
-key_dir=$(find case_retry_calls/out/S1/aligned/realigned -mindepth 1 -maxdepth 1 -type d | head -n1)
-key=$(basename "$key_dir")
-gen_dir=$(find "$key_dir" -mindepth 1 -maxdepth 1 -type d -name 'g.*' | head -n1)
-gen=$(basename "$gen_dir")
-[ -s "$key_dir/complete" ] || fail "retry_calls: missing complete record after -resume"
+grep -q $'\tS1\thit\t' case_retry_calls/alignment-route.tsv || fail "retry_calls: -resume did not take hit route"
+{ [ -s "$key_dir/complete" ] && grep -q "^${gen}"$'\t' "$key_dir/complete"; } || fail "retry_calls: complete missing or changed generation after -resume"
 [ -s "$gen_dir/S1_sorted.bam" ] || fail "retry_calls: missing published S1_sorted.bam"
-[ -s "$key_dir/.calls-$gen.tsv" ] || fail "retry_calls: missing call provenance receipt"
 # Fresh workdir retry with committed generation + proven calls still in vcf/
 nf_run "$WORK_BASE/case_retry_calls" "$WORK_BASE/case_retry_calls/work_fresh" \
   --input "$WORK_BASE/case_retry_calls/input.csv" --outdir "$WORK_BASE/case_retry_calls/out" \
   --tools cram_archive > case_retry_calls/run3.log 2>&1 || fail "retry_calls: fresh workdir retry failed with proven calls"
 check_complete_ok case_retry_calls/run3.log case_retry_calls/.nextflow.log "retry_calls fresh retry"
-pass "retry_calls: -resume and fresh retry succeed with calls from the same recovery generation"
+grep -q $'\tS1\thit\t' case_retry_calls/alignment-route.tsv || fail "retry_calls: fresh retry did not take hit route"
+grep -q "^${gen}"$'\t' "$key_dir/complete" || fail "retry_calls: fresh retry changed generation"
+pass "retry_calls: -resume and fresh retry take hit route on same generation with proven calls"
 
 # Control: tampered byte in vcf/ must fail closed
 cp case_retry_calls/out/S1/vcf/S1.vcf.gz case_retry_calls/S1.vcf.gz.orig
@@ -259,6 +267,31 @@ fi
 grep -q 'Changed recovery bundle' case_pending_cleanup_ctl/.nextflow.log || fail "pending_cleanup control: wrong error on corrupt committed bundle"
 pass "pending_cleanup control: corrupt committed generation fails closed"
 
+# Truncated uncommitted .pending-g.<8alnum> with empty vcf/ must be cleaned up and rebuilt.
+rm -rf case_pending_trunc
+mkdir -p "case_pending_trunc/out/S1/aligned/realigned/$key/g.deadbeef"
+cp case_retry_calls/input.csv case_pending_trunc/input.csv
+printf 'g.deadbeef\n' > "case_pending_trunc/out/S1/aligned/realigned/$key/.pending-g.deadbeef"
+nf_run "$WORK_BASE/case_pending_trunc" "$WORK_BASE/case_pending_trunc/work" \
+  --input "$WORK_BASE/case_pending_trunc/input.csv" --outdir "$WORK_BASE/case_pending_trunc/out" \
+  --tools cram_archive > case_pending_trunc/run.log 2>&1 || fail "pending_trunc: failed on truncated uncommitted .pending-g.deadbeef"
+check_complete_ok case_pending_trunc/run.log case_pending_trunc/.nextflow.log "pending_trunc"
+[ ! -e "case_pending_trunc/out/S1/aligned/realigned/$key/.pending-g.deadbeef" ] || fail "pending_trunc: truncated .pending-g.deadbeef was not removed"
+[ ! -e "case_pending_trunc/out/S1/aligned/realigned/$key/g.deadbeef" ] || fail "pending_trunc: damaged g.deadbeef dir was not removed"
+[ -s "case_pending_trunc/out/S1/aligned/realigned/$key/complete" ] || fail "pending_trunc: missing new complete record"
+# Control: truncated committed record must still fail closed.
+rm -rf case_complete_trunc
+mkdir -p "case_complete_trunc/out/S1/aligned/realigned/$key/g.deadbeef"
+cp case_retry_calls/input.csv case_complete_trunc/input.csv
+printf 'g.deadbeef\n' > "case_complete_trunc/out/S1/aligned/realigned/$key/complete"
+if nf_run "$WORK_BASE/case_complete_trunc" "$WORK_BASE/case_complete_trunc/work" \
+    --input "$WORK_BASE/case_complete_trunc/input.csv" --outdir "$WORK_BASE/case_complete_trunc/out" \
+    --tools cram_archive > case_complete_trunc/run.log 2>&1; then
+  fail "pending_trunc control: accepted truncated complete record"
+fi
+grep -q 'Malformed generation record' case_complete_trunc/.nextflow.log || fail "pending_trunc control: wrong error on truncated complete"
+pass "pending_trunc: truncated uncommitted .pending-* rebuilt; truncated complete fails closed"
+
 # ---------- 3. unfinished archive attempt vs tampered sealed archive ----------
 # 4a: DeepVariant fails leaving unsealed archive/ -> retry succeeds
 rm -rf case_archive_retry fail-flags/*
@@ -270,15 +303,23 @@ if nf_run "$WORK_BASE/case_archive_retry" "$WORK_BASE/case_archive_retry/work" \
     --tools cram_archive > case_archive_retry/run1.log 2>&1; then
   fail "archive_retry_unsealed setup: run1 should have failed in DEEPVARIANT"
 fi
+grep -q 'INJECTED DEEPVARIANT FAILURE' case_archive_retry/run1.log case_archive_retry/.nextflow.log || fail "archive_retry_unsealed setup: missing injected DEEPVARIANT failure marker"
+a1_key_dir=$(find case_archive_retry/out/S1/aligned/realigned -mindepth 1 -maxdepth 1 -type d | head -n1)
+a1_gen_dir=$(find "$a1_key_dir" -mindepth 1 -maxdepth 1 -type d -name 'g.*' | head -n1)
+a1_gen=$(basename "$a1_gen_dir")
+[ -s "$a1_key_dir/.pending-$a1_gen" ] && [ ! -e "$a1_key_dir/complete" ] || fail "archive_retry_unsealed setup: expected uncommitted .pending-$a1_gen"
+[ -f "$a1_gen_dir/.archive-pending" ] && [ ! -L "$a1_gen_dir/.archive-pending" ] || fail "archive_retry_unsealed setup: missing .archive-pending before retry"
+[ ! -e "$a1_gen_dir/archive/archive.sha256" ] || fail "archive_retry_unsealed setup: unexpected sealed archive.sha256 before retry"
 rm -f fail-flags/fail-deepvariant
 nf_run "$WORK_BASE/case_archive_retry" "$WORK_BASE/case_archive_retry/work" -resume \
   --input "$WORK_BASE/case_archive_retry/input.csv" --outdir "$WORK_BASE/case_archive_retry/out" \
   --tools cram_archive > case_archive_retry/run2.log 2>&1 || fail "archive_retry_unsealed: retry failed after unsealed archive"
 check_complete_ok case_archive_retry/run2.log case_archive_retry/.nextflow.log "archive_retry_unsealed retry"
-arch_rcpt=$(find case_archive_retry/out/S1/aligned/realigned -name archive.sha256 | head -n1)
+grep -q "^${a1_gen}"$'\t' "$a1_key_dir/complete" || fail "archive_retry_unsealed: retry did not preserve generation $a1_gen"
+arch_rcpt="$a1_gen_dir/archive/archive.sha256"
 [ -s "$arch_rcpt" ] || fail "archive_retry_unsealed: missing sealed archive.sha256"
-[ ! -e "${arch_rcpt%/archive/archive.sha256}/.archive-pending" ] || fail "archive_retry_unsealed: leftover .archive-pending after seal"
-pass "archive_retry_unsealed: retry after unsealed archive succeeds and seals archive.sha256"
+[ ! -e "$a1_gen_dir/.archive-pending" ] || fail "archive_retry_unsealed: leftover .archive-pending after seal"
+pass "archive_retry_unsealed: retry after unsealed archive preserves gen $a1_gen and seals archive.sha256"
 
 # 4b: Committed generation whose first archive attempt fails -> retry succeeds
 rm -rf case_archive_retry_committed fail-flags/*
@@ -293,13 +334,19 @@ if nf_run "$WORK_BASE/case_archive_retry_committed" "$WORK_BASE/case_archive_ret
     --tools cram_archive > case_archive_retry_committed/run1.log 2>&1; then
   fail "archive_retry_committed setup: run1 should have failed in CRAM_ARCHIVE"
 fi
+grep -q 'INJECTED_CRAM_ARCHIVE_FAILURE' case_archive_retry_committed/run1.log case_archive_retry_committed/.nextflow.log || fail "archive_retry_committed setup: missing injected CRAM_ARCHIVE failure marker"
+a2_base="case_archive_retry_committed/out/S1/aligned/realigned/$key"
+[ -s "$a2_base/complete" ] && [ ! -e "$a2_base/.pending-$gen" ] || fail "archive_retry_committed setup: expected committed generation $gen"
+[ -f "$a2_base/$gen/.archive-pending" ] && [ ! -L "$a2_base/$gen/.archive-pending" ] || fail "archive_retry_committed setup: missing .archive-pending before retry"
+[ ! -e "$a2_base/$gen/archive/archive.sha256" ] || fail "archive_retry_committed setup: unexpected archive.sha256 before retry"
 rm -f fail-flags/fail-cram-archive
 nf_run "$WORK_BASE/case_archive_retry_committed" "$WORK_BASE/case_archive_retry_committed/work" -resume \
   --input "$WORK_BASE/case_archive_retry_committed/input.csv" --outdir "$WORK_BASE/case_archive_retry_committed/out" \
   --tools cram_archive > case_archive_retry_committed/run2.log 2>&1 || fail "archive_retry_committed: retry failed on committed gen after failed archive"
 check_complete_ok case_archive_retry_committed/run2.log case_archive_retry_committed/.nextflow.log "archive_retry_committed committed gen retry"
-[ -s "case_archive_retry_committed/out/S1/aligned/realigned/$key/$gen/archive/archive.sha256" ] || fail "archive_retry_committed: missing archive.sha256"
-pass "archive_retry_committed: committed generation retries after failed first archive attempt"
+grep -q "^${gen}"$'\t' "$a2_base/complete" || fail "archive_retry_committed: retry changed committed generation"
+[ -s "$a2_base/$gen/archive/archive.sha256" ] && [ ! -e "$a2_base/$gen/.archive-pending" ] || fail "archive_retry_committed: missing archive.sha256 or leftover .archive-pending"
+pass "archive_retry_committed: committed generation $gen retries after failed first archive attempt"
 
 # 4c: Deleted receipt on sealed archive -> fails closed
 rm -f "$arch_rcpt"
@@ -360,7 +407,41 @@ for pmode in symlink rellink; do
     [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || fail "publish_mode ($pmode): $f is missing or symlink"
   done
   [ -s "$cdir/archive.sha256" ] && [ ! -L "$cdir/archive.sha256" ] || fail "publish_mode ($pmode): missing archive.sha256"
-  pass "publish_mode ($pmode): realigned archive published as regular files and committed cleanly"
+  for cf in S1.vcf.gz S1.vcf.gz.tbi S1.g.vcf.gz S1.g.vcf.gz.tbi S1.g.vcf.gz.pair.tsv; do
+    f="case_publish_mode_${pmode}/out/S1/vcf/$cf"
+    [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || fail "publish_mode ($pmode): recovered call $cf is missing or symlink"
+  done
+  nf_run "$WORK_BASE/case_publish_mode_${pmode}" "$WORK_BASE/case_publish_mode_${pmode}/work" -resume \
+    --input "$WORK_BASE/case_publish_mode_${pmode}/input.csv" --outdir "$WORK_BASE/case_publish_mode_${pmode}/out" \
+    --tools cram_archive --publish_dir_mode "$pmode" > "case_publish_mode_${pmode}/run_resume.log" 2>&1 \
+    || fail "publish_mode ($pmode): -resume failed on regular recovered calls"
+  check_complete_ok "case_publish_mode_${pmode}/run_resume.log" "case_publish_mode_${pmode}/.nextflow.log" "publish_mode ($pmode) -resume"
+  # Control: substituted same-byte symlink call leaf must fail closed even in symlink/rellink mode.
+  cp "case_publish_mode_${pmode}/out/S1/vcf/S1.vcf.gz" "case_publish_mode_${pmode}/S1.vcf.gz.same"
+  rm "case_publish_mode_${pmode}/out/S1/vcf/S1.vcf.gz"
+  ln -s "$WORK_BASE/case_publish_mode_${pmode}/S1.vcf.gz.same" "case_publish_mode_${pmode}/out/S1/vcf/S1.vcf.gz"
+  if nf_run "$WORK_BASE/case_publish_mode_${pmode}" "$WORK_BASE/case_publish_mode_${pmode}/work_leaf" \
+      --input "$WORK_BASE/case_publish_mode_${pmode}/input.csv" --outdir "$WORK_BASE/case_publish_mode_${pmode}/out" \
+      --tools cram_archive --publish_dir_mode "$pmode" > "case_publish_mode_${pmode}/run_leaf.log" 2>&1; then
+    fail "publish_mode ($pmode): accepted substituted same-byte symlink leaf"
+  fi
+  grep -q 'Recovery requires an empty call directory' "case_publish_mode_${pmode}/.nextflow.log" \
+    || fail "publish_mode ($pmode): wrong error on substituted symlink leaf"
+  rm "case_publish_mode_${pmode}/out/S1/vcf/S1.vcf.gz"
+  mv "case_publish_mode_${pmode}/S1.vcf.gz.same" "case_publish_mode_${pmode}/out/S1/vcf/S1.vcf.gz"
+  # Control: symlinked vcf/ directory must also fail closed.
+  mv "case_publish_mode_${pmode}/out/S1/vcf" "case_publish_mode_${pmode}/moved_vcf"
+  ln -s "$WORK_BASE/case_publish_mode_${pmode}/moved_vcf" "case_publish_mode_${pmode}/out/S1/vcf"
+  if nf_run "$WORK_BASE/case_publish_mode_${pmode}" "$WORK_BASE/case_publish_mode_${pmode}/work_dir" \
+      --input "$WORK_BASE/case_publish_mode_${pmode}/input.csv" --outdir "$WORK_BASE/case_publish_mode_${pmode}/out" \
+      --tools cram_archive --publish_dir_mode "$pmode" > "case_publish_mode_${pmode}/run_dir.log" 2>&1; then
+    fail "publish_mode ($pmode): accepted symlinked vcf/ directory"
+  fi
+  grep -q 'Recovery requires an empty call directory' "case_publish_mode_${pmode}/.nextflow.log" \
+    || fail "publish_mode ($pmode): wrong error on symlinked vcf/ dir"
+  rm "case_publish_mode_${pmode}/out/S1/vcf"
+  mv "case_publish_mode_${pmode}/moved_vcf" "case_publish_mode_${pmode}/out/S1/vcf"
+  pass "publish_mode ($pmode): regular calls + archive resume cleanly; symlink leaf and vcf dir fail closed"
 done
 
 # ---------- 6. BWA-MEM2 recovery + direct-path matching BAM ----------

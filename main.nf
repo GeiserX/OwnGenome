@@ -215,10 +215,21 @@ def record_recovery_calls(ctx, plan, id, vcf, vcf_tbi, gvcf, gvcf_tbi) {
     }
 }
 
-def recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha, allow_links) {
+def calls_dir_empty(sample) {
+    def calls = sample.resolve('vcf')
+    if (java.nio.file.Files.isSymbolicLink(sample)) { return false }
+    if (!java.nio.file.Files.exists(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return true }
+    if (java.nio.file.Files.isSymbolicLink(calls) || !java.nio.file.Files.isDirectory(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        return false
+    }
+    java.nio.file.Files.list(calls).withCloseable { stream -> !stream.findAny().isPresent() }
+}
+
+def recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha) {
     if (!id || !key || !gen || !bam_sha || !bai_sha || !source_sha) { return false }
     def calls = sample.resolve('vcf')
-    if (java.nio.file.Files.isSymbolicLink(calls) || !java.nio.file.Files.isDirectory(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+    if (java.nio.file.Files.isSymbolicLink(sample) || java.nio.file.Files.isSymbolicLink(calls) ||
+        !java.nio.file.Files.isDirectory(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
         return false
     }
     def receipt = sample.resolve("aligned/realigned/${key}/.calls-${gen}.tsv")
@@ -232,7 +243,7 @@ def recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha, all
         header[3] != bam_sha || header[4] != bai_sha || header[5] != source_sha) {
         return false
     }
-    def want_names = ["${id}.vcf.gz", "${id}.vcf.gz.tbi", "${id}.g.vcf.gz", "${id}.g.vcf.gz.tbi", "${id}.g.vcf.gz.pair.tsv"] as Set
+    def want_names = ["${id}.vcf.gz", "${id}.vcf.gz.tbi", "${id}.g.vcf.gz", "${id}.g.vcf.gz.tbi", "${id}.g.vcf.gz.pair.tsv"].collect { it.toString() } as Set
     def expected = [:]
     def ok_receipt = lines.drop(1).every { line ->
         def parts = line.split('\t', -1)
@@ -245,7 +256,7 @@ def recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha, all
     def seen = [] as Set
     def ok_entries = entries.every { entry ->
         def name = entry.fileName.toString()
-        def ok_file = allow_links ? java.nio.file.Files.isRegularFile(entry) : java.nio.file.Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        def ok_file = java.nio.file.Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS)
         if (name == 'versions.yml') { return ok_file }
         if (!expected.containsKey(name) || !ok_file || file_sha256(entry) != expected[name]) { return false }
         seen.add(name)
@@ -254,15 +265,18 @@ def recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha, all
     ok_entries && seen.size() == 5
 }
 
-def require_empty_calls(sample, id = '', key = '', gen = '', bam_sha = '', bai_sha = '', source_sha = '', allow_links = false) {
+def require_empty_calls(sample, id = '', key = '', gen = '', bam_sha = '', bai_sha = '', source_sha = '') {
     def calls = sample.resolve('vcf')
+    if (java.nio.file.Files.isSymbolicLink(sample)) {
+        throw new IllegalStateException("Recovery requires an empty call directory at ${calls}")
+    }
     if (!java.nio.file.Files.exists(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return }
     if (java.nio.file.Files.isSymbolicLink(calls) || !java.nio.file.Files.isDirectory(calls, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
         throw new IllegalStateException("Recovery requires an empty call directory at ${calls}")
     }
     def non_empty = java.nio.file.Files.list(calls).withCloseable { stream -> stream.findAny().isPresent() }
     if (!non_empty) { return }
-    if (recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha, allow_links)) { return }
+    if (recovery_calls_match(sample, id, key, gen, bam_sha, bai_sha, source_sha)) { return }
     throw new IllegalStateException("Recovery requires an empty call directory at ${calls}")
 }
 
@@ -362,15 +376,27 @@ def candidate(ctx, id, key, source, source_sha) {
         if (!java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) || p.size() > 512) {
             throw new IllegalStateException('Invalid generation record')
         }
-        def fields = p.text.trim().split('\t')
-        if (fields.size() != 3 || !(fields[0] ==~ /g\.[a-zA-Z0-9]{8}/) || !(fields[1] ==~ /[0-9a-f]{64}/) ||
-            !(fields[2] ==~ /[0-9a-f]{64}/) || (!committed && p.name != ".pending-${fields[0]}")) {
+        def pending_match = committed ? null : (p.name =~ /^\.pending-(g\.[a-zA-Z0-9]{8})$/)
+        if (!committed && !pending_match.matches()) {
             throw new IllegalStateException('Malformed generation record')
+        }
+        def fields = p.text.trim().split('\t')
+        def bad_fields = fields.size() != 3 || !(fields[0] ==~ /g\.[a-zA-Z0-9]{8}/) || !(fields[1] ==~ /[0-9a-f]{64}/) ||
+            !(fields[2] ==~ /[0-9a-f]{64}/) || (!committed && p.name != ".pending-${fields[0]}")
+        if (bad_fields) {
+            if (committed || !calls_dir_empty(sample)) {
+                throw new IllegalStateException('Malformed generation record')
+            }
+            def damaged_gen = pending_match[0][1]
+            delete_private_tree(base.resolve(damaged_gen))
+            java.nio.file.Files.deleteIfExists(p)
+            java.nio.file.Files.deleteIfExists(base.resolve(".calls-${damaged_gen}.tsv"))
+            return null
         }
         def dir = base.resolve(fields[0])
         def checked = verify_manifest_bundle(dir, id, key, fields[1], fields[2], source)
         if (checked == null) {
-            if (committed) {
+            if (committed || !calls_dir_empty(sample)) {
                 throw new IllegalStateException('Changed recovery bundle. Use a fresh work and results directory.')
             }
             delete_private_tree(dir)
@@ -383,7 +409,7 @@ def candidate(ctx, id, key, source, source_sha) {
     }.findAll { item -> item != null }
     if (found.size() > 1) { throw new IllegalStateException('Conflicting recovery generations') }
     def hit = found ? found.first() : empty
-    require_empty_calls(sample, id, key, hit.gen, hit.bam_sha, hit.bai_sha, source_sha, ctx.allow_call_links)
+    require_empty_calls(sample, id, key, hit.gen, hit.bam_sha, hit.bai_sha, source_sha)
     hit
 }
 
@@ -1216,7 +1242,6 @@ workflow {
     def ctx = [plans: plans, run: report_run_id, receipt: file("${workflow.launchDir}/alignment-route.tsv"),
                stub: is_stub, preview: workflow.preview, leases: [], budget: [:], root: file(params.outdir),
                work: workflow.workDir, common: file("${projectDir}/scripts/lib/common.sh"),
-               allow_call_links: params.publish_dir_mode in ['symlink', 'rellink'],
                fixtures: ['sample.bam','sample.bam.bai','sample.cram','sample.cram.crai'].collect { n -> file("${projectDir}/assets/stub/${n}") }]
     route_record(ctx)
     def recipes = ['versions.env','modules/local/realign/main.nf','scripts/lib/realign.sh'].collect { name -> file("${projectDir}/${name}", checkIfExists: true) }
@@ -1426,7 +1451,7 @@ workflow {
                     if (archive_enabled && plan.route == 'hit') { plan.prior = ctx.fixtures.take(1) }
                 } else {
                     def sample = ctx.root.resolve(id)
-                    require_empty_calls(sample, id, plan.key, plan.route == 'hit' ? plan.gen : '', plan.bam_sha, plan.bai_sha, plan.source_sha, ctx.allow_call_links)
+                    require_empty_calls(sample, id, plan.key, plan.route == 'hit' ? plan.gen : '', plan.bam_sha, plan.bai_sha, plan.source_sha)
                     def base = private_path(sample.resolve("aligned/realigned/${plan.key}"))
                     if (plan.route == 'miss') {
                         def same_disk = java.nio.file.Files.getFileStore(paths[0]) == java.nio.file.Files.getFileStore(base)
@@ -1495,7 +1520,7 @@ workflow {
         }
     PUBLISH_REALIGN(ch_publications)
     PUBLISH_REALIGN.out.bundle.subscribe { meta, bam, bai, counts, manifest -> plans[meta.id].published = true }
-    ch_recovered = ch_verified.map { row -> [row[0], row[3], row[4]] }
+    ch_recovered = ch_verified.map { row -> [row[0] + [realigned: true], row[3], row[4]] }
     ch_recovery_counts = ch_verified.map { row -> [row[0], row[5]] }
     ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }.mix(ch_recovered)
     ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
@@ -1519,8 +1544,9 @@ workflow {
         .join(UPSTREAM.out.gvcf.map { meta, gvcf, gvcf_tbi -> [meta.id, gvcf, gvcf_tbi] })
         .multiMap { id, meta, vcf, vcf_tbi, gvcf, gvcf_tbi ->
             record_recovery_calls(ctx, plans[id], id, vcf, vcf_tbi, gvcf, gvcf_tbi)
-            vcf:  [meta, vcf, vcf_tbi]
-            gvcf: [meta, gvcf, gvcf_tbi]
+            def clean_meta = meta.containsKey('realigned') ? meta.findAll { k, v -> k != 'realigned' } : meta
+            vcf:  [clean_meta, vcf, vcf_tbi]
+            gvcf: [clean_meta, gvcf, gvcf_tbi]
         }
     GVCF_PRECHECK(ch_gvcf_given, ch_reference_fai, ch_input_validator)
     ch_vcf_input = ch_vcf_given.mix(GVCF_PRECHECK.out.vcf, ch_upstream_calls.vcf)

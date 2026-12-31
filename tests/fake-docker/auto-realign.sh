@@ -183,7 +183,34 @@ rm "$sample/vcf/s1.vcf.gz.tbi"
 CALL=1 reject 0 step
 [ -s "$sample/vcf/s1.vcf.gz" ] && [ -s "$sample/vcf/.og-written.sha256" ] || die "no calls after the failed renames"
 rm -r "$sample/vcf"
-echo "ok: a failed publication is taken back and the retry passes"
+# If an earlier rename succeeds and another file replaces that destination before a later rename fails,
+# rollback must preserve the replacement and still remove untouched files from this attempt.
+cat > "$OG.replace" <<'WRAP'
+#!/usr/bin/env bash
+set -eu
+if [ "${1:-} ${2:-}" = "setup take-name" ]; then
+  dest=${5:-${4:-}}
+  if [ "${dest##*/}" = s1.vcf.gz.tbi ]; then
+    d=${dest%/*}
+    rm -f "$d/s1.g.vcf.gz" "$d/.og-written.sha256"
+    printf 'other-gvcf\n' > "$d/s1.g.vcf.gz"
+    printf 'other-receipt\n' > "$d/.og-written.sha256"
+    exit 1
+  fi
+fi
+exec "__REAL_OG__" "$@"
+WRAP
+sed -i.bak "s|__REAL_OG__|$OG|g" "$OG.replace" && rm -f "$OG.replace.bak"
+chmod +x "$OG.replace"
+CALL=1 OG="$OG.replace" reject 1 step
+[ "$(cat "$sample/vcf/s1.g.vcf.gz")" = other-gvcf ] || die "rollback deleted a replaced gVCF"
+[ "$(cat "$sample/vcf/.og-written.sha256")" = other-receipt ] || die "rollback deleted a replaced receipt"
+for untouched in s1.g.vcf.gz.tbi s1.g.vcf.gz.pair.tsv s1.vcf.gz s1.vcf.gz.tbi; do
+  [ ! -e "$sample/vcf/$untouched" ] || die "rollback left untouched publication file: $untouched"
+done
+grep -q 'rollback kept' "$CASE_WORK/err" || die "rollback did not report preserved replacement files"
+rm -rf "$sample/vcf"
+echo "ok: a failed publication is taken back, replacements are preserved, and the retry passes"
 for index in "$sample"/aligned/realigned/*/*/*.bam.bai; do
   [ ! "$index" -ot "${index%.bai}" ] || die "published BAI is older than its BAM"
   printf bad > "$index"

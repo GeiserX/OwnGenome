@@ -177,6 +177,11 @@ set -- "${rest_options[@]}"
 if [[ ${alignment_options[realign_trim]:-false} == true && ${SKIP_TRIM:-} =~ ^(true|1)$ ]]; then
   echo 'ERROR: REALIGN_TRIM conflicts with SKIP_TRIM.' >&2; exit 2
 fi
+effective_aligner=${REALIGN_ALIGNER:-minimap2}
+case "$effective_aligner" in
+  minimap2|bwamem2) ;;
+  *) echo 'ERROR: REALIGN_ALIGNER must be minimap2 or bwamem2.' >&2; exit 2 ;;
+esac
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
 # RUN_CAPTURE: the last --capture_bed, for the alternative callers (03a-03d) run after the pipeline.
@@ -585,13 +590,14 @@ call_binding() (
   local gv=${V%.vcf.gz}.g.vcf.gz
   [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
   plain_path "$S" "aligned/realigned/$key/$gen" || exit 1
+  plain_path "$S" "vcf" || exit 1
   whole_record "$CALLED_FROM" && ! grep -qx unchecked "$CALLED_FROM" &&
     grep -q "^${kind,,}"$'\t' "$CALLED_FROM" || exit 1
   decode=${alignment_options[cram_ref]:-}
   if [[ -n $decode && $decode != /* ]]; then decode=$S/nextflow/$decode; fi
   {
     printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$alignment" "$RUN_MODEL" "$REGIONS" "$RUN_CAPTURE" \
-      "${DV_GPU:-}" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
+      "${DV_GPU:-}" "$effective_aligner" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
     # An input can be a link: the digest is of the file behind it. What the run made cannot.
     for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" -- \
         "$PGP_ROOT/versions.env" "$PGP_ROOT/modules/local/realign/main.nf" "$PGP_ROOT/scripts/lib/realign.sh" \
@@ -629,6 +635,7 @@ recovery_calls_proven() {
   local -A want_sha=()
   [ -n "$alignment" ] && [ -d "$calls" ] && [ ! -L "$calls" ] && [ -d "$realigned" ] && [ ! -L "$realigned" ] || return 1
   plain_path "$out" "aligned/realigned" || return 1
+  plain_path "$out" "vcf" || return 1
   src_sha=$(_digest sha256 "$alignment") || return 1
   [[ $src_sha =~ ^[0-9a-f]{64}$ ]] || return 1
   for receipt in "$realigned"/*/.calls-g.*.tsv; do
@@ -693,7 +700,13 @@ recovery_calls_proven() {
   [ "$matched" -eq 1 ]
 }
 proven_recovery_calls=""
-if [[ $input_mode == auto && -n $alignment && -n $fv && -z $effective_dir ]] && recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
+if [[ $input_mode == auto && -n $alignment && -n $fv && -z $effective_dir ]] &&
+   [ -d "$S" ] && [ ! -L "$S" ] && [ -d "$NF_OUTDIR/$SAMPLE" ] && [ ! -L "$NF_OUTDIR/$SAMPLE" ] &&
+   plain_path "$S" "vcf" && plain_path "$NF_OUTDIR/$SAMPLE" "vcf" &&
+   [ -f "$fv" ] && [ ! -L "$fv" ] && [ -f "$fvi" ] && [ ! -L "$fvi" ] &&
+   [ "$S" -ef "$NF_OUTDIR/$SAMPLE" ] && [ "$S/vcf" -ef "$NF_OUTDIR/$SAMPLE/vcf" ] &&
+   [[ $fv == "$V" && $fvi == "$VI" ]] &&
+   recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
   proven_recovery_calls=1
   fv="" fvi=""
   row="$f1,$f2,$fb,$fbi,,"
@@ -893,7 +906,7 @@ save_called_from() { printf '%s\n%send\n' "$1" "$UNCHECKED" > "${CALLED_FROM}.pa
 # the VCF is not: the calls would not belong to the BAM or the reads. A folder of an earlier version has
 # no record; there, a BAM or reads that came after the last run ended, beside a VCF that did not, stop it too.
 check_called_from() {
-  local now=$1 kind old new end t vt changed="" name="" format
+  local now=$1 kind old new end t vt changed="" name="" old_fmt format old_sm new_sm
   if whole_record "$CALLED_FROM"; then
     if [ "$(awk '$1 == "vcf"' "$CALLED_FROM")" != "$(awk '$1 == "vcf"' <<< "$now")" ]; then
       unchecked "the VCF is another file than after the last run. "
@@ -906,14 +919,27 @@ check_called_from() {
       if [ -z "$old" ] || [ -z "$new" ] || [ "$(cut -f1-6 <<< "$old")" = "$(cut -f1-6 <<< "$new")" ]; then continue; fi
       # Another ALIGN_DIR is another alignment, so other bytes are expected there; another sample name, or none, is not.
       # Another format in place of the first is not taken on its name alone: SAME_PERSON says that it was converted.
+      old_fmt=${old%%$'\t'*}
       format=${new%%$'\t'*}
-      if [ "${old%%$'\t'*}" = "$format" ] && [ "$(cut -f7 <<< "$old")" != "$(cut -f7 <<< "$new")" ] && [ "$(cut -f6 <<< "$new")" != - ] \
-        && [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ]; then
-        echo "NOTE: this run reads the ${format^^} ${alignment}. The calls were made with the one in $(cut -f7 <<< "$old")/, another file with the same sample name '$(cut -f6 <<< "$new")'."
+      old_sm=$(cut -f6 <<< "$old")
+      new_sm=$(cut -f6 <<< "$new")
+      if [ "$old_fmt" = "$format" ] && [ "$(cut -f7 <<< "$old")" != "$(cut -f7 <<< "$new")" ] && [ "$new_sm" != - ] \
+        && [ "$old_sm" = "$new_sm" ]; then
+        echo "NOTE: this run reads the ${format^^} ${alignment}. The calls were made with the one in $(cut -f7 <<< "$old")/, another file with the same sample name '${new_sm}'."
         continue
       fi
       changed+=" $(cut -f2 <<< "$new")"
-      [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ] || name="The sample name in the ${format^^} is now '$(cut -f6 <<< "$new")'; it was '$(cut -f6 <<< "$old")'."
+      if [ "$old_fmt" != "$format" ]; then
+        if [[ -z $old_sm || $old_sm == - || -z $new_sm || $new_sm == - ]]; then
+          name="The sample name in the ${format^^} is '${new_sm}' and was '${old_sm}' in the ${old_fmt^^}; both files must carry one known, matching sample name to switch formats."
+        elif [[ $old_sm == *,* || $new_sm == *,* ]]; then
+          name="The sample name in the ${format^^} is '${new_sm}' and was '${old_sm}' in the ${old_fmt^^}; both files must carry one known, matching sample name to switch formats."
+        elif [ "$old_sm" != "$new_sm" ]; then
+          name="The sample name in the ${format^^} is now '${new_sm}'; it was '${old_sm}'."
+        fi
+      else
+        [ "$old_sm" = "$new_sm" ] || name="The sample name in the ${format^^} is now '${new_sm}'; it was '${old_sm}'."
+      fi
     done
   else
     [ ! -e "$CALLED_FROM" ] || echo "NOTE: ${CALLED_FROM} is not complete, so it does not count."

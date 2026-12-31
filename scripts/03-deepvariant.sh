@@ -268,10 +268,27 @@ publishing=false
 parts=(g.vcf.gz g.vcf.gz.tbi g.vcf.gz.pair.tsv vcf.gz vcf.gz.tbi)
 cleanup() {
   # A rename that failed half way would leave a receipt and a part of the calls, and the next run refuses those.
-  # What this run renamed is no longer in its private folder; every other file is not its own and stays.
+  # Under the sample lock, unlink only destinations whose device and inode still match the private hard link
+  # created before publication; preserve anything replaced or ambiguous and report it.
   if $publishing; then
-    for ext in "${parts[@]}"; do [ -e "$PART.$ext" ] || rm -f "$OUTPUT_DIR/$SAMPLE.$ext"; done
-    [ -e "$call_stage/.og-written.sha256" ] || rm -f "$OUTPUT_DIR/.og-written.sha256"
+    local name src dest keep
+    if [ -L "$OUTPUT_DIR" ] || [ ! -d "$OUTPUT_DIR" ]; then
+      echo "WARNING: rollback kept files in ${OUTPUT_DIR} because the call directory is no longer a plain directory." >&2
+    else
+      for name in .og-written.sha256 "${parts[@]/#/${SAMPLE}.}"; do
+        if [ "$name" = .og-written.sha256 ]; then src="$call_stage/.og-written.sha256"
+        else src="$PART.${name#"${SAMPLE}."}"; fi
+        dest="$OUTPUT_DIR/$name"
+        keep="$call_stage/.keep/$name"
+        [ ! -e "$src" ] || continue
+        [ -e "$dest" ] || [ -L "$dest" ] || continue
+        if [ ! -L "$dest" ] && [ -f "$dest" ] && [ -e "$keep" ] && [ "$dest" -ef "$keep" ]; then
+          rm -f "$dest"
+        else
+          echo "WARNING: rollback kept ${dest} because it no longer matches the file staged by this run." >&2
+        fi
+      done
+    fi
   fi
   if $recovered; then rm -rf "$call_stage"; else rm -rf "$TMP_DIR" "${PART}".*; fi
   if [ -n "$CONTAINER_LOCK" ]; then realign_cleanup; fi
@@ -329,6 +346,11 @@ if $recovered; then
   realign_calls_empty
   for ext in "${parts[@]}"; do
     _record "$PART.$ext" "$call_stage/$SAMPLE.$ext"
+  done
+  mkdir -p "$call_stage/.keep"
+  ln "$call_stage/.og-written.sha256" "$call_stage/.keep/.og-written.sha256"
+  for ext in "${parts[@]}"; do
+    ln "$PART.$ext" "$call_stage/.keep/$SAMPLE.$ext"
   done
   publishing=true
   take_name --new "$call_stage/.og-written.sha256" "$OUTPUT_DIR/.og-written.sha256"

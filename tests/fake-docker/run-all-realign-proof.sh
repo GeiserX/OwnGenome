@@ -10,6 +10,7 @@ use_output_hook
 launch=$SCRIPTS/run-all.sh
 calls() { grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG" || true; }
 header() { printf '@HD\tVN:1.6\n@RG\tID:1\tSM:%s\n%s\n' "$1" "$2"; }
+header_nosm() { printf '@HD\tVN:1.6\n@RG\tID:1\n%s\n' "$1"; }
 vendor() {
   id=$1
   sample=$GENOME_DIR/$id
@@ -27,6 +28,7 @@ cat > "$CASE_WORK/samtools" <<'SH'
 set -eu
 [[ ${*:2} == 'samtools view -H /source/input.cram' ]] || exec "$CASE_WORK/hook-outputs" "$@"
 . "$CASE_WORK/host-path.sh"
+if [ -n "${FAKE_SAMTOOLS_H_FAIL:-}" ]; then printf '@HD\tVN:1.6\n@RG\tID:1\tSM:partial\n'; exit 1; fi
 cat "$(host_path /source/input.cram)"
 SH
 # A pipeline that ended well, though it ignored a failure of Delly.
@@ -60,11 +62,12 @@ sha() {
   else shasum -a 256 "$1" | awk '{print $1}'; fi
 }
 seed_proven_recovery_calls() {
+  local target=${1:-$sample}
   local key gen gen_dir bam_sha bai_sha cnt_sha man_sha src_sha f
   key=$(printf '%064d' 1)
   gen=g.12345678
-  gen_dir=$sample/aligned/realigned/$key/$gen
-  mkdir -p "$gen_dir" "$sample/vcf"
+  gen_dir=$target/aligned/realigned/$key/$gen
+  mkdir -p "$gen_dir" "$target/vcf"
   printf 'recovered-bam\n' > "$gen_dir/${id}_sorted.bam"
   printf 'recovered-bai\n' > "$gen_dir/${id}_sorted.bam.bai"
   printf 'read_count_check\tok\n' > "$gen_dir/${id}_read_count.tsv"
@@ -74,17 +77,17 @@ seed_proven_recovery_calls() {
   printf '{"version":1,"key":"%s","sample":"%s","aligner":"minimap2","index":"%s","bam":"%s","bai":"%s","counts":"%s"}\n' \
     "$key" "$id" "$key" "$bam_sha" "$bai_sha" "$cnt_sha" > "$gen_dir/manifest.json"
   man_sha=$(sha "$gen_dir/manifest.json")
-  printf '%s\t%s\t%s\n' "$gen" "$man_sha" "$key" > "$sample/aligned/realigned/$key/.pending-$gen"
+  printf '%s\t%s\t%s\n' "$gen" "$man_sha" "$key" > "$target/aligned/realigned/$key/.pending-$gen"
   for f in "${id}.vcf.gz" "${id}.vcf.gz.tbi" "${id}.g.vcf.gz" "${id}.g.vcf.gz.tbi" "${id}.g.vcf.gz.pair.tsv"; do
-    printf 'call-%s\n' "$f" > "$sample/vcf/$f"
+    printf 'call-%s\n' "$f" > "$target/vcf/$f"
   done
   src_sha=$(sha "$bam")
   {
     printf 'v1\t%s\t%s\t%s\t%s\t%s\n' "$key" "$gen" "$bam_sha" "$bai_sha" "$src_sha"
     for f in "${id}.vcf.gz" "${id}.vcf.gz.tbi" "${id}.g.vcf.gz" "${id}.g.vcf.gz.tbi" "${id}.g.vcf.gz.pair.tsv"; do
-      printf '%s\t%s\n' "$f" "$(sha "$sample/vcf/$f")"
+      printf '%s\t%s\n' "$f" "$(sha "$target/vcf/$f")"
     done
-  } > "$sample/aligned/realigned/$key/.calls-$gen.tsv"
+  } > "$target/aligned/realigned/$key/.calls-$gen.tsv"
 }
 vendor retrycall
 seed_proven_recovery_calls
@@ -117,6 +120,20 @@ printf 'vendor-tbi\n' > "$sample/vcf/$id.vcf.gz.tbi"
 run_expect 1 retry-unrelated env -u SKIP_VALIDATION FAKE_CLASSIFY=recover INPUT=bam "$launch" "$id" male
 output_has retry-unrelated 'unverified alignment'
 [ "$(calls)" = "$n" ] || fail "launched recovery with tampered, extra, swapped or unrelated calls"
+
+# A separate --outdir holding proven calls for the same BAM must never clear a primary vendor VCF.
+vendor tworoot
+mkdir -p "$sample/vcf"
+printf 'primary-vendor-vcf\n' > "$sample/vcf/$id.vcf.gz"
+printf 'primary-vendor-tbi\n' > "$sample/vcf/$id.vcf.gz.tbi"
+other_out=$CASE_WORK/other-outdir
+seed_proven_recovery_calls "$other_out/$id"
+n=$(calls)
+run_expect 1 retry-two-root env -u SKIP_VALIDATION FAKE_CLASSIFY=recover FAKE_ALIGNMENT_ROUTE=hit "$launch" "$id" male --outdir "$other_out"
+output_has retry-two-root 'unverified alignment'
+[ ! -e "$sheet" ] || fail "two-root refusal created a samplesheet"
+[ "$(cat "$sample/vcf/$id.vcf.gz")" = primary-vendor-vcf ] || fail "two-root refusal modified the primary VCF"
+[ "$(calls)" = "$n" ] || fail "two-root refusal launched Nextflow"
 
 # The receipt hashes the reference. No need for a sparse 3 GB fixture from here on.
 printf '>chr1\nA\n' > "$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
@@ -170,6 +187,20 @@ run_expect 1 linked-calls "$launch" "$id" male
 output_has linked-calls 'unverified alignment'
 rm "$sample/vcf/$id.vcf.gz.tbi"
 mv "$CASE_WORK/store/calls.tbi" "$sample/vcf/$id.vcf.gz.tbi"
+# Replacing the entire vcf directory with a symlink must also be refused.
+mv "$sample/vcf" "$CASE_WORK/store/vcf_dir"
+ln -s "$CASE_WORK/store/vcf_dir" "$sample/vcf"
+run_expect 1 linked-vcf-dir "$launch" "$id" male
+output_has linked-vcf-dir 'unverified alignment'
+rm "$sample/vcf"
+mv "$CASE_WORK/store/vcf_dir" "$sample/vcf"
+# Aligner binding: explicit minimap2 matches unset default, switching to bwamem2 refuses.
+run_expect 0 linked-explicit-minimap2 env REALIGN_ALIGNER=minimap2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has linked-explicit-minimap2 'Using verified calls from'
+n=$(calls)
+run_expect 1 linked-switch-bwamem2 env REALIGN_ALIGNER=bwamem2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has linked-switch-bwamem2 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused minimap2 calls after switching to bwamem2"
 echo changed >> "$CASE_WORK/store/reads.bai"
 run_expect 1 linked-changed env SAME_PERSON=true "$launch" "$id" male
 output_has linked-changed 'unverified alignment'
@@ -202,4 +233,59 @@ mv "$CASE_WORK/bam/"* "$sample/aligned/"
 header other vendor | gzip -nc > "$bam"
 run_expect 2 other-bam env SAME_PERSON=true "$launch" "$id" male
 output_has other-bam "sample name in the BAM is now 'other'; it was 'format'"
-echo "Recovered calls: links, optional failures, a restart and a change of format passed"
+# --- aligner binding reverse direction (bwamem2 -> unset / minimap2) ----------------------
+vendor bwaalign
+run_expect 0 bwaalign-init env REALIGN_ALIGNER=bwamem2 FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
+[ -s "$proof" ] || fail "no proof for bwamem2 recovery"
+run_expect 0 bwaalign-same env REALIGN_ALIGNER=bwamem2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has bwaalign-same 'Using verified calls from'
+n=$(calls)
+run_expect 1 bwaalign-to-unset env -u REALIGN_ALIGNER FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has bwaalign-to-unset 'unverified alignment'
+run_expect 1 bwaalign-to-minimap2 env REALIGN_ALIGNER=minimap2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has bwaalign-to-minimap2 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused bwamem2 calls after switching to minimap2"
+
+# --- format change with missing sample names or failed header extraction -----------------
+vendor nosmbam
+seed_sample "$GENOME_DIR" "$id"
+header_nosm vendor | gzip -nc > "$bam"
+run_expect 0 nosm-bam-init "$launch" "$id" male
+grep -q $'^bam\t.*\t-\taligned$' "$sample/nextflow/called_from.tsv" || fail "expected placeholder SM for nameless BAM"
+rm "$bam" "$bam.bai"
+header_nosm converted > "$cram"
+echo index > "$cram.crai"
+n=$(calls)
+run_expect 2 nosm-bam-to-cram env SAME_PERSON=true FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
+output_has nosm-bam-to-cram 'known, matching sample name'
+[ "$(calls)" = "$n" ] || fail "accepted nameless BAM->CRAM switch under SAME_PERSON=true"
+
+vendor nosmcram
+seed_sample "$GENOME_DIR" "$id"
+rm "$bam" "$bam.bai"
+header_nosm vendor > "$cram"
+echo index > "$cram.crai"
+run_expect 0 nosm-cram-init env FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
+grep -q $'^cram\t.*\t-\taligned$' "$sample/nextflow/called_from.tsv" || fail "expected placeholder SM for nameless CRAM"
+rm "$cram" "$cram.crai"
+header_nosm converted | gzip -nc > "$bam"
+echo index > "$bam.bai"
+n=$(calls)
+run_expect 2 nosm-cram-to-bam env SAME_PERSON=true "$launch" "$id" male
+output_has nosm-cram-to-bam 'known, matching sample name'
+[ "$(calls)" = "$n" ] || fail "accepted nameless CRAM->BAM switch under SAME_PERSON=true"
+
+# Failed CRAM header extraction must also be refused even if it emits partial output before failing.
+vendor failhdr
+seed_sample "$GENOME_DIR" "$id"
+header partial vendor | gzip -nc > "$bam"
+run_expect 0 failhdr-init "$launch" "$id" male
+rm "$bam" "$bam.bai"
+header partial converted > "$cram"
+echo index > "$cram.crai"
+n=$(calls)
+run_expect 2 failhdr-cram env SAME_PERSON=true FAKE_SAMTOOLS_H_FAIL=1 FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
+output_has failhdr-cram 'known, matching sample name'
+[ "$(calls)" = "$n" ] || fail "accepted failed CRAM header extraction under SAME_PERSON=true"
+
+echo "Recovered calls: links, optional failures, a restart, aligner binding and a change of format passed"
