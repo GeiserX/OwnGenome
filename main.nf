@@ -86,11 +86,21 @@ def publish_run(publisher, String action, sample, String id, stage = null) {
 // last run that wrote it. When this run's pedigree leaves one of them out and
 // also names somebody new, it is another family, or the same one with a person
 // exchanged, and this run would replace those results. A family that only lost
-// people, or only gained some, goes into its folder again.
+// people, or only gained some, goes into its folder again. A members.tsv with a
+// column twice does not say who is in it.
 // Returns the message to stop with, or null when the run can use the folder.
 def family_folder_error(folder, people) {
     def members = folder.resolve('members.tsv')
-    def before  = members.exists() ? members.readLines().drop(1).collect { l -> l.split('\t')[0].trim() }.findAll { s -> s } : []
+    def lines   = members.exists() ? members.readLines() : []
+    // The names of the columns as og-pedigree reads them
+    def cols    = lines ? lines[0].replaceFirst(/^#+/, '').split('\t', -1).collect { c -> c.trim().toLowerCase() } : []
+    def twice   = cols.find { c -> c && cols.count(c) > 1 }
+    if (twice) {
+        return "${members}: the column '${twice}' is in the header twice: keep one."
+    }
+    def at      = Math.max(cols.indexOf('sample'), 0)
+    def before  = lines.drop(1).collect { l -> l.split('\t', -1) }.findAll { v -> v.size() > at }
+        .collect { v -> v[at].trim() }.findAll { s -> s }
     def gone    = before.findAll { s -> !people.contains(s) }
     def added   = people.findAll { s -> !before.contains(s) }.sort()
     gone && added ? "${folder} holds the results of a family with ${gone.join(', ')}, not in --pedigree, which names " +

@@ -22,6 +22,7 @@ use pycompat::json::Value;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 /// A run name, as `validate_sample` in `scripts/lib/common.sh` takes it: a
@@ -93,38 +94,48 @@ pub fn child_of<'a>(families: impl IntoIterator<Item = &'a Value>, name: &str) -
         .any(|f| members_empty(f) || (truthy(get(f, "unreadable")) && !listed(f).is_empty()))
 }
 
+/// Whether the folder `name` under `root` holds a person's run; an error when
+/// this cannot be told now.
+pub(crate) fn is_run(root: &Path, name: &str) -> io::Result<bool> {
+    let d = root.join(name);
+    let there = |p: &Path| match fs::metadata(p) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+        Err(e) => Err(e),
+    };
+    if !valid_run(name) || !there(&d)?.is_some_and(|m| m.is_dir()) || !inside(&d, root) {
+        return Ok(false);
+    }
+    let mut untold = None;
+    for marker in [
+        SNAPSHOT,
+        "logs/run_status.tsv",
+        "nextflow",
+        "run_manifest.tsv",
+    ] {
+        match there(&d.join(marker)) {
+            Ok(Some(_)) => return Ok(true),
+            Ok(None) => {}
+            Err(e) => untold = Some(e),
+        }
+    }
+    untold.map_or(Ok(false), Err)
+}
+
 /// The runs under `root`, by name: the person runs' folders, then the runs
-/// known from `known` (their stored messages), then the family folders. The
+/// known from `known` (their stored messages), then the family folders, all
+/// from the one walk that found `families`. The
 /// folders that cannot be listed or entered are left out, and while `root`
 /// cannot be listed to its end, so is every name that was not seen in it.
 pub fn list(root: &Path, known: &[String], families: &Families) -> BTreeMap<String, Run> {
     let mut out = BTreeMap::new();
-    let mut names: Vec<String> = fs::read_dir(root)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    names.sort();
-    for n in names {
-        let d = root.join(&n);
-        if n.starts_with('.') || !valid_run(&n) || !inside(&d, root) || !d.is_dir() {
-            continue;
-        }
-        if [
-            og_summary::publication::SNAPSHOT,
-            "logs/run_status.tsv",
-            "nextflow",
-            "run_manifest.tsv",
-        ]
-        .iter()
-        .any(|x| d.join(x).exists())
-        {
+    for (n, d) in &families.folders {
+        if is_run(root, n).unwrap_or(false) {
             out.insert(
                 n.clone(),
                 Run {
-                    name: n,
-                    dir: Some(d),
+                    name: n.clone(),
+                    dir: Some(d.clone()),
                     kind: "sample".into(),
                     members: Vec::new(),
                     unreadable: false,

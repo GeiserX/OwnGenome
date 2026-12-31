@@ -48,7 +48,7 @@
 //! the family folder that links out of it is never read, and the page never
 //! shows where it points.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -1024,11 +1024,16 @@ fn check_outcome(verdict: &Verdict) -> Value {
 
 /// state.json's `plugins.family` on the family's page.
 pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
-    state_of(name, d, &Gate::around(d))
+    state_of(name, d, &Gate::around(d), &members_of(d))
 }
 
-fn state_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
-    let people = match members_of(d) {
+fn state_of(
+    name: &str,
+    d: &Path,
+    gate: &Gate,
+    people: &Result<People, String>,
+) -> Result<Value, Unreadable> {
+    let people = match people {
         Ok(p) => p,
         // The reader's own words hold the folder's path and can hold a name.
         Err(_) => {
@@ -1042,8 +1047,8 @@ fn state_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
         }
     };
     let verdict = Verdict::of(d)?;
-    let files = served(d, &people, &verdict, gate);
-    let opted_out = opted_out_members(d, &people);
+    let files = served(d, people, &verdict, gate);
+    let opted_out = opted_out_members(d, people);
     let url = format!("/family/{name}/");
     let link = |f: &str| {
         if files.iter().any(|x| x == f) {
@@ -1091,7 +1096,7 @@ fn state_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
         })
         .collect();
     let mut couples = Vec::new();
-    for (a, b, base) in couple_names(&people) {
+    for (a, b, base) in couple_names(people) {
         // the samples may be swapped, in this family or in another one of the two people: no screen is shown
         let held = held_couple(gate, &verdict, &a, &b);
         let table = if held.is_some() {
@@ -1146,7 +1151,7 @@ fn state_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
             ("unresolved", Value::Int(count("unresolved"))),
         ]));
     }
-    let plan = plan_rows(d, &people)?
+    let plan = plan_rows(d, people)?
         .0
         .iter()
         .map(|r| {
@@ -1167,7 +1172,7 @@ fn state_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
         ("kind", s("family")),
         ("name", s(name)),
         ("pedigree", Value::Str(format!("{url}pedigree.svg"))),
-        ("members", Value::Array(people_rows(&people))),
+        ("members", Value::Array(people_rows(people))),
         ("children", Value::Array(children)),
         ("relationships", Value::Array(rel)),
         ("check", check),
@@ -1273,11 +1278,23 @@ fn with_verdict_words(rows: &mut Value) {
 /// state, the layout, the full pair rows and couple rows, each child's
 /// stretches and the trio tables.
 pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
-    page_of(name, d, &Gate::around(d))
+    page_of(name, d, &Gate::around(d), &mut members_of)
 }
 
-fn page_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
-    let st = state_of(name, d, gate)?;
+/// How a page reads the people of a family's folder: [`members_of`].
+pub(crate) type Reader<'a> = dyn FnMut(&Path) -> Result<People, String> + 'a;
+
+/// [`family_page`] with the people as `read` gives them. They are read once
+/// for all of the page, and again at its end: a page whose people changed
+/// meanwhile is unreadable.
+pub(crate) fn page_of(
+    name: &str,
+    d: &Path,
+    gate: &Gate,
+    read: &mut Reader<'_>,
+) -> Result<Value, Unreadable> {
+    let first = read(d);
+    let st = state_of(name, d, gate, &first)?;
     let mut out = obj([
         ("state", st.clone()),
         ("layout", Value::Null),
@@ -1291,11 +1308,9 @@ fn page_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
         ("trio_files", Value::Object(IndexMap::new())),
         ("side_by_side", Value::Null),
     ]);
-    if get(&st, "error").ok().flatten().is_some() {
+    let Ok(people) = first else {
         return Ok(out);
-    }
-    // read again, as the state just did: a pedigree that stopped reading in between is unreadable
-    let people = members_of(d).map_err(Unreadable)?;
+    };
     let opted_out = opted_out_members(d, &people);
     let o = as_obj(&mut out);
     o.insert("layout".into(), layout_value(&people));
@@ -1349,6 +1364,9 @@ fn page_of(name: &str, d: &Path, gate: &Gate) -> Result<Value, Unreadable> {
     o.insert("state".into(), state);
     if let Some(r) = o.get_mut("relationships") {
         with_verdict_words(r);
+    }
+    if read(d).map_err(Unreadable)? != people {
+        return Err(Unreadable("the pedigree changed meanwhile".into()));
     }
     Ok(out)
 }
@@ -2228,13 +2246,12 @@ fn dirs(input: &Value, key: &str) -> Option<HashMap<String, Option<PathBuf>>> {
     )
 }
 
-/// family.json as the site serves it: [`family_page`], then the member runs
+/// family.json as the site serves it: the [`family_page`] `out`, then the member runs
 /// of `input` (`runs`, copied as they are), each child's compound-het line
 /// told by its run's step 23 candidates (`candidates`), and the members
 /// side by side from each sequenced member's summary.json (`summaries`).
 /// A run folder is read only inside `root`.
-pub fn site_page(name: &str, d: &Path, root: &Path, input: &Value) -> Result<Value, Unreadable> {
-    let mut out = family_page(name, d)?;
+pub fn site_page(mut out: Value, d: &Path, root: &Path, input: &Value) -> Value {
     let root = realpath(root);
     let o = as_obj(&mut out);
     if let Some(runs) = get(input, "runs").ok().flatten() {
@@ -2295,7 +2312,17 @@ pub fn site_page(name: &str, d: &Path, root: &Path, input: &Value) -> Result<Val
             },
         );
     }
-    Ok(out)
+    out
+}
+
+/// The members in the state of the [`family_page`] `page`, as [`Families`]
+/// lists them; none while its pedigree cannot be read.
+pub(crate) fn page_members(page: &Value) -> Vec<Value> {
+    let state = get(page, "state").ok().flatten();
+    match state.and_then(|st| get(st, "members").ok().flatten()) {
+        Some(Value::Array(members)) => members.clone(),
+        _ => Vec::new(),
+    }
 }
 
 /// Each family folder under `root` as /runs.json lists it, without those that
@@ -2313,9 +2340,12 @@ pub struct Families {
     /// counts for who is a child, and no page may name it. Its members are []
     /// unless its files can be read all the same.
     pub closed: Vec<Value>,
-    /// The folders that can be read, by name, when the results folder was not
-    /// listed to its end: nothing is known of any other name.
-    pub only: Option<BTreeSet<String>>,
+    /// Every folder that can be listed and entered, by name: the runs are
+    /// looked for in these, so that one walk says who is there.
+    pub folders: Vec<(String, PathBuf)>,
+    /// Whether the results folder was listed to its end. If not, nothing is
+    /// known of any name that is not in `folders`.
+    pub whole: bool,
 }
 
 impl Families {
@@ -2329,26 +2359,39 @@ impl Families {
     /// Whether `name` is that of a closed folder, or can be.
     pub fn hides(&self, name: &str) -> bool {
         let named = |f: &Value| matches!(get(f, "name"), Ok(Some(Value::Str(n))) if n == name);
-        self.closed.iter().any(named) || self.only.as_ref().is_some_and(|o| !o.contains(name))
+        self.closed.iter().any(named)
+            || (!self.whole && !self.folders.iter().any(|(n, _)| n == name))
+    }
+
+    /// The members of the family `name`, when a page may name it.
+    pub fn members(&self, name: &str) -> Option<&[Value]> {
+        let named = |f: &&Value| matches!(get(f, "name"), Ok(Some(Value::Str(n))) if n == name);
+        match get(self.open.iter().find(named)?, "members") {
+            Ok(Some(Value::Array(members))) => Some(members),
+            _ => None,
+        }
     }
 }
 
 /// Every family folder under `root`, from one walk.
 pub fn known_families(root: &Path) -> Families {
+    families_in(root, Folders::of(root))
+}
+
+fn families_in(root: &Path, folders: Folders) -> Families {
     let gate = Gate::read(root);
-    let folders = Folders::of(root);
     let whole = !folders.closed.iter().any(|d| d == root);
-    let only = (!whole).then(|| folders.open.iter().map(|(n, _)| n.clone()).collect());
     let closed = folders
         .closed
         .iter()
         .map(|d| {
-            let name = if d == root {
-                String::new()
+            // A family that was not seen can hold anyone, whatever a file of the results folder itself lists.
+            let (name, people) = if d == root {
+                (String::new(), Vec::new())
             } else {
-                folder_name(d)
+                let people = members_of(d).map(|p| people_rows(&p));
+                (folder_name(d), people.unwrap_or_default())
             };
-            let people = members_of(d).map(|p| people_rows(&p)).unwrap_or_default();
             obj([
                 ("name", Value::Str(name)),
                 ("members", Value::Array(people)),
@@ -2356,16 +2399,15 @@ pub fn known_families(root: &Path) -> Families {
             ])
         })
         .collect();
-    let open = families_of(folders.open, root)
+    let open = families_of(folders.open.clone(), root)
         .into_iter()
         .map(|(n, d)| {
-            let people = members_of(&d).map(|p| people_rows(&p)).unwrap_or_default();
-            let readable = !people.is_empty()
-                && fs::read_dir(&d).is_ok()
-                && page_of(&n, &d, &gate).is_ok_and(|p| {
-                    let st = get(&p, "state").ok().flatten().unwrap_or(&Value::Null);
-                    get(st, "error").ok().flatten().is_none()
-                });
+            let page = page_of(&n, &d, &gate, &mut members_of);
+            let people = match &page {
+                Ok(page) => page_members(page),
+                Err(_) => members_of(&d).map(|p| people_rows(&p)).unwrap_or_default(),
+            };
+            let readable = page.is_ok() && !people.is_empty() && fs::read_dir(&d).is_ok();
             obj([
                 ("name", s(&n)),
                 ("dir", Value::Str(d.to_string_lossy().into_owned())),
@@ -2375,7 +2417,12 @@ pub fn known_families(root: &Path) -> Families {
             ])
         })
         .collect();
-    Families { open, closed, only }
+    Families {
+        open,
+        closed,
+        folders: folders.open,
+        whole,
+    }
 }
 
 // --- the command line -------------------------------------------------------------------
@@ -2507,7 +2554,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 || d.parent().map(Path::to_path_buf).unwrap_or_default(),
                 PathBuf::from,
             );
-            site_page(&name, &d, &root, &input).map(|v| json_line(&v))
+            family_page(&name, &d).map(|page| json_line(&site_page(page, &d, &root, &input)))
         }
     };
     match answer {
@@ -2536,6 +2583,39 @@ mod tests {
     fn names() {
         assert!(valid_name("family_a") && valid_name("A.b-1"));
         assert!(!valid_name("") && !valid_name(".x") && !valid_name("-x") && !valid_name("a b"));
+    }
+
+    /// The walk over the results folder stops before the family of `kid`, and a
+    /// pedigree beside the folders lists somebody else: it says nothing of `kid`.
+    #[test]
+    fn a_walk_that_stops_early_keeps_everyone_closed() {
+        let root = std::env::temp_dir().join(format!("og-part-walk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("kid/nextflow")).unwrap();
+        fs::create_dir_all(root.join("fam")).unwrap();
+        let rows = "sample\tfather\nkid\tdad\ndad\t.\n";
+        fs::write(root.join("fam/pedigree.tsv"), rows).unwrap();
+        fs::write(root.join("pedigree.tsv"), "sample\tsex\nadult\tmale\n").unwrap();
+        assert!(members_of(&root).unwrap().contains_key("adult"));
+        let part = |closed| Folders {
+            open: vec![("kid".to_owned(), root.join("kid"))],
+            closed,
+        };
+        let known = ["fam".to_owned()];
+        let look = |f: &Families| {
+            let runs = crate::runs::list(&root, &known, f);
+            let runs: Vec<String> = runs.into_keys().collect();
+            (f.child("kid"), f.child("adult"), f.hides("fam"), runs)
+        };
+        let names = |n: &[&str]| n.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let stopped = families_in(&root, part(vec![root.clone()]));
+        assert_eq!(look(&stopped), (true, true, true, names(&["kid"])));
+        // Controls: a walk to the end with the family, and one without it.
+        let whole = known_families(&root);
+        assert_eq!(look(&whole), (true, false, false, names(&["fam", "kid"])));
+        let alone = families_in(&root, part(Vec::new()));
+        assert_eq!(look(&alone), (false, false, false, names(&["fam", "kid"])));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// All four people of `couple_A_B_C` are in the family that passed. The file

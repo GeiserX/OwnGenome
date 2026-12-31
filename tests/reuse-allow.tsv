@@ -4,6 +4,7 @@
 # kept copy, or the adoption gate of a step with receipts and the run record it reads. Any
 # other site that reuses an earlier output never belongs here.
 file	function	pattern	site	reason
+main.nf	family_folder_error	exists	def lines = members.exists() ? members.readLines() : []	stops a run whose family folder holds another family; it takes no result from the file
 modules/local/html_report/main.nf	report_layout	readlink-f	acmg_sf.tsv|carrier_genes.tsv|callability_genes.tsv|callability_exons.tsv|mito_confirmed.tsv|paralog_loci.tsv|paraphase_genes.tsv|steps.tsv|pgs_scores.tsv|par_grch38.bed|str_penetrance_ranges.tsv) mkdir -p assets && ln -s "\$(readlink -f "\$f")" assets/ ;;	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
 modules/local/html_report/main.nf	report_layout	readlink-f	indexcov) ln -s "\$(readlink -f "\$f")" "\$S/indexcov" ;;	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes
 modules/local/html_report/main.nf	report_layout	readlink-f	ln -s "\$(readlink -f "input/\$gvcf")" "\$S/vcf/${id}.g.vcf.gz"	follows a staged task input to link it into the report's layout folder; Nextflow stages a new input when its content changes

@@ -714,6 +714,16 @@ fn a_pedigree_with_a_column_twice_keeps_its_child_closed() {
             "members.tsv",
             "sample\tsequenced\tfather\tfather\nloner\tyes\tgf_a\t\ngf_a\tyes\t\t\n",
         ),
+        (
+            "members.tsv",
+            "sample\tsex\tFather\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+             loner\tmale\tgf_a\t\t\t\tyes\tyes\ngf_a\tmale\t\t\t\t\tyes\tyes\n",
+        ),
+        // One column in other letters is still the column.
+        (
+            "members.tsv",
+            "sample\tFather\tsequenced\nloner\tgf_a\tyes\ngf_a\t\tyes\n",
+        ),
     ] {
         write(&dir.join(name), text);
         assert_eq!(loner(), Some(Value::Bool(true)), "{name}");

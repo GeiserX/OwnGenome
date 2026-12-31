@@ -111,7 +111,7 @@ fn lines(path: &Path) -> Result<Vec<String>, String> {
 /// seen is skipped; a sex other than male or female is `unknown`. `NA` is no
 /// relative, unless a sample of the file has that name.
 pub(crate) fn read_members_tsv(path: &Path, text: &[String]) -> Result<People, String> {
-    let head = header(text.first().map_or("", String::as_str));
+    let head = crate::columns(text.first().map_or("", String::as_str));
     if !head.iter().any(|h| h == "sample") {
         return Err(format!(
             "{}: the first line must be a header with a 'sample' column",
@@ -209,7 +209,7 @@ pub fn load(path: &Path) -> Result<(People, PathBuf), String> {
 
 /// [`load`] of a file that is read already; `path` names it in an error.
 pub(crate) fn people_of(path: &Path, text: &[String]) -> Result<People, String> {
-    let head = header(text.first().map_or("", String::as_str));
+    let head = crate::columns(text.first().map_or("", String::as_str));
     if head.iter().any(|h| h == "sequenced") {
         read_members_tsv(path, text)
     } else {

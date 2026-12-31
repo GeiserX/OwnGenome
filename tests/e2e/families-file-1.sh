@@ -17,7 +17,8 @@
 #   - a family folder that holds the results of another family, or of this one
 #     with a person exchanged, stops the run, at launch or when that family
 #     wrote it during the setup or while the samples were called. A family
-#     that only lost people, or only gained some, runs into its folder again;
+#     that only lost people, or only gained some, runs into its folder again.
+#     A folder whose members.tsv has a column twice stops the run too;
 #   - red controls: without the check the exchange runs, and a check that stops
 #     for every missing person stops the smaller family too.
 # It also checks the joint-calling presets for WGS, exome, and supplied gVCFs.
@@ -147,7 +148,8 @@ stops() {  # stops NAME OUT PEOPLE: the run NAME stopped and named PEOPLE, and O
 }
 TAKEN="${CASE_TMP}/taken-out"; SWAP="${CASE_TMP}/swap-out"; LESS="${CASE_TMP}/less-out"
 MORE="${CASE_TMP}/more-out"; LATE="${CASE_TMP}/late-out"; SETUP="${CASE_TMP}/setup-out"
-rm -rf "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}" "${SETUP:?}"
+DOUBLE="${CASE_TMP}/double-out"
+rm -rf "${DOUBLE:?}" "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}" "${SETUP:?}"
 # Another family that shares one person
 members "${TAKEN}/family/members.tsv" child_a stub_bam
 cp "${TAKEN}/family/members.tsv" "${CASE_TMP}/before.tsv"
@@ -165,6 +167,25 @@ members "${SWAP}/family/members.tsv" child_1 stub_bam stub_fastq
 cp "${SWAP}/family/members.tsv" "${CASE_TMP}/before.tsv"
 stub_in "$REPO" exchanged "$CHILD2" "$SWAP"; RC=$?
 stops exchanged "$SWAP" 'child_1, not in --pedigree, which names child_2'
+# A members.tsv with a column twice does not say who is in it
+members "${DOUBLE}/family/members.tsv" stub_bam stub_fastq
+awk -F'\t' -v OFS='\t' '{ $1 = $1 OFS (NR == 1 ? "Sample" : NR == 2 ? "child_1" : $1) } 1' "${DOUBLE}/family/members.tsv" > "${CASE_TMP}/before.tsv"
+check_eq "column-double: the earlier members.tsv has two lists" "$(cut -f1,2 "${CASE_TMP}/before.tsv" | tr '\t\n' ', ')" \
+  'sample,Sample stub_bam,child_1 stub_fastq,stub_fastq '
+cp "${CASE_TMP}/before.tsv" "${DOUBLE}/family/members.tsv"
+echo child_1 > "${DOUBLE}/family/de_novo.tsv"
+stub_in "$REPO" column-double "$COUPLE" "$DOUBLE"; RC=$?
+check "column-double: the run stops (exit ${RC})" test "$RC" -ne 0
+check "column-double: it says why" \
+  grep -qF "${DOUBLE}/family/members.tsv: the column 'sample' is in the header twice: keep one." "${CASE_TMP}/column-double.log"
+check_eq "column-double: before any task" "$(tasks "${CASE_TMP}/column-double/work" .)" 0
+check "column-double: the earlier members.tsv is as it was" cmp "${CASE_TMP}/before.tsv" "${DOUBLE}/family/members.tsv"
+check_eq "column-double: the earlier de_novo.tsv too, with no previous/" \
+  "$(cat "${DOUBLE}/family/de_novo.tsv")$(find "${DOUBLE}/family" -name previous)" child_1
+# The people are in the column named sample, wherever it stands
+awk -F'\t' -v OFS='\t' '{ print $2, $1 }' "${CASE_TMP}/before.tsv" | sed '1s/.*/note\tSample/' > "${DOUBLE}/family/members.tsv"
+stub_in "$REPO" column-moved "$COUPLE" "$DOUBLE"
+check_eq "a sample column that is not the first: exit" "$?" 0
 # The same family with two people fewer, then with one more
 members "${LESS}/family/members.tsv" child_2 grandma old_partner stub_bam stub_fastq
 echo grandma > "${LESS}/family/de_novo.tsv"
@@ -216,8 +237,8 @@ members "${LESS}/family/members.tsv" child_2 grandma old_partner stub_bam stub_f
 stub_in "$RED" red "$CHILD2" "$LESS"; RC=$?
 check "red: a check for missing people alone stops the smaller family (exit ${RC})" test "$RC" -ne 0
 check "red: with this check's message" grep -q 'holds the results of a family with grandma, old_partner, not in --pedigree' "${CASE_TMP}/red.log"
-rm -rf "${CASE_TMP:?}"/{both,famb,plain,taken,taken-named,exchanged,removed,added,late,setup,red}
-rm -rf "${RED:?}" "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}" "${SETUP:?}"
+rm -rf "${CASE_TMP:?}"/{both,famb,plain,taken,taken-named,exchanged,column-double,column-moved,removed,added,late,setup,red}
+rm -rf "${RED:?}" "${DOUBLE:?}" "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}" "${SETUP:?}"
 
 # --- 5. family preset follows the assay when every member is called here -------------------
 BED="${CASE_TMP}/family-capture.bed"

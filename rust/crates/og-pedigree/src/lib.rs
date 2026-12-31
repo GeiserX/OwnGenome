@@ -729,7 +729,7 @@ pub fn cell<'a>(r: &'a IndexMap<String, String>, k: &str, path: &str) -> Result<
 /// The `members.tsv` that `og family prepare` writes.
 pub fn read_members(path: &str) -> Result<Members, Die> {
     let lines = text_lines(path)?;
-    let head = layout::header(lines.first().map_or("", String::as_str));
+    let head = columns(lines.first().map_or("", String::as_str));
     if let Some(why) = column_twice(path, &head) {
         return Err(Die::one(why));
     }

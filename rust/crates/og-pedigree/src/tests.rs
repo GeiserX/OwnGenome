@@ -155,14 +155,44 @@ fn a_new_family_name_is_refused_wherever_it_stands() {
         read_members(path).unwrap()["kid"].father.as_deref(),
         Some("dad")
     );
-    std::fs::write(path, format!("{table}\tfather\n{row}\t\n")).unwrap();
     let want = format!("{path}: the column 'father' is in the header twice: keep one");
-    assert_eq!(read_members(path).unwrap_err().lines, [want.as_str()]);
-    assert_eq!(layout::load(&file).unwrap_err(), want);
+    let mixed = table.replace("father", "Father\tfather");
+    for text in [
+        format!("{table}\tfather\n{row}\t\n"),
+        format!("{mixed}\nkid\tmale\tdad\t\t\t\tyes\tyes\ndad\tmale\t\t\t\t\tyes\tyes\n"),
+    ] {
+        std::fs::write(path, text).unwrap();
+        assert_eq!(read_members(path).unwrap_err().lines, [want.as_str()]);
+        assert_eq!(layout::load(&file).unwrap_err(), want);
+    }
+    // One column in other letters is still the column.
+    let other = table.replace("father", " Father");
+    std::fs::write(path, format!("{other}\n{row}\n")).unwrap();
+    let (people, _) = layout::load(&file).unwrap();
+    assert_eq!(people["kid"].father.as_deref(), Some("dad"));
     for name in ["_fa", "f.a", "0"] {
         assert!(ask(one, Some(name)).is_ok(), "{name}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An entry that cannot be read closes the results folder itself; the names
+/// before and after it are kept.
+#[test]
+fn an_entry_that_cannot_be_read_closes_the_folder() {
+    let root = std::path::Path::new("results");
+    for fails in [true, false] {
+        let mut entries: Vec<std::io::Result<std::ffi::OsString>> =
+            vec![Ok("kid".into()), Ok("a b".into()), Ok("adult".into())];
+        if fails {
+            entries.insert(1, Err(std::io::Error::other("cut")));
+        }
+        let mut closed = Vec::new();
+        let open = gate::named(root, entries.into_iter(), &mut closed);
+        let open: Vec<&str> = open.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(open, ["adult", "kid"], "{fails}");
+        assert_eq!(closed.iter().any(|d| d == root), fails);
+    }
 }
 
 #[test]
