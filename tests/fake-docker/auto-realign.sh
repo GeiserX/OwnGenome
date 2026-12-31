@@ -38,6 +38,7 @@ case "$1 ${2-}" in
   "setup take-name")
     shift 2
     if [ "$1" = --new ]; then shift; [ ! -e "$2" ]; fi
+    [ -z "${NO_RENAME-}" ] || [ "${2##*/}" != "$NO_RENAME" ] || exit 1
     mv -f "$1" "$2" ;;
   "setup flush") ;;
   "cache token")
@@ -97,7 +98,17 @@ case "$*" in
   "htsfile --copy"*)
     [[ $FAKE_DOCKER_VOLUMES != *'/genome'* && $FAKE_DOCKER_VOLUMES == *:/fetch* ]] || exit 33
     printf '%s' "${BASES-ACGT}" > "${FAKE_DOCKER_VOLUMES%%:/fetch*}/${4##*/}" ;;
-  "/opt/deepvariant/bin/run_deepvariant "*) echo "$*" > "$CASE_WORK/dv"; exit 23 ;;
+  "/opt/deepvariant/bin/run_deepvariant "*)
+    echo "$*" > "$CASE_WORK/dv"
+    [ -n "${CALL-}" ] || exit 23
+    for arg in "$@"; do
+      case $arg in --output_vcf=*|--output_gvcf=*)
+        file=$(host "${arg#*=}")
+        printf '##fileformat=VCFv4.2\n#CHROM\n' | gzip -nc > "$file"
+        printf '\037\213\010\004\0\0\0\0\0\377\006\0\102\103\002\0\033\0\003\0\0\0\0\0\0\0\0\0' >> "$file"
+        echo index > "$file.tbi" ;;
+      esac
+    done ;;
 esac
 HOOK
 chmod +x "$FAKE_DOCKER_RUN_HOOK"
@@ -157,6 +168,22 @@ grep -q 'barcode-tag.*ZL' "$FAKE_DOCKER_LOG"
 before=$(grep -c 'samtools.*collate' "$FAKE_DOCKER_LOG")
 reject 23 step
 [ "$before" = "$(grep -c 'samtools.*collate' "$FAKE_DOCKER_LOG")" ]
+# A rename that fails takes back what this run published, so the next run is not stopped by it.
+for file in .og-written.sha256 s1.g.vcf.gz.tbi s1.vcf.gz s1.vcf.gz.tbi; do
+  CALL=1 NO_RENAME=$file reject 1 step
+  left=$(ls -A "$sample/vcf")
+  [ -z "$left" ] || die "the rename of $file failed and left: $left"
+done
+# A file that came in between is not ours. It stays, and it stops the next run.
+sed "s|^    mv -f |    [ \"\${2##*/}\" != s1.vcf.gz ] \|\| echo lab > \"\$2.tbi\"\n&|" "$OG" > "$OG.lab"
+chmod +x "$OG.lab"
+CALL=1 OG="$OG.lab" reject 1 step
+[ "$(ls -A "$sample/vcf")" = s1.vcf.gz.tbi ] && [ "$(cat "$sample/vcf/s1.vcf.gz.tbi")" = lab ] || die "removed the file of somebody else"
+rm "$sample/vcf/s1.vcf.gz.tbi"
+CALL=1 reject 0 step
+[ -s "$sample/vcf/s1.vcf.gz" ] && [ -s "$sample/vcf/.og-written.sha256" ] || die "no calls after the failed renames"
+rm -r "$sample/vcf"
+echo "ok: a failed publication is taken back and the retry passes"
 for index in "$sample"/aligned/realigned/*/*/*.bam.bai; do
   [ ! "$index" -ot "${index%.bai}" ] || die "published BAI is older than its BAM"
   printf bad > "$index"

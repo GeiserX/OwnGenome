@@ -75,6 +75,7 @@ input	CPSR_SECONDARY_FINDINGS	-	-	the sample's saved preference for seeing secon
 input	INPUT	-	-	the sample input to start from
 input	ALIGN_DIR	-	-	the BAM of another aligner (script 02a writes aligned_bwamem2/)
 excluded	REALIGN_TRIM	-	-	trims recovered read pairs only when requested
+excluded	REALIGN_ALIGNER	-	-	selects another aligner for recovered reads; minimap2 is the default
 excluded	CRAM_REFGET	-	-	fetches missing CRAM reference sequences only with explicit permission
 input	CRAM_REF	-	-	the original FASTA for decoding a CRAM comes from the user
 input	REF_FASTA	-	-	another GRCh38 build

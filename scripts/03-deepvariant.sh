@@ -264,7 +264,15 @@ if $recovered; then
   PART="$call_stage/$SAMPLE.part"
   TMP_DIR="$call_stage/deepvariant_tmp"
 fi
+publishing=false
+parts=(g.vcf.gz g.vcf.gz.tbi g.vcf.gz.pair.tsv vcf.gz vcf.gz.tbi)
 cleanup() {
+  # A rename that failed half way would leave a receipt and a part of the calls, and the next run refuses those.
+  # What this run renamed is no longer in its private folder; every other file is not its own and stays.
+  if $publishing; then
+    for ext in "${parts[@]}"; do [ -e "$PART.$ext" ] || rm -f "$OUTPUT_DIR/$SAMPLE.$ext"; done
+    [ -e "$call_stage/.og-written.sha256" ] || rm -f "$OUTPUT_DIR/.og-written.sha256"
+  fi
   if $recovered; then rm -rf "$call_stage"; else rm -rf "$TMP_DIR" "${PART}".*; fi
   if [ -n "$CONTAINER_LOCK" ]; then realign_cleanup; fi
 }
@@ -319,14 +327,15 @@ bash "${PGP_ROOT}/scripts/lib/input-validation.sh" record-pair DeepVariant \
 # index as a finished call, so the VCF pair is the last thing to appear.
 if $recovered; then
   realign_calls_empty
-  parts=(g.vcf.gz g.vcf.gz.tbi g.vcf.gz.pair.tsv vcf.gz vcf.gz.tbi)
   for ext in "${parts[@]}"; do
     _record "$PART.$ext" "$call_stage/$SAMPLE.$ext"
   done
+  publishing=true
   take_name --new "$call_stage/.og-written.sha256" "$OUTPUT_DIR/.og-written.sha256"
   for ext in "${parts[@]}"; do
     take_name --new "$PART.$ext" "$OUTPUT_DIR/$SAMPLE.$ext"
   done
+  publishing=false
   OUT_C=$(cpath "$OUTPUT_DIR")
 else
   rm -f "${VCF}.tbi" "${GVCF}.tbi" "${GVCF}.pair.tsv"

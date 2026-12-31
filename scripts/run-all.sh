@@ -104,7 +104,7 @@ fi
 # SAME_PERSON is left out on purpose: it is an answer about the files of one run.
 # 'meta switches' names them all, so a replay drops one set now that the run did not have. The replay reads this
 # shape back word by word and starts run-all.sh with those arguments, never through a shell; it refuses any other.
-SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR CRAM_REF CRAM_REFGET REALIGN_TRIM TOOLS KIR HLA_QC DV_GPU PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
+SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR CRAM_REF CRAM_REFGET REALIGN_TRIM REALIGN_ALIGNER TOOLS KIR HLA_QC DV_GPU PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
   MANTA_CALL_REGIONS PARASCOPY_POPULATION PARAPHASE_REGIONS ANCESTRY_PANEL ANCESTRY_FINE_DIR ARCHAIC_DIR ARCHAIC_POP
   PGSC_CALC_DIR ANCIENT_PANEL_DIR VIRAL_REF MEGANE_KMERS MOCHA_DATA GRIDSS TIDDIT IMPUTATION SOMATIC EXTRA_CALLERS BENCHMARK
   FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE OWNGENOME_STALL_GRACE_SECONDS)
@@ -373,9 +373,13 @@ if [ -n "$fresh" ]; then
 fi
 [ -z "$fresh" ] || echo "Restarting $SAMPLE without -resume because the previous run left incomplete outputs."
 B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
+# og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the input is chosen and the family plan, which runs og.
+[ ! -f "${PGP_ROOT}/rust/og.sh" ] || OG_MSG=$(bash "${PGP_ROOT}/rust/og.sh" check 2>&1) || { echo "$OG_MSG" >&2; exit 2; }
 input_mode=${INPUT:-auto}
 RUN_INPUT=""  # vcf or reads once the samplesheet row is known: run_manifest.tsv's run input row
 SHEET="${S}/nextflow/samplesheet.csv"
+# Only a successful recovery can issue this receipt.
+CALL_PROOF=$S/nextflow/realigned-calls.tsv
 CRAM=${B%.bam}.cram
 BI=$B.bai CRAI=$CRAM.crai VI=$V.tbi
 row="" input_files=() original_gvcf="" original_gvcf_index="" fc="" fci=""
@@ -417,6 +421,15 @@ case "$input_mode" in
     elif [ "$companion" != , ]; then first=",,,,$companion"; fi
     if [ -f "$SHEET" ] && { [ -n "$recovery" ] || [ -z "$ended" ] || [ -z "$first" ]; }; then
       IFS=, read -r fastq1 fastq2 bam bam_index vcf vcf_index fc fci original_gvcf original_gvcf_index <<< "$(saved_row)"
+      # Verified reuse writes the recovered BAM into the sheet. Go back to the original alignment: call_binding below
+      # checks it, the recovered pair and the calls against the proof, and names the recovered BAM again.
+      IFS=, read -r _ _ first_bam first_index _ <<< "$first"
+      if [[ -n $first_bam$first_cram && $bam == "$S/aligned/realigned/"* && -f $CALL_PROOF && ! -L $CALL_PROOF ]] &&
+         IFS=$'\t' read -r saved_key saved_gen saved_binding < "$CALL_PROOF" &&
+         [[ $bam == "$S/aligned/realigned/$saved_key/$saved_gen/${SAMPLE}_sorted.bam" && $bam_index == "$bam.bai" &&
+            $vcf == "$V" && $vcf_index == "$VI" ]]; then
+        bam=$first_bam bam_index=$first_index fc=$first_cram fci=$first_crai
+      fi
       row="$fastq1,$fastq2,$bam,$bam_index,$vcf,$vcf_index"
       for f in "$fastq1" "$fastq2" "$bam" "$bam_index" "$vcf" "$vcf_index" "$fc" "$fci" "$original_gvcf" "$original_gvcf_index"; do
         if [ -n "$f" ] && [ ! -f "$f" ]; then
@@ -558,18 +571,17 @@ whole_record() {
     done { bad = 1 }
     $0 == "end" { done = 1; next }
     $0 == "unchecked" { next }
-    { n = $1 == "bam" ? 7 : 5; if (NF != n || $2 == "" || $3 !~ /^[0-9]+$/ || length($4) != 64 || length($5) != 64 || $NF == "") bad = 1; seen[$1]++ }
+    { n = $1 == "bam" || $1 == "cram" ? 7 : 5; if (NF != n || $2 == "" || $3 !~ /^[0-9]+$/ || length($4) != 64 || length($5) != 64 || $NF == "") bad = 1; seen[$1]++ }
     END { exit !(done && !bad && seen["vcf"] == 1) }' "$1"
 }
 CALLED_FROM=$S/nextflow/called_from.tsv
-# The partial stamps in called_from.tsv cannot establish ancestry.
-# Only a successful recovery can issue this receipt.
-CALL_PROOF=$S/nextflow/realigned-calls.tsv
+# The partial stamps in called_from.tsv cannot establish ancestry; CALL_PROOF does.
 effective_dir=""
 proof_args=("$@")
 call_binding() (
   set -o pipefail
   local key=$1 gen=$2 pair=$S/aligned/realigned/$1/$2/${SAMPLE}_sorted.bam file digest decode
+  local links=true
   local gv=${V%.vcf.gz}.g.vcf.gz
   [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
   plain_path "$S" "aligned/realigned/$key/$gen" || exit 1
@@ -580,12 +592,14 @@ call_binding() (
   {
     printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$alignment" "$RUN_MODEL" "$REGIONS" "$RUN_CAPTURE" \
       "${DV_GPU:-}" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
-    for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" \
+    # An input can be a link: the digest is of the file behind it. What the run made cannot.
+    for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" -- \
         "$PGP_ROOT/versions.env" "$PGP_ROOT/modules/local/realign/main.nf" "$PGP_ROOT/scripts/lib/realign.sh" \
         "$PGP_ROOT/scripts/lib/input-validation.sh" "$PGP_ROOT/modules/local/deepvariant/main.nf" \
         "$pair" "$pair.bai" "$V" "$V.tbi" "$gv" "$gv.tbi" "$gv.pair.tsv"; do
       [ -n "$file" ] || continue
-      [[ -s $file && -f $file && ! -L $file ]] || exit 1
+      if [ "$file" = -- ]; then links=false; continue; fi
+      [[ -s $file && -f $file ]] && { "$links" || [ ! -L "$file" ]; } || exit 1
       digest=$(_digest sha256 "$file") || exit 1
       [[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 1
       printf '%s\0%s\0' "$file" "$digest"
@@ -636,8 +650,25 @@ if [ "$decision" = recover ]; then
     exit 1
   fi
 fi
-# og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the family plan, which runs og.
-[ ! -f "${PGP_ROOT}/rust/og.sh" ] || OG_MSG=$(bash "${PGP_ROOT}/rust/og.sh" check 2>&1) || { echo "$OG_MSG" >&2; exit 2; }
+# publish_mode OPTION...: how Nextflow publishes the results. The last --publish_dir_mode counts.
+publish_mode() {
+  local a mode=copy prev=""
+  for a in "$@"; do
+    case "$a" in --publish_dir_mode=*) mode=${a#*=} ;; esac
+    [ "$prev" != --publish_dir_mode ] || mode=$a
+    prev=$a
+  done
+  printf '%s' "$mode"
+}
+# The proof ties a recovered alignment to call files, and a symbolic link into work/ is none. Say so before the hours of work.
+if [[ $decision != match && -n $alignment && -z $fv && $G -ef $NF_OUTDIR ]]; then
+  mode=$(publish_mode ${NFO[@]+"${NFO[@]}"})
+  case "$mode" in symlink|rellink)
+    echo "ERROR: --publish_dir_mode ${mode} publishes the calls as links into work/, and calls from a recovered alignment must be files. Use copy (the default) or link." >&2
+    [ "$decision" = recover ] || echo "  This run has not checked whether the alignment matches the reference. With that check (no SKIP_VALIDATION, and the .fai beside the reference), a matching alignment can use ${mode}." >&2
+    exit 2 ;;
+  esac
+fi
 # The sample's family (FAMILIES): the file is checked and the sex must be the one it gives, before anything runs.
 FAM=""
 famplan() {  # famplan [run_in options] -- [plan options]: og family plan on the FAMILIES file
@@ -751,7 +782,7 @@ for s in whole_genome_SNVs.tsv.gz:cadd_snv gnomad.genomes.r4.0.indel.tsv.gz:cadd
   [ ! -e "${f}.tbi" ] || SCORES+=("--${s#*:}" "$f" "--${s#*:}_index" "${f}.tbi")
 done
 # called_from.tsv: the files the calls in vcf/ belong to, one row each: kind, name, size, sha256 of the first and of the
-# last MiB, and for the BAM the sample name in its header and its folder. No time, since a copy or a chmod changes it.
+# last MiB, and for the BAM or the CRAM the sample name in its header and its folder. No time, since a copy or a chmod changes it.
 # The last line is "end". Without it, without the VCF or with a row cut short, the file counts as no record.
 # A line "unchecked" stays when the VCF alone was replaced after a recorded run, until the calls are made again.
 # called_from KIND...: the rows of the files that are there now. A run from FASTQ makes its BAM in aligned/.
@@ -763,7 +794,7 @@ called_from() {
     [ -f "$f" ] || continue
     st=$(input_stamp "$f") || return 1
     printf '%s\t%s' "$kind" "$(cut -f1,2,4,5 <<< "$st")"
-    [ "$kind" != bam ] || printf '\t%s\t%s' "$(bam_sample "$f")" "$dir"
+    [[ $kind != bam && $kind != cram ]] || printf '\t%s\t%s' "$(bam_sample "$f")" "$dir"
     echo
   done
 }
@@ -777,24 +808,27 @@ save_called_from() { printf '%s\n%send\n' "$1" "$UNCHECKED" > "${CALLED_FROM}.pa
 # the VCF is not: the calls would not belong to the BAM or the reads. A folder of an earlier version has
 # no record; there, a BAM or reads that came after the last run ended, beside a VCF that did not, stop it too.
 check_called_from() {
-  local now=$1 kind old new end t vt changed="" name=""
+  local now=$1 kind old new end t vt changed="" name="" format
   if whole_record "$CALLED_FROM"; then
     if [ "$(awk '$1 == "vcf"' "$CALLED_FROM")" != "$(awk '$1 == "vcf"' <<< "$now")" ]; then
       unchecked "the VCF is another file than after the last run. "
       return 0
     fi
     ! grep -qx unchecked "$CALLED_FROM" || unchecked ""
-    for kind in bam cram r1 r2; do
-      old=$(awk -F'\t' -v k="$kind" '$1 == k' "$CALLED_FROM") new=$(awk -F'\t' -v k="$kind" '$1 == k' <<< "$now")
+    # The calls are of one alignment, so a CRAM is compared with the BAM recorded before it, and the reverse.
+    for kind in 'bam|cram' r1 r2; do
+      old=$(awk -F'\t' -v k="^($kind)\$" '$1 ~ k' "$CALLED_FROM") new=$(awk -F'\t' -v k="^($kind)\$" '$1 ~ k' <<< "$now")
       if [ -z "$old" ] || [ -z "$new" ] || [ "$(cut -f1-6 <<< "$old")" = "$(cut -f1-6 <<< "$new")" ]; then continue; fi
       # Another ALIGN_DIR is another alignment, so other bytes are expected there; another sample name, or none, is not.
-      if [ "$(cut -f7 <<< "$old")" != "$(cut -f7 <<< "$new")" ] && [ "$(cut -f6 <<< "$new")" != - ] \
+      # Another format in place of the first is not taken on its name alone: SAME_PERSON says that it was converted.
+      format=${new%%$'\t'*}
+      if [ "${old%%$'\t'*}" = "$format" ] && [ "$(cut -f7 <<< "$old")" != "$(cut -f7 <<< "$new")" ] && [ "$(cut -f6 <<< "$new")" != - ] \
         && [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ]; then
-        echo "NOTE: this run reads the BAM ${B}. The calls were made with the one in $(cut -f7 <<< "$old")/, another file with the same sample name '$(cut -f6 <<< "$new")'."
+        echo "NOTE: this run reads the ${format^^} ${alignment}. The calls were made with the one in $(cut -f7 <<< "$old")/, another file with the same sample name '$(cut -f6 <<< "$new")'."
         continue
       fi
       changed+=" $(cut -f2 <<< "$new")"
-      [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ] || name="The sample name in the BAM is now '$(cut -f6 <<< "$new")'; it was '$(cut -f6 <<< "$old")'."
+      [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ] || name="The sample name in the ${format^^} is now '$(cut -f6 <<< "$new")'; it was '$(cut -f6 <<< "$old")'."
     done
   else
     [ ! -e "$CALLED_FROM" ] || echo "NOTE: ${CALLED_FROM} is not complete, so it does not count."
@@ -807,7 +841,7 @@ check_called_from() {
     for t in "$alignment" "${F}1.fastq.gz" "${F}2.fastq.gz"; do
       [ ! -f "$t" ] || [ ! "$(changed_utc "$t")" \> "$end" ] || changed+=" ${t##*/}"
     done
-    [ -z "$changed" ] || echo "NOTE: the sample name in ${B##*/} is '$(bam_sample "$B")'."
+    [ -z "$changed" ] || echo "NOTE: the sample name in ${alignment##*/} is '$(bam_sample "$alignment")'."
   fi
   [ -n "$changed" ] || return 0
   if on SAME_PERSON && [ -z "$name" ]; then
@@ -1259,7 +1293,6 @@ bam_can_link() (
   other=$(find "$w" -type f "(" -name '*.bam' -o -name '*.cram' ")" ! -user "$(id -u)" -print -quit 2>/dev/null) && [ -z "$other" ] || exit 1
   p=$(mktemp -d "${w}/.pgp-link-probe.XXXXXX") || exit 1
   trap 'rm -rf "$p"' EXIT
-  # shellcheck disable=SC2030 # probe subshell checks docker directly
   CONTAINER_ENGINE=docker
   run_in "$OG_IMAGE" sh -c ": > '/genome/${SAMPLE}/nextflow/work/${p##*/}/bam'" >/dev/null 2>&1 || exit 1
   ln "${p}/bam" "${to}/.pgp-link-probe.$$" 2>/dev/null || exit 1
@@ -1406,18 +1439,13 @@ rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 nflog_id() { stat -c '%i %s %Y' "$1" 2>/dev/null || stat -f '%i %z %m' "$1" 2>/dev/null || true; }
 # A copied result has its work file's mode. New tasks set it (nextflow.config); a cached task of an earlier version does not. Links are skipped: the file behind one can be yours.
 # Only this user's files in the folders of tasks are changed (two hex characters, then 30, with Nextflow's script inside): -w can be a folder with other files in it.
-# As in Nextflow, the last --publish_dir_mode counts. A task's file that an earlier run published by link is one file with
+# A task's file that an earlier run published by link is one file with
 # the result, and Nextflow does not publish it again over itself: a step run by hand that writes over the result would
 # change work/ too. So the task's file is replaced by a private copy, whatever its rights, with the same time: -resume still
 # knows it and the other link keeps its rights. An aligned BAM or CRAM in the results gets no copy (Nextflow does not
 # publish it again while size and time are the same) and is never changed, because it can be your own file: a warning says
 # how to close it when others can read it.
-mode=copy prev=""
-for a in ${NF[@]+"${NF[@]}"} ${NFO[@]+"${NFO[@]}"}; do
-  case "$a" in --publish_dir_mode=*) mode=${a#*=} ;; esac
-  [ "$prev" != --publish_dir_mode ] || mode=$a
-  prev=$a
-done
+mode=$(publish_mode ${NF[@]+"${NF[@]}"} ${NFO[@]+"${NFO[@]}"})
 inode() { stat -c '%d:%i' "$1" 2>/dev/null || stat -f '%d:%i' "$1" 2>/dev/null || true; }
 if [[ "$mode" != *link ]]; then
   declare -A linked=() whole=()   # this user's results with a second name, by inode
@@ -1500,9 +1528,8 @@ copy_pair() (
   if [[ ! $free =~ ^[0-9]+$ ]] || (( free * 1024 < bytes * 6 / 5 )); then
     echo "ERROR: private alignment needs $((bytes * 6 / 5)) bytes, ${free:-0} KiB available." >&2; exit 1
   fi
-  # shellcheck disable=SC2031,SC2016 # bam_can_link changes CONTAINER_ENGINE only in its subshell; inner bash expands $1
-  "$CONTAINER_ENGINE" run --rm --network none --user "$(id -u):$(id -g)" \
-    -v "$path:/source/input.bam:ro" -v "$path.bai:/source/input.bam.bai:ro" -v "$dir:/private" \
+  # shellcheck disable=SC2016 # inner bash expands $1
+  run_in -v "$path:/source/input.bam:ro" -v "$path.bai:/source/input.bam.bai:ro" -v "$dir:/private" \
     "$SAMTOOLS_IMAGE" bash -euc 'set -C; cat /source/input.bam > "$1"; cat /source/input.bam.bai > "$1.bai"' \
     copy "/private/${SAMPLE}_sorted.bam" || exit 1
 )
@@ -1701,9 +1728,10 @@ if [ "$rc" -eq 0 ] && "$route_ok" && [ -n "$NOBAM" ] && [ -f "$V" ] && [ "$G" -e
       || echo "NOTE: a BAM, VCF or FASTQ file of ${SAMPLE} changed while the run went on. The calls count as made from the file that was there at the start."
   else rm -f "$CALLED_FROM"; fi
 fi
-if [[ $rc == 0 && $failed == 0 && -z $fv && $G -ef $NF_OUTDIR ]]; then
+# The proof needs the alignment and the calls whole, and no more: a failed optional step stays a failure of its own.
+if [[ $rc == 0 && $route_ok == true && -z $fv && $G -ef $NF_OUTDIR ]]; then
   if [[ $alignment_route == hit || $alignment_route == miss ]]; then
-    if [[ -z ${MADE[DEEPVARIANT]:-} ]] || ! current=$(called_from "${RUN_READS[@]}") || [ "$current" != "$CALLED_NOW" ] ||
+    if ! made 02 || ! made 03 || [[ -n ${OPEN[alignment]:-}${BAD[alignment]:-}${OPEN[deepvariant]:-}${BAD[deepvariant]:-} ]] || ! current=$(called_from "${RUN_READS[@]}") || [ "$current" != "$CALLED_NOW" ] ||
        ! binding=$(call_binding "$route_key" "$generation"); then
       echo 'ERROR: cannot bind the recovered alignment to its completed calls.' >&2
       failed=1 OPTIN=()
