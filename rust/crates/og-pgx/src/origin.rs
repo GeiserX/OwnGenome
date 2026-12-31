@@ -224,6 +224,13 @@ pub fn format_cpic_proof(
     )
 }
 
+/// Whether a `{sample}_cpic.proof` says that step 27 made no comparison with
+/// pypgx. [`verify_cpic_proof`] checks the rest of the file.
+pub fn proof_has_no_comparison(proof_bytes: &[u8]) -> bool {
+    std::str::from_utf8(proof_bytes)
+        .is_ok_and(|text| text.lines().any(|line| line == "comparison\t0\tnone"))
+}
+
 /// Verifies `{sample}_cpic.proof` against the exact bytes of `report.json`,
 /// `phenotypes.tsv`, `cpic_recommendations.txt`, and optional comparison TSV.
 /// Rejects missing, malformed, wrong-version, duplicate, extra, or mismatched rows.

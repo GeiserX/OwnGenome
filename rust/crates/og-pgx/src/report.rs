@@ -975,21 +975,112 @@ fn value_has_known_gene_child(
         .any(|ck| !is_gene_entry_key(ck) && known_genes.contains(&canonical_gene(ck)))
 }
 
+/// The depth to which a report's objects and lists are searched for gene
+/// entries. What lies deeper is not read, and [`parse_genes`] then gives no
+/// call of the report ([`Parsed::TooDeep`]).
+const WALK_DEPTH: usize = 4;
+
+/// The lists of a gene entry whose items name their gene too: its diplotypes
+/// and its variants. The items are no gene entries.
+fn is_gene_payload_list(key: &str) -> bool {
+    matches!(
+        key,
+        "sourceDiplotypes"
+            | "recommendationDiplotypes"
+            | "matcherComponentHaplotypes"
+            | "variants"
+            | "variantsOfInterest"
+    )
+}
+
+/// True when gene entries lie below `value`, directly or inside further
+/// objects and lists (`genes.CPIC.wrapper.TPMT`). A gene entry holds none, so
+/// its place in the report is then not one that PharmCAT writes. True also when
+/// `value` goes deeper than the search does: nothing is known of what is there.
+fn holds_gene_entries(value: &Value, known_genes: &std::collections::BTreeSet<String>) -> bool {
+    holds_entries_below(value, known_genes, 0)
+}
+
+fn holds_entries_below(
+    value: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+    depth: usize,
+) -> bool {
+    let Value::Object(map) = value else {
+        return false;
+    };
+    if depth > WALK_DEPTH {
+        return !map.is_empty();
+    }
+    value_has_known_gene_child(value, known_genes)
+        || map
+            .iter()
+            .any(|(key, child)| child_holds_entries(key, child, known_genes, depth))
+}
+
+/// Whether the member `key` of an object is a gene entry, or holds one where
+/// PharmCAT writes none.
+fn child_holds_entries(
+    key: &str,
+    child: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+    depth: usize,
+) -> bool {
+    match child {
+        Value::Object(_) => {
+            is_gene_entry_obj(child) || holds_entries_below(child, known_genes, depth + 1)
+        }
+        Value::Array(_) if is_gene_payload_list(key) => false,
+        Value::Array(items) => items
+            .iter()
+            .any(|item| item_holds_entries(key, item, known_genes, depth)),
+        _ => false,
+    }
+}
+
+/// [`child_holds_entries`] for one item of the list `key`.
+fn item_holds_entries(
+    key: &str,
+    item: &Value,
+    known_genes: &std::collections::BTreeSet<String>,
+    depth: usize,
+) -> bool {
+    match item {
+        // A message of PharmCAT names a gene in the rule that it matches.
+        Value::Object(message) if key == "messages" => {
+            is_gene_entry_obj(item)
+                || message.iter().any(|(name, child)| {
+                    name != "matches"
+                        && (!is_gene_entry_key(name) && known_genes.contains(&canonical_gene(name))
+                            || child_holds_entries(name, child, known_genes, depth + 1))
+                })
+        }
+        Value::Object(_) => {
+            is_gene_entry_obj(item) || holds_entries_below(item, known_genes, depth + 1)
+        }
+        Value::Array(items) => {
+            depth >= WALK_DEPTH
+                || items
+                    .iter()
+                    .any(|item| item_holds_entries(key, item, known_genes, depth + 1))
+        }
+        _ => false,
+    }
+}
+
 fn classify_genes_child(
     key: &str,
     value: &Value,
     known_genes: &std::collections::BTreeSet<String>,
 ) -> Option<GenesChildLayout> {
-    let Value::Object(inner) = value else {
+    if !matches!(value, Value::Object(_)) {
         return None;
-    };
+    }
     let looks_gene = is_gene_entry_obj(value);
     if !looks_gene {
         return Some(GenesChildLayout::SourceContainer);
     }
-    let has_nested_gene = inner.values().any(is_gene_entry_obj);
-    let has_known_child = value_has_known_gene_child(value, known_genes);
-    if has_nested_gene || has_known_child || is_source_container_key(key) {
+    if holds_gene_entries(value, known_genes) || is_source_container_key(key) {
         Some(GenesChildLayout::AmbiguousContainer)
     } else {
         Some(GenesChildLayout::GeneEntry)
@@ -1017,17 +1108,22 @@ fn visit_list_item(
     visit: &mut impl FnMut(&str, &Value),
     depth: usize,
 ) {
-    if depth > 4 {
+    if depth > WALK_DEPTH {
+        return;
+    }
+    if let Value::Array(items) = entry {
+        for item in items {
+            visit_list_item(item, known_genes, visit, depth + 1);
+        }
         return;
     }
     let Value::Object(map) = entry else {
         return;
     };
     let own = distinct_own_gene_names(entry);
-    let has_nested_gene = map.values().any(is_gene_entry_obj);
-    let has_known_child = value_has_known_gene_child(entry, known_genes);
+    let holds_entries = holds_gene_entries(entry, known_genes);
     match own.as_slice() {
-        [single] if !has_nested_gene && !has_known_child => {
+        [single] if !holds_entries => {
             visit(single, entry);
         }
         [single] => {
@@ -1045,7 +1141,7 @@ fn visit_list_item(
             // that lacks a nonblank `geneSymbol`/`gene`. Keep inspecting any
             // nested wrapper children so wrapped holds/conflicts still surface.
             let has_non_meta = map.keys().any(|ck| !is_gene_entry_key(ck));
-            if has_nested_gene || has_known_child || has_non_meta {
+            if holds_entries || has_non_meta {
                 visit_nested_children(entry, true, known_genes, visit, depth + 1);
             }
         }
@@ -1059,7 +1155,7 @@ fn visit_nested_children(
     visit: &mut impl FnMut(&str, &Value),
     depth: usize,
 ) {
-    if depth > 4 {
+    if depth > WALK_DEPTH {
         return;
     }
     let Value::Object(map) = obj else {
@@ -1068,20 +1164,20 @@ fn visit_nested_children(
     for (gene, gv) in map {
         let gkey = canonical_gene(gene);
         let is_known_slot = !is_gene_entry_key(gene) && known_genes.contains(&gkey);
-        let is_slot =
-            is_gene_entry_obj(gv) || (treat_as_source && !is_gene_entry_key(gene)) || is_known_slot;
+        let holds_entries = holds_gene_entries(gv, known_genes);
+        let is_slot = child_holds_entries(gene, gv, known_genes, 0)
+            || (treat_as_source && !is_gene_entry_key(gene))
+            || is_known_slot;
         if !is_slot {
             continue;
         }
         match gv {
-            Value::Object(child_map) => {
+            Value::Object(_) => {
                 entry_of(&gkey, gv, visit);
-                if child_map.values().any(is_gene_entry_obj)
-                    || value_has_known_gene_child(gv, known_genes)
-                {
+                if holds_entries {
                     visit_nested_children(
                         gv,
-                        is_source_container_key(&gkey),
+                        is_source_container_key(&gkey) || !is_gene_entry_obj(gv),
                         known_genes,
                         visit,
                         depth + 1,
@@ -1128,6 +1224,15 @@ fn visit_gene_objects(
                             }
                         } else {
                             entry_of(&gkey, gv, &mut visit);
+                            if holds_gene_entries(gv, known_genes) {
+                                visit_nested_children(
+                                    gv,
+                                    !is_gene_entry_obj(gv),
+                                    known_genes,
+                                    &mut visit,
+                                    1,
+                                );
+                            }
                         }
                     }
                 }
@@ -1263,6 +1368,8 @@ struct UndocScan {
     /// Canonical genes where at least one scanned entry declared `callSource: OUTSIDE`.
     saw_outside: std::collections::BTreeSet<String>,
     malformed: bool,
+    /// The report goes deeper than the scan does ([`WALK_DEPTH`]).
+    too_deep: bool,
 }
 
 fn scan_report_undocumented(data: &Value) -> UndocScan {
@@ -1272,6 +1379,7 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
         sources: BTreeMap<String, Option<CallSource>>,
         saw_outside: BTreeSet<String>,
         malformed: bool,
+        too_deep: bool,
     }
     impl Acc {
         fn record(&mut self, gene: String, entry: &Value) -> bool {
@@ -1304,8 +1412,9 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
             known_genes: &BTreeSet<String>,
             depth: usize,
         ) {
-            if depth > 4 {
+            if depth > WALK_DEPTH {
                 self.malformed = true;
+                self.too_deep = true;
                 return;
             }
             let Value::Object(map) = obj else {
@@ -1314,14 +1423,15 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
             for (gk, gv) in map {
                 let gkey = canonical_gene(gk);
                 let is_known_slot = !is_gene_entry_key(gk) && known_genes.contains(&gkey);
-                let is_slot = is_gene_entry_obj(gv)
+                let holds_entries = holds_gene_entries(gv, known_genes);
+                let is_slot = child_holds_entries(gk, gv, known_genes, 0)
                     || (treat_as_source && !is_gene_entry_key(gk))
                     || is_known_slot;
                 if !is_slot {
                     continue;
                 }
                 match gv {
-                    Value::Object(child_map) => {
+                    Value::Object(_) => {
                         let own = distinct_own_gene_names(gv);
                         let src_child = is_source_container_key(&gkey);
                         if src_child {
@@ -1339,11 +1449,10 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
                                 let _ = self.record(own[0].clone(), gv);
                             }
                         }
-                        if child_map.values().any(is_gene_entry_obj)
-                            || value_has_known_gene_child(gv, known_genes)
-                        {
+                        if holds_entries {
                             self.malformed = true;
-                            self.scan_nested(gv, src_child, known_genes, depth + 1);
+                            let as_source = src_child || !is_gene_entry_obj(gv);
+                            self.scan_nested(gv, as_source, known_genes, depth + 1);
                         }
                     }
                     Value::Array(sub) => {
@@ -1360,19 +1469,26 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
         }
 
         fn scan_list_item(&mut self, item: &Value, known_genes: &BTreeSet<String>, depth: usize) {
-            if depth > 4 {
+            if depth > WALK_DEPTH {
+                self.malformed = true;
+                self.too_deep = true;
+                return;
+            }
+            if let Value::Array(items) = item {
+                self.malformed = true;
+                for item in items {
+                    self.scan_list_item(item, known_genes, depth + 1);
+                }
+                return;
+            }
+            if !matches!(item, Value::Object(_)) {
                 self.malformed = true;
                 return;
             }
-            let Value::Object(map) = item else {
-                self.malformed = true;
-                return;
-            };
             let own = distinct_own_gene_names(item);
-            let has_nested_gene = map.values().any(is_gene_entry_obj);
-            let has_known_child = value_has_known_gene_child(item, known_genes);
+            let holds_entries = holds_gene_entries(item, known_genes);
             match own.as_slice() {
-                [single] if !has_nested_gene && !has_known_child => {
+                [single] if !holds_entries => {
                     if !self.record(single.clone(), item) {
                         self.malformed = true;
                     }
@@ -1400,6 +1516,7 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
         sources: BTreeMap::new(),
         saw_outside: BTreeSet::new(),
         malformed: false,
+        too_deep: false,
     };
     let Value::Object(top) = data else {
         acc.malformed = true;
@@ -1408,6 +1525,7 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
             sources: acc.sources,
             saw_outside: acc.saw_outside,
             malformed: acc.malformed,
+            too_deep: acc.too_deep,
         };
     };
     let known_genes = collect_report_known_genes(data);
@@ -1443,6 +1561,15 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
                                                     }
                                                 } else if !acc.record(gkey, gv) {
                                                     acc.malformed = true;
+                                                }
+                                                if holds_gene_entries(gv, &known_genes) {
+                                                    acc.malformed = true;
+                                                    acc.scan_nested(
+                                                        gv,
+                                                        !is_gene_entry_obj(gv),
+                                                        &known_genes,
+                                                        1,
+                                                    );
                                                 }
                                             }
                                             Value::Array(sub) => {
@@ -1507,6 +1634,7 @@ fn scan_report_undocumented(data: &Value) -> UndocScan {
         sources: acc.sources,
         saw_outside: acc.saw_outside,
         malformed: acc.malformed,
+        too_deep: acc.too_deep,
     }
 }
 
@@ -1831,6 +1959,9 @@ pub enum Parsed {
     Empty,
     /// No gene section in any known layout.
     UnknownFormat,
+    /// Objects or lists nested deeper than the search for gene entries goes.
+    /// An entry there could speak against any call, so there is none.
+    TooDeep,
 }
 
 /// The gene calls of a report.
@@ -1851,6 +1982,9 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
     let core = cyp2c19_report_evidence(data);
     let known_genes = collect_report_known_genes(data);
     let scan = scan_report_undocumented(data);
+    if scan.too_deep {
+        return (Parsed::TooDeep, None);
+    }
     let undoc_by_gene = scan.undoc;
     let undoc_sources = scan.sources;
     let undoc_saw_outside = scan.saw_outside;
@@ -1903,10 +2037,7 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
             if distinct_own_gene_names(gr).is_empty() {
                 // Never construct a placeholder "UNKNOWN" call from an unnamed
                 // `geneResults` item; still inspect any wrapped nested children.
-                if let Value::Object(map) = gr
-                    && (map.values().any(is_gene_entry_obj)
-                        || value_has_known_gene_child(gr, &known_genes))
-                {
+                if holds_gene_entries(gr, &known_genes) {
                     visit_nested_children(
                         gr,
                         true,
@@ -2060,6 +2191,9 @@ pub fn validate_pharmcat_report(data: &Value) -> Result<PharmcatValidation, Stri
         Parsed::Empty => return Err("PharmCAT report contains no readable gene entries".to_owned()),
         Parsed::UnknownFormat => {
             return Err("PharmCAT report has no gene results in any known layout".to_owned());
+        }
+        Parsed::TooDeep => {
+            return Err("PharmCAT report holds gene entries too deep to be read".to_owned());
         }
     };
     let cyp2c19_report_review = calls

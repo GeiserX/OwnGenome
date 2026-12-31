@@ -62,7 +62,7 @@ const PARTS: [(&str, &[Part]); 29] = [
         &[
             (OWN, "{dir}/{s}_cpic_recommendations.txt"),
             (OWN, "{dir}/{s}_cpic.proof"),
-            (OWN, "pypgx/{s}_pharmcat_comparison.tsv"),
+            (OWN, COMPARISON),
             // Step 27 checks PharmCAT's calls against it.
             ("32", "pypgx/{s}_pypgx_summary.tsv"),
         ],
@@ -114,7 +114,7 @@ const PARTS: [(&str, &[Part]); 29] = [
             (OWN, "expansion_hunter/{s}_eh.json"),
             ("27", "cpic/{s}_phenotypes.tsv"),
             ("27", "cpic/{s}_cpic.proof"),
-            ("27", "pypgx/{s}_pharmcat_comparison.tsv"),
+            ("27", COMPARISON),
             ("42", "traits/{s}_traits.tsv"),
         ],
     ),
@@ -247,6 +247,9 @@ const TWO_HITS: [Part; 28] = [
     ("51", "mosaic/{s}_mocha.tsv"),
     ("51", "mosaic/{s}_mocha_summary.tsv"),
 ];
+
+/// Step 27's comparison of PharmCAT with pypgx.
+const COMPARISON: &str = "pypgx/{s}_pharmcat_comparison.tsv";
 
 /// Step 35b's table, whose name is one of step 35's kind.
 const PARAPHASE: &str = "paralogs/{s}_paraphase_copy_number.tsv";
@@ -595,6 +598,9 @@ fn older_files(
         if result == Some("ok") || !run.records(step) {
             continue;
         }
+        if *part == COMPARISON && super::group_b::step27_made_no_comparison(input, index) {
+            continue;
+        }
         let names: Vec<String> = part
             .split('|')
             .map(|p| {
@@ -897,6 +903,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An old comparison is named only when step 27's table was made with it.
+    /// One that an earlier run left is read by no section.
+    #[test]
+    fn a_comparison_that_step_27_did_not_make_is_not_named() {
+        const COMP: &str = "pypgx/S_pharmcat_comparison.tsv";
+        let mut wrong = Vec::new();
+        for (made, comparison_at, named) in
+            [(false, OLD, false), (true, OLD, true), (true, NEW, false)]
+        {
+            let d = Dir::new("older-left-comparison");
+            status(&d, "step\t07\tok\nstep\t27\tskipped\n");
+            let rep_body = r#"{"pharmcatVersion":"3.4.0","genes":{"CYP2C19":{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}}}"#;
+            let phen_body =
+                "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n";
+            let comp_body = "Gene\tMatch\nCYP2C19\tYes\n";
+            put(&d, "pharmcat/S.report.json", rep_body, NEW);
+            put(&d, "cpic/S_phenotypes.tsv", phen_body, NEW);
+            put(&d, "cpic/S_cpic_recommendations.txt", "Synthetic\n", NEW);
+            put(&d, COMP, comp_body, comparison_at);
+            let proof = og_pgx::origin::format_cpic_proof(
+                rep_body.as_bytes(),
+                phen_body.as_bytes(),
+                b"Synthetic\n",
+                made.then_some(comp_body.as_bytes()),
+                false,
+            );
+            put(&d, "cpic/S_cpic.proof", &proof, NEW);
+            let (state, note) = read(&d, "cpic");
+            assert_eq!(state, "ok", "{made} {comparison_at}: {note}");
+            if note.contains(COMP) != named {
+                wrong.push(format!("made {made}, at {comparison_at}: {note:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// Step 32 alone runs again after step 27, with the same call or another

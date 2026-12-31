@@ -283,6 +283,89 @@ fn publication_and_disk_gate_mixed_sanitized_clean_search_and_toctou() {
     );
     assert_eq!(fetch("alias.txt").status, 404);
 
+    // A link to a search index or a charts file under another name meets the
+    // checks of the file it leads to. Both secondary-findings modes hide the
+    // unguarded index; the opted-out run also hides the unfiltered charts and
+    // the raw result files.
+    let link = |target: &str, name: &str| {
+        let path = sample.join(name);
+        let _ = fs::remove_file(&path);
+        std::os::unix::fs::symlink(target, &path).unwrap();
+    };
+    write(&sample.join("guarded_search_index.json"), clean_search);
+    write(
+        &sample.join("old_charts.json"),
+        r#"{"secondary_findings":true,"charts":[]}"#,
+    );
+    write(&sample.join("filtered_charts.json"), clean_search);
+    link("old_search_index.json", "index-old.json");
+    link("old_search_index.json", "index_charts.json");
+    link("guarded_search_index.json", "index-guarded.json");
+    link("old_charts.json", "charts-old.json");
+    link("filtered_charts.json", "charts-filtered.json");
+    // Raw result files, and a folder of them, under other names.
+    write(&sample.join("clinvar/hits.tsv"), "gene\nMYH7\n");
+    write(&sample.join("history/one.html"), "<p>MYH7</p>");
+    link("clinvar/hits.tsv", "hits.tsv");
+    link("clinvar", "raw");
+    link("history", "page");
+    let linked = [
+        "clinvar/hits.tsv",
+        "hits.tsv",
+        "raw/hits.tsv",
+        "page",
+        "page/one.html",
+        "index-old.json",
+        "index-guarded.json",
+        "charts-old.json",
+        "charts-filtered.json",
+    ]
+    .map(|name| format!("<a href=\"{name}\">x</a>"))
+    .concat();
+    stage_pub(
+        "clean-links",
+        &clean_summary.replace("\"clean\"", "\"clean-links\""),
+        &format!("{clean_meta}<p>Clean with links</p>{linked}"),
+        clean_search,
+    );
+    let mut wrong = Vec::new();
+    for opted_in in [true, false] {
+        fs::write(
+            sample.join(".owngenome-secondary-findings"),
+            if opted_in { "true\n" } else { "false\n" },
+        )
+        .unwrap();
+        for (name, want) in [
+            ("index-old.json", 404),
+            ("index_charts.json", 404),
+            ("index-guarded.json", 200),
+            ("charts-old.json", if opted_in { 200 } else { 404 }),
+            ("charts-filtered.json", 200),
+            ("clinvar/hits.tsv", if opted_in { 200 } else { 404 }),
+            ("hits.tsv", if opted_in { 200 } else { 404 }),
+            ("raw/hits.tsv", if opted_in { 200 } else { 404 }),
+            ("page", if opted_in { 302 } else { 404 }),
+            ("page/one.html", if opted_in { 200 } else { 404 }),
+        ] {
+            let got = fetch(name).status;
+            if got != want {
+                wrong.push(format!("{name}, opted_in={opted_in}: {got}, not {want}"));
+            }
+        }
+    }
+    // Beside a report from before the check, no search index is served, also
+    // not a guarded one under a charts name.
+    write(&sample.join("logs/run_snapshot.json"), &pre_upgrade_snap);
+    link("guarded_search_index.json", "guarded_charts.json");
+    fs::write(sample.join(".owngenome-secondary-findings"), "true\n").unwrap();
+    for name in ["guarded_search_index.json", "guarded_charts.json"] {
+        let got = fetch(name).status;
+        if got != 404 {
+            wrong.push(format!("{name} beside an old report: {got}, not 404"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
     // 7. Non-PGx run stays completely unaffected without PGX_REPORT_MARKER.
     let non_pgx = w.root().join("NONPGX");
     fs::create_dir_all(non_pgx.join("logs")).unwrap();

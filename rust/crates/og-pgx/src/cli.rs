@@ -551,16 +551,19 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     let mut calls = match parsed {
         Parsed::Ok(c) => c,
         failed => {
-            let (status, why) = if failed == Parsed::UnknownFormat {
-                (
+            let (status, why) = match failed {
+                Parsed::UnknownFormat => (
                     "UNKNOWN_FORMAT",
                     "The report has no gene results in any known layout.",
-                )
-            } else {
-                (
+                ),
+                Parsed::TooDeep => (
+                    "TOO_DEEP",
+                    "The report nests its gene section deeper than this version reads, so no gene result is taken from it.",
+                ),
+                _ => (
                     "PARSE_EMPTY",
                     "The report's gene section was recognised but no gene diplotype could be read.",
-                )
+                ),
             };
             if let Err(w) = write_failure(a, &date, why) {
                 return write_failed(dir, &w);

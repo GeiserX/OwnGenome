@@ -183,6 +183,108 @@ fn collector_verifies_step07_pair_and_step27_proof_and_rejects_forgeries() {
     );
 }
 
+const TPMT_REPORT: &str = r#"{"pharmcatVersion":"3.4.0","genes":{"TPMT":{"geneSymbol":"TPMT","callSource":"MATCHER","hasUndocumentedVariations":false,"sourceDiplotypes":[{"label":"*1/*3A","phenotypes":["Intermediate Metabolizer"]}]}}}"#;
+const TPMT_TABLE: &str =
+    "Gene\tDiplotype\tPhenotype\tStatus\nTPMT\t*1/*3A\tIntermediate Metabolizer\tnon-normal\n";
+const TPMT_TEXT: &str = "Synthetic clean CPIC recommendations.\n";
+const TPMT_CONFLICT: &str = "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tPharmCAT_phenotype\tpypgx_phenotype\tMatch\nTPMT\t*1/*3A\t*1/*1\tIntermediate Metabolizer\tNormal Metabolizer\tNo\n";
+
+/// Step 27's files of sample `d.id`, with a proof over `comparison`.
+fn put_step27(d: &Sample, comparison: Option<&str>) {
+    let s = d.id;
+    d.put(&format!("pharmcat/{s}.report.json"), TPMT_REPORT);
+    d.put(&format!("cpic/{s}_phenotypes.tsv"), TPMT_TABLE);
+    d.put(&format!("cpic/{s}_cpic_recommendations.txt"), TPMT_TEXT);
+    d.put(
+        &format!("cpic/{s}_cpic.proof"),
+        format_cpic_proof(
+            TPMT_REPORT.as_bytes(),
+            TPMT_TABLE.as_bytes(),
+            TPMT_TEXT.as_bytes(),
+            comparison.map(str::as_bytes),
+            false,
+        ),
+    );
+}
+
+/// The proof and the comparison are read under the sample's own name, also
+/// when it holds characters that a file pattern reads in another way.
+#[test]
+fn a_sample_name_with_brackets_finds_its_own_proof_and_comparison() {
+    for comparison in [None, Some(TPMT_CONFLICT)] {
+        let d = Sample::new("undoc-bracket-name", "S[1]");
+        put_step27(&d, comparison);
+        if let Some(text) = comparison {
+            d.put("pypgx/S[1]_pharmcat_comparison.tsv", text);
+        }
+        let s = d.collect();
+        assert!(
+            cpic_undocumented_checked(&s),
+            "comparison {}: {:?}",
+            comparison.is_some(),
+            at(&s, "sections.cpic")
+        );
+    }
+}
+
+/// Step 27 without pypgx makes no comparison. One that an earlier run left
+/// takes nothing from this run's table, and adds nothing to pypgx's section.
+#[test]
+fn a_comparison_left_by_an_earlier_run_is_not_read() {
+    let comparison = "pypgx/S_pharmcat_comparison.tsv";
+    let shown = |s: &Value| {
+        at(s, "sections.pypgx.data.comparison").is_some_and(|c| !matches!(c, Value::Null))
+    };
+    // Written after pypgx's table and PharmCAT's report, and before them.
+    // A proof that was copied through Windows has another line ending.
+    for (at_time, crlf) in [
+        (STARTED + 200, false),
+        (STARTED - 200, false),
+        (STARTED + 200, true),
+    ] {
+        let d = Sample::new("undoc-left-comparison", "S");
+        put_step27(&d, None);
+        if crlf {
+            let proof = std::fs::read_to_string(d.path("cpic/S_cpic.proof")).unwrap();
+            d.put("cpic/S_cpic.proof", proof.replace('\n', "\r\n"));
+        }
+        d.put(
+            "pypgx/S_pypgx_summary.tsv",
+            "Gene\tDiplotype\tPhenotype\tStatus\nTPMT\t*1/*1\tNormal Metabolizer\tcalled\n",
+        );
+        d.date("pharmcat/S.report.json", STARTED);
+        d.date("pypgx/S_pypgx_summary.tsv", STARTED);
+        d.put(comparison, TPMT_CONFLICT);
+        d.date(comparison, at_time);
+        let s = d.collect();
+        assert!(
+            cpic_undocumented_checked(&s),
+            "{at_time} {crlf}: {:?}",
+            at(&s, "sections.cpic")
+        );
+        assert_eq!(s_at(&s, "sections.pypgx.state"), Some("ok"), "{at_time}");
+        assert!(
+            !shown(&s),
+            "{at_time} {crlf}: {:?}",
+            at(&s, "sections.pypgx")
+        );
+    }
+
+    // A proof that names a comparison still needs exactly that one.
+    for (on_disk, checked) in [
+        (Some(TPMT_CONFLICT), true),
+        (Some("Gene\tMatch\nTPMT\tYes\n"), false),
+        (None, false),
+    ] {
+        let d = Sample::new("undoc-named-comparison", "S");
+        put_step27(&d, Some(TPMT_CONFLICT));
+        if let Some(text) = on_disk {
+            d.put(comparison, text);
+        }
+        assert_eq!(cpic_undocumented_checked(&d.collect()), checked);
+    }
+}
+
 #[test]
 fn ugt1a1_repeat_comparison_requires_verified_cpic_proof() {
     let d = Sample::new("undoc-ugt1a1-unverified", "S");
