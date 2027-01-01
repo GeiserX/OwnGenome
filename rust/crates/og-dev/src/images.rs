@@ -127,6 +127,23 @@ fn read_text(path: &Path, rel: &str) -> Result<Option<String>, String> {
         .map(|text| text.replace("\r\n", "\n").replace('\r', "\n")))
 }
 
+// A quoted CommonJS builtin module specifier is not an image reference.
+// Scope this to the import itself, even when a container tag shares a line.
+fn builtin_import(rel: &str, line: &str, start: usize, end: usize) -> bool {
+    if !rel.ends_with(".cjs") && !rel.ends_with(".js") {
+        return false;
+    }
+    let (before, after) = (&line[..start], &line[end..]);
+    ["'", "\""].iter().any(|quote| {
+        before
+            .strip_suffix(quote)
+            .is_some_and(|s| s.trim_end().ends_with("require("))
+            && after
+                .strip_prefix(quote)
+                .is_some_and(|s| s.trim_start().starts_with(')'))
+    })
+}
+
 /// The literal images of one file, with their line numbers; exempt
 /// occurrences are taken off `left`.
 fn scan_file(
@@ -145,6 +162,9 @@ fn scan_file(
             for (s, e) in r.find_iter(&line) {
                 // A full stop ends the sentence, not the tag.
                 let image = line[s..e].trim_end_matches('.');
+                if image.starts_with("node:") && builtin_import(rel, &line, s, e) {
+                    continue;
+                }
                 if FILE.is_match(image) || image.starts_with("example/") {
                     continue; // example/ is the placeholder namespace of the self-tests
                 }
@@ -382,6 +402,26 @@ mod tests {
     // names none of them whole.
     fn p(s: &str) -> String {
         s.replace('~', "")
+    }
+
+    #[test]
+    fn explorer_imports_are_not_container_tags() {
+        let mut out = Vec::new();
+        let source = r#"const test = require('node:test');
+const path = require("node:path");
+docker.run("node:22");
+docker.run("node:test");"#;
+        assert!(scan_file(
+            "tests/plot.cjs",
+            source,
+            &rules(),
+            &mut BTreeMap::new(),
+            &mut out,
+        ));
+        let report = String::from_utf8(out).unwrap();
+        assert_eq!(report.lines().count(), 2, "{report}");
+        assert!(report.contains(":3 names the image node:22"));
+        assert!(report.contains(":4 names the image node:test"));
     }
 
     #[test]
