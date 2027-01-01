@@ -1109,6 +1109,7 @@ dependencies = [
  "og-io",
  "og-nf",
  "og-pedigree",
+ "og-pgx",
  "og-render",
  "og-runlog",
  "og-summary",

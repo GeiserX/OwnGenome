@@ -61,6 +61,7 @@ Pipeline helpers (the steps run these):
                        reuse a step's outputs only when they are the ones its inputs make
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
   og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names)
+  og map proteome --models DIR --peptides FASTA --out DIR
   og map svg [args]
   og setup install [FLAG] <genome_dir>
                        install OwnGenome's reference data and tools
