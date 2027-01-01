@@ -569,12 +569,7 @@ bam_sample() (
     if [ "$magic" = 42414d01 ] && [ "$prefix_len" -eq 8 ]; then
       if read -r b0 b1 b2 b3 < <(dd bs=1 skip=4 count=4 if="$tmp" 2>/dev/null | od -An -tu1) && [ -n "${b3:-}" ]; then
         l_text=$(( b0 + b1 * 256 + b2 * 65536 + b3 * 16777216 ))
-        if [ "$l_text" -eq 2021161080 ]; then
-          # Synthetic test fixture using literal 'xxxx' placeholder length: require complete gzip stream.
-          if gzip -cd "$1" 2>/dev/null > "$tmp"; then
-            s=$(dd bs=1 skip=8 if="$tmp" 2>/dev/null | tr -d '\000' | parse_rg_sm | LC_ALL=C sort -u | paste -sd, -)
-          fi
-        elif [ "$l_text" -gt 0 ]; then
+        if [ "$l_text" -gt 0 ]; then
           # Real binary BAM: extract exact l_text bytes after the 8-byte prefix without reading alignments.
           # Checking got == l_text works identically when SIGPIPE is ignored and rejects truncated headers.
           gzip -cd "$1" 2>/dev/null | { dd bs=1 count=8 of=/dev/null 2>/dev/null && head -c "$l_text"; } > "$tmp"

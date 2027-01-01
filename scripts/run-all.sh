@@ -586,17 +586,17 @@ effective_dir=""
 # --max_memory, --max_time, -w, -resume, report/trace flags, --tools, publish modes)
 # and already-normalized --model_type / --capture_bed must not invalidate a valid proof.
 proof_args=()
-_pa_i=1
-while (( _pa_i <= $# )); do
-  _pa_arg=${!_pa_i}
+_pa_i=0
+while (( _pa_i < ${#NFO[@]} )); do
+  _pa_arg=${NFO[_pa_i]}
   case "$_pa_arg" in
-    --max_cpus|--max_memory|--max_time|--publish_dir_mode|--publish_bam_mode|--tools|--outdir|--model_type|--capture_bed|-w|-work-dir|-ansi-log|-qs|-queue-size|-poll-interval|-name|-N|-log)
+    --max_cpus|--max_memory|--max_time|--publish_dir_mode|--publish_bam_mode|--tools|--outdir|--model_type|--capture_bed|-qs|-queue-size|-poll-interval|-name|-N|-log)
       _pa_i=$((_pa_i + 2)) ;;
-    --max_cpus=*|--max_memory=*|--max_time=*|--publish_dir_mode=*|--publish_bam_mode=*|--tools=*|--outdir=*|--model_type=*|--capture_bed=*|-w=*|-work-dir=*|-ansi-log=*|-qs=*|-queue-size=*|-poll-interval=*|-name=*|-log=*|-with-report=*|-with-trace=*|-with-timeline=*|-with-dag=*|-with-weblog=*)
+    --max_cpus=*|--max_memory=*|--max_time=*|--publish_dir_mode=*|--publish_bam_mode=*|--tools=*|--outdir=*|--model_type=*|--capture_bed=*|-w=*|-work-dir=*|-ansi-log=*|-qs=*|-queue-size=*|-poll-interval=*|-name=*|-N=*|-log=*|-resume=*|-with-report=*|-with-trace=*|-with-timeline=*|-with-dag=*|-with-weblog=*)
       _pa_i=$((_pa_i + 1)) ;;
     -resume|-with-report|-with-trace|-with-timeline|-with-dag|-with-weblog)
       _pa_next=$((_pa_i + 1))
-      if (( _pa_next <= $# )) && [[ ${!_pa_next} != -* ]]; then _pa_i=$((_pa_i + 2))
+      if (( _pa_next < ${#NFO[@]} )) && [[ ${NFO[_pa_next]} != -* ]]; then _pa_i=$((_pa_i + 2))
       else _pa_i=$((_pa_i + 1)); fi ;;
     -q|-quiet|-dump-hashes|-dump-channels)
       _pa_i=$((_pa_i + 1)) ;;
@@ -609,7 +609,10 @@ unset _pa_i _pa_arg _pa_next
 call_binding() (
   set -o pipefail
   local key=$1 gen=$2 pair=$S/aligned/realigned/$1/$2/${SAMPLE}_sorted.bam file digest decode
-  local receipt=$S/aligned/realigned/$1/.calls-$2.tsv r_ver r_key r_gen r_bam_sha r_bai_sha r_src_sha r_extra
+  local capture_file=$RUN_CAPTURE par_bed=""
+  local receipt=$S/aligned/realigned/$1/.calls-$2.tsv r_line r_key r_gen r_bam_sha r_bai_sha r_src_sha
+  local tab=$'\t' hdr_re row_re f_name f_sum r_rows=0
+  local -A r_call_sha=()
   local links=true
   local gv=${V%.vcf.gz}.g.vcf.gz
   [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
@@ -617,30 +620,52 @@ call_binding() (
   plain_path "$S" "aligned/realigned/$key/$gen" || exit 1
   plain_path "$S" "vcf" || exit 1
   [ -f "$receipt" ] && [ ! -L "$receipt" ] || exit 1
-  IFS=$'\t' read -r r_ver r_key r_gen r_bam_sha r_bai_sha r_src_sha r_extra < "$receipt" || exit 1
-  [[ $r_ver == v1 && $r_key == "$key" && $r_gen == "$gen" &&
-     $r_bam_sha =~ ^[0-9a-f]{64}$ && $r_bai_sha =~ ^[0-9a-f]{64}$ &&
-     $r_src_sha =~ ^[0-9a-f]{64}$ && -z ${r_extra:-} ]] || exit 1
+  hdr_re="^v1${tab}([0-9a-f]{64})${tab}(g\.[A-Za-z0-9]{8})${tab}([0-9a-f]{64})${tab}([0-9a-f]{64})${tab}([0-9a-f]{64})\$"
+  row_re="^([^${tab}]+)${tab}([0-9a-f]{64})\$"
+  {
+    IFS= read -r r_line || exit 1
+    [[ $r_line =~ $hdr_re ]] || exit 1
+    r_key=${BASH_REMATCH[1]} r_gen=${BASH_REMATCH[2]} r_bam_sha=${BASH_REMATCH[3]} r_bai_sha=${BASH_REMATCH[4]} r_src_sha=${BASH_REMATCH[5]}
+    [[ $r_key == "$key" && $r_gen == "$gen" ]] || exit 1
+    while IFS= read -r r_line || [ -n "$r_line" ]; do
+      [[ $r_line =~ $row_re ]] || exit 1
+      f_name=${BASH_REMATCH[1]} f_sum=${BASH_REMATCH[2]}
+      case "$f_name" in
+        "${SAMPLE}.vcf.gz"|"${SAMPLE}.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz"|"${SAMPLE}.g.vcf.gz.tbi"|"${SAMPLE}.g.vcf.gz.pair.tsv") ;;
+        *) exit 1 ;;
+      esac
+      [[ -z ${r_call_sha[$f_name]+x} ]] || exit 1
+      r_call_sha[$f_name]=$f_sum
+      r_rows=$((r_rows + 1))
+    done
+  } < "$receipt"
+  [ "$r_rows" -eq 5 ] || exit 1
   whole_record "$CALLED_FROM" && ! grep -qx unchecked "$CALLED_FROM" &&
     grep -q "^${kind,,}"$'\t' "$CALLED_FROM" || exit 1
   decode=${alignment_options[cram_ref]:-}
   if [[ -n $decode && $decode != /* ]]; then decode=$S/nextflow/$decode; fi
+  if [[ -n $capture_file && $capture_file != /* ]]; then capture_file=$S/nextflow/$capture_file; fi
+  if [ "$SEX" = male ]; then par_bed=$PGP_ROOT/assets/par_grch38.bed; fi
   {
-    printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$alignment" "$r_src_sha" "$RUN_MODEL" "$REGIONS" "$RUN_CAPTURE" \
+    printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$SEX" "$alignment" "$r_src_sha" "$RUN_MODEL" "$REGIONS" "$capture_file" \
       "${DV_GPU:-}" "$effective_aligner" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
     # An input can be a link: the digest is of the file behind it. What the run made cannot.
-    for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" -- \
+    for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" "$capture_file" -- \
         "$PGP_ROOT/versions.env" "$PGP_ROOT/modules/local/realign/main.nf" "$PGP_ROOT/scripts/lib/realign.sh" \
-        "$PGP_ROOT/scripts/lib/input-validation.sh" "$PGP_ROOT/modules/local/deepvariant/main.nf" \
+        "$PGP_ROOT/scripts/lib/input-validation.sh" "$PGP_ROOT/modules/local/deepvariant/main.nf" "$par_bed" \
         "$pair" "$pair.bai" "$V" "$V.tbi" "$gv" "$gv.tbi" "$gv.pair.tsv"; do
       [ -n "$file" ] || continue
       if [ "$file" = -- ]; then links=false; continue; fi
-      [[ -s $file && -f $file ]] && { "$links" || [ ! -L "$file" ]; } || exit 1
+      [[ -s $file && -f $file && -r $file ]] && { "$links" || [ ! -L "$file" ]; } || exit 1
       digest=$(_digest sha256 "$file") || exit 1
       [[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 1
       if [ "$file" = "$alignment" ] && [ "$digest" != "$r_src_sha" ]; then exit 1; fi
       if [ "$file" = "$pair" ] && [ "$digest" != "$r_bam_sha" ]; then exit 1; fi
       if [ "$file" = "$pair.bai" ] && [ "$digest" != "$r_bai_sha" ]; then exit 1; fi
+      case "$file" in
+        "$V"|"$V.tbi"|"$gv"|"$gv.tbi"|"$gv.pair.tsv")
+          [ "$digest" = "${r_call_sha[${file##*/}]:-}" ] || exit 1 ;;
+      esac
       printf '%s\0%s\0' "$file" "$digest"
     done
   } | _digest sha256 -

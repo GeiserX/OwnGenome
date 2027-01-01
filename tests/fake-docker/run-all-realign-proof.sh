@@ -206,9 +206,11 @@ mv "$CASE_WORK/store/sample_dir" "$sample"
 # Aligner binding: explicit minimap2 matches unset default, switching to bwamem2 refuses.
 run_expect 0 linked-explicit-minimap2 env REALIGN_ALIGNER=minimap2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
 output_has linked-explicit-minimap2 'Using verified calls from'
-# Execution-only resource options must not invalidate a completed recovery proof.
+# Execution-only resource and resume options (both separated and = forms) must not invalidate a completed recovery proof.
 run_expect 0 linked-max-cpus env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --max_cpus 4 --max_memory 8.GB --max_time 12.h
 output_has linked-max-cpus 'Using verified calls from'
+run_expect 0 linked-eq-and-resume env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --max_cpus=4 --max_memory=8.GB --max_time=12.h -resume=abc
+output_has linked-eq-and-resume 'Using verified calls from'
 # Changing calling/recovery policy options must still invalidate the proof.
 n=$(calls)
 run_expect 1 linked-change-model env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --model_type WES
@@ -390,6 +392,14 @@ run_expect 2 truncbam-reject env SAME_PERSON=true "$launch" "$id" male
 output_has truncbam-reject 'known, matching sample name'
 [ "$(calls)" = "$n" ] || fail "accepted truncated binary BAM header under SAME_PERSON=true"
 
+# Four-x binary BAM header (BAM\x01xxxx = declared length 2021161080) must also yield unknown SM (-), not SM:A.
+n=$(calls)
+printf 'BAM\001xxxx@HD\tVN:1.6\n@RG\tID:1\tSM:A\n' | gzip -nc > "$bam"
+echo index > "$bam.bai"
+run_expect 2 xxxxbam-reject env SAME_PERSON=true "$launch" "$id" male
+output_has xxxxbam-reject 'known, matching sample name'
+[ "$(calls)" = "$n" ] || fail "accepted four-x declared length binary BAM header under SAME_PERSON=true"
+
 # Middle-only source mutation during a run (preserving size, first/last 1 MiB, and header) must refuse proof issuance.
 vendor midmut
 # Build a >3 MiB valid binary BAM + incompressible gzip payload so input_stamp
@@ -400,14 +410,75 @@ mb0=$((mid_len & 255)); mb1=$(((mid_len >> 8) & 255))
 mb2=$(((mid_len >> 16) & 255)); mb3=$(((mid_len >> 24) & 255))
 mlen_esc=$(printf '\%03o\%03o\%03o\%03o' "$mb0" "$mb1" "$mb2" "$mb3")
 {
-  printf 'BAM%b' "$mlen_esc"
+  printf 'BAM\001%b' "$mlen_esc"
   printf '%s' "$mid_hdr"
-  printf '    '
+  printf '\000\000\000\000'
 } | gzip -nc > "$bam"
 dd if=/dev/urandom bs=1048576 count=3 2>/dev/null | gzip -1 -nc >> "$bam"
 echo index > "$bam.bai"
+mid_size_before=$(wc -c < "$bam" | tr -d ' ')
+mid_head_before=$(head -c 1048576 "$bam" | sha /dev/stdin)
+mid_tail_before=$(tail -c 1048576 "$bam" | sha /dev/stdin)
+mid_sha_before=$(sha "$bam")
 run_expect 1 midmut-run env FAKE_ALIGNMENT_ROUTE=miss FAKE_MUTATE_SOURCE_MIDRUN=1 "$launch" "$id" male
 output_has midmut-run 'cannot bind the recovered alignment'
 [ ! -e "$proof" ] || fail "issued recovery proof after mid-run middle-byte source mutation"
+mid_size_after=$(wc -c < "$bam" | tr -d ' ')
+mid_head_after=$(head -c 1048576 "$bam" | sha /dev/stdin)
+mid_tail_after=$(tail -c 1048576 "$bam" | sha /dev/stdin)
+mid_sha_after=$(sha "$bam")
+[ "$mid_size_after" = "$mid_size_before" ] || fail "mid-run mutation changed file size"
+[ "$mid_head_after" = "$mid_head_before" ] || fail "mid-run mutation changed first 1 MiB"
+[ "$mid_tail_after" = "$mid_tail_before" ] || fail "mid-run mutation changed last 1 MiB"
+[ "$mid_sha_after" != "$mid_sha_before" ] || fail "mid-run mutation was a no-op (full SHA-256 unchanged)"
+
+# Replacing all five published call files after the recovery receipt was written must refuse proof issuance.
+vendor swapcalls
+run_expect 1 swapcalls-run env FAKE_ALIGNMENT_ROUTE=miss FAKE_SWAP_CALLS_AFTER_RECEIPT=1 "$launch" "$id" male
+output_has swapcalls-run 'cannot bind the recovered alignment'
+[ ! -e "$proof" ] || fail "issued recovery proof over swapped published call files"
+
+# Truncated recovery receipt (line 1 only) must refuse both proof issuance and reuse.
+vendor truncrec
+run_expect 1 truncrec-issue env FAKE_ALIGNMENT_ROUTE=miss FAKE_TRUNCATE_RECEIPT=1 "$launch" "$id" male
+output_has truncrec-issue 'cannot bind the recovered alignment'
+[ ! -e "$proof" ] || fail "issued recovery proof from truncated 1-line receipt"
+vendor truncreuse
+run_expect 0 truncreuse-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
+[ -f "$proof" ] || fail "missing proof before receipt truncation reuse check"
+rec_file=$(find "$sample/aligned/realigned" -name '.calls-*.tsv' | head -n 1)
+[ -f "$rec_file" ] || fail "missing recovery receipt file"
+head -n 1 "$rec_file" > "$rec_file.trunc" && mv -f "$rec_file.trunc" "$rec_file"
+n=$(calls)
+run_expect 1 truncreuse-reject env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has truncreuse-reject 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused calls with truncated 1-line recovery receipt"
+
+# Ploidy (sex) and capture BED content changes must invalidate recovered WES calls.
+vendor wesbind
+kit_bed=$CASE_WORK/kit.bed
+printf 'chr1\t100\t200\n' > "$kit_bed"
+run_expect 0 wesbind-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female --model_type WES --capture_bed "$kit_bed"
+[ -f "$proof" ] || fail "missing WES recovery proof"
+run_expect 0 wesbind-same env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" female --model_type WES --capture_bed "$kit_bed"
+output_has wesbind-same 'Using verified calls from'
+n=$(calls)
+run_expect 1 wesbind-sex env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --model_type WES --capture_bed "$kit_bed"
+output_has wesbind-sex 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused female WES recovery calls after changing sex to male"
+printf 'chr1\t100\t400\n' > "$kit_bed"
+n=$(calls)
+run_expect 1 wesbind-bed-edit env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" female --model_type WES --capture_bed "$kit_bed"
+output_has wesbind-bed-edit 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused WES recovery calls after editing capture BED contents in place"
+
+# Bare -ansi-log must not swallow a following forwarded option in the proof binding.
+vendor ansibind
+run_expect 0 ansibind-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male -ansi-log --minimap2_index=/data/a.mmi
+[ -f "$proof" ] || fail "missing proof for bare -ansi-log run"
+n=$(calls)
+run_expect 1 ansibind-change env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -ansi-log --minimap2_index=/data/b.mmi
+output_has ansibind-change 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "bare -ansi-log hid --minimap2_index change in recovery proof"
 
 echo "Recovered calls: links, optional failures, a restart, aligner binding and a change of format passed"

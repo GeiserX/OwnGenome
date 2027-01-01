@@ -89,8 +89,29 @@ if [[ ${1:-} == run && -n ${FAKE_ALIGNMENT_ROUTE:-} ]]; then
           printf '%s\t%s\n' "$cf" "$(shasum -a 256 "$root/vcf/$cf" | cut -d' ' -f1)"
         done
       } > "$root/aligned/realigned/$key/.calls-$gen.tsv"
+      if [ -n "${FAKE_SWAP_CALLS_AFTER_RECEIPT:-}" ]; then
+        # Replace all five published call files with a different valid pair after the receipt was written.
+        {
+          fixture_vcf_header "$sample"
+          printf 'chr1\t3\t.\tC\tT\t.\tPASS\t.\tGT\t0/1\n'
+        } | gzip -nc > "$root/vcf/${sample}.vcf.gz"
+        {
+          fixture_vcf_header "$sample"
+          printf 'chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=1\tGT\t0/0\n'
+          printf 'chr1\t3\t.\tC\tT,<NON_REF>\t.\tPASS\t.\tGT\t0/1\n'
+        } | gzip -nc > "$root/vcf/${sample}.g.vcf.gz"
+        printf 'swapped VCF index for %s\n' "$sample" > "$root/vcf/${sample}.vcf.gz.tbi"
+        printf 'swapped gVCF index for %s\n' "$sample" > "$root/vcf/${sample}.g.vcf.gz.tbi"
+        record_fixture_pair "$root/vcf/${sample}.vcf.gz" "$root/vcf/${sample}.g.vcf.gz"
+      fi
+      if [ -n "${FAKE_TRUNCATE_RECEIPT:-}" ]; then
+        head -n 1 "$root/aligned/realigned/$key/.calls-$gen.tsv" > "$root/aligned/realigned/$key/.calls-$gen.tsv.trunc"
+        mv -f "$root/aligned/realigned/$key/.calls-$gen.tsv.trunc" "$root/aligned/realigned/$key/.calls-$gen.tsv"
+      fi
       if [ -n "${FAKE_MUTATE_SOURCE_MIDRUN:-}" ] && [ -n "$src_align" ] && [ -f "$src_align" ]; then
-        printf 'X' | dd of="$src_align" bs=1 seek=1100000 count=1 conv=notrunc status=none
+        orig_byte=$(dd if="$src_align" bs=1 skip=1100000 count=1 status=none | od -An -tu1 | tr -d ' \n')
+        if [ "${orig_byte:-0}" -eq 88 ]; then repl_byte=Y; else repl_byte=X; fi
+        printf '%s' "$repl_byte" | dd of="$src_align" bs=1 seek=1100000 count=1 conv=notrunc status=none
       fi
     fi
   fi
