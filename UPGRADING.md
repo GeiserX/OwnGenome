@@ -6,7 +6,15 @@ This page says how to move an install to a newer release. It has the steps for e
 
 1. Note the release you run now, so you can go back to it: `git -C /path/to/OwnGenome describe --tags`.
 2. Read the section below for each major release you skip.
-3. Let every run, setup and `og recheck` of the old release end first. An old and a new release can lock the ClinVar files in different ways, so neither waits for the other. Then check out the new release:
+3. Let every run, setup and `og recheck` of the old release end first. An old and a new release can lock the ClinVar files in different ways, so neither waits for the other. If you know the current checkout supplied the files for your older results, record them once per data folder. Set `GENOME_DIR` and, if you use it, `OG_DOWNLOADS` as for a normal run. Use a copy of the new binary with `PGP_ROOT` pointing to the **old** checkout.
+
+    ```bash
+    PGP_ROOT=/path/to/OwnGenome /path/to/new/og cache prepare-upgrade
+    ```
+
+    Skip this command if the original checkout has changed or you lack a binary that supports it. Never delete the upgrade record to retry. It cannot fill gaps in an earlier record. Without a record, steps that use shipped files may have to run again.
+
+    Then check out the new release:
 
     ```bash
     cd /path/to/OwnGenome
@@ -43,7 +51,7 @@ Steps that use `og cache` can keep older results as **legacy** when the old skip
 - **Every step that uses `og`.** With Nextflow or `run-all.sh`, the first run on a new release makes these steps again, also when their inputs are the same. Some large tools run in the same step as `og`, for example Manta and ExpansionHunter, so they run again too. So does every step that reads a new result of such a step, for example the Mutect2 calls of step 29, Exomiser and the polygenic scores. The alignment, DeepVariant, Delly, CNVpytor and VEP do not use `og` and read no result of a step that does. They keep their finished work unless the release changes the step, its image or its input files, or an earlier step whose result they read, such as the check of a BAM or VCF you supply. The first run after 1.0.1 is different, because much has changed since then: expect most large steps to run once more, DeepVariant included when the run calls the variants itself, and plan the time of a full run. If you follow `main` between releases, an update alone may not make the `og` steps run again: see [Resume after failure](https://geiserx.github.io/OwnGenome/nextflow/#resume-after-failure).
 - **The ClinVar screen's normalised copy.** Step 06 keeps one copy of ClinVar for all samples, `clinvar/clinvar_pathogenic_chr.norm.vcf.gz`. A copy from an older release has no receipt, and its date does not say which ClinVar file it was made from. So it is never kept as legacy: the first run of step 06 makes it once more, and later runs reuse it. With Nextflow, the first `-resume` after the upgrade runs the ClinVar screen and the steps that read it again. VEP has its own copy, so this one does not make VEP run again.
 - **Custom resources.** A file or folder outside `GENOME_DIR` and `OG_DOWNLOADS` has no upgrade record unless it ships with OwnGenome. Even if you left it unchanged, the step must run once to replace an old result. If a later step needs an unverified prerequisite, rerun its producer first. The new receipt lets subsequent runs reuse matching work.
-- **Files that ship with OwnGenome.** The upgrade replaces the checkout, so nothing on your disk says which of our own files an old result was made with. A result can stay only when the file is still the one of 1.0.0 and 1.0.1. Today that is the pseudoautosomal regions and the CHIP driver genes that step 29 calls by default. The result stays with unknown inputs: it has no receipt, and no later step counts it as verified. When a new release changes such a file, or when you changed it yourself, the step runs again.
+- **Files that ship with OwnGenome.** With a complete record from `prepare-upgrade`, a matching file can support legacy adoption. Without one, an older result can stay only when the file is still the one of 1.0.0 and 1.0.1. Today that is the pseudoautosomal regions and the CHIP driver genes that step 29 calls by default. The result stays with unknown inputs: it has no receipt, and no later step counts it as verified. When a new release changes such a file, or when you changed it yourself, the step runs again.
 - **Files in the genome and downloads folders.** The upgrade records file metadata first. Replacing a file, even with an identical copy, can force a rerun before its first digest is recorded. For a folder this applies to each member until the folder has its own digest. Once that digest exists, identical content matches.
 
 ## Upgrading to 1.0

@@ -31,7 +31,7 @@
 # to empty when not; cache_has ROLE says what the token saw of each row. A
 # step builds its arguments and its checks from these and never tests a
 # declared path itself, so the arguments and the key come from one look at
-# the disk. It sets each output variable to the same name in an empty
+# the disk. It sets each output variable to the same name in a fresh
 # staging folder beside the output (.owngenome-stage-STEP-RUN-PID.RANDOM; the
 # folder of that name and .run is signed as a lock is, with the PID, its start
 # time and the computer or container that gave it), where
@@ -165,11 +165,11 @@ _cache_publish() {
     printf -v "$v" '%s' "${!n}"
   done
 }
-# _cache_stage DIR: make this run's staging folder in DIR, signed first, so no
+# _cache_stage DIR: sign this run before the token creates its staging folder, so no
 # other run ever finds one that names no owner.
 _cache_stage() {
   local run="${1}/${_CACHE_STAGE}.run"
-  mkdir -p "$1" && mkdir "$run" && lock_sign "$run" && mkdir "${1}/${_CACHE_STAGE}" && return 0
+  mkdir -p "$1" && mkdir "$run" && lock_sign "$run" && return 0
   lock_empty "$run" || true
   return 1
 }
@@ -269,17 +269,7 @@ cache_step() {
     rows=$((rows + 1))
   done < "$_CACHE_TABLE"
   [ "$rows" -gt 0 ] || _cache_stop "cache_step $1 $2 names no run of assets/cache_inputs.tsv"
-  _cache_look
-  # Each input: its file when the token saw it (or any row it names, for a
-  # prefix), empty when not.
-  for v in $ins; do
-    var=${v%%:*}
-    n="_CACHE_AT_$var"
-    there=
-    case "$_CACHE_SEEN" in *$'\n'"present ${v#*:}"$'\n'*) there=${!n} ;; esac
-    if [ -n "$there" ] || [ -z "${!var+x}" ]; then printf -v "$var" '%s' "$there"; fi
-  done
-  # Each output: the same name in an empty staging folder beside it.
+  # Each output: the same name in a fresh staging folder beside it.
   _CACHE_OUTS=$outs
   for var in $outs; do
     n="_CACHE_AT_$var"
@@ -297,6 +287,16 @@ cache_step() {
       printf -v "$var" '%s' "$cand"
     fi
   done
+  _cache_look
+  # Each input: its file when the token saw it (or any row it names, for a
+  # prefix), empty when not.
+  for v in $ins; do
+    var=${v%%:*}
+    n="_CACHE_AT_$var"
+    there=
+    case "$_CACHE_SEEN" in *$'\n'"present ${v#*:}"$'\n'*) there=${!n} ;; esac
+    if [ -n "$there" ] || [ -z "${!var+x}" ]; then printf -v "$var" '%s' "$there"; fi
+  done
 }
 # _cache_look [whole]: take the token of the declared run, and what it saw of
 # each declared path (cache_has), in one look. _CACHE_MARKED is the input the
@@ -304,18 +304,30 @@ cache_step() {
 _cache_look() {
   local seen mark=${CACHE_MARK:-}
   [ "${1:-}" != whole ] || mark=
-  seen=$(_cache_noted token --presence ${mark:+--mark "$mark"}) || exit 2
-  CACHE_TOKEN=${seen%%$'\n'*}
-  _CACHE_SEEN=$'\n'"${seen#"$CACHE_TOKEN"}"$'\n'
+  local stage=
+  if [ -n "${_CACHE_STAGED[0]-}" ]; then stage=$_CACHE_STAGE; fi
+  seen=$(_cache_noted token --presence ${mark:+--mark "$mark"} ${stage:+--stage "$stage"}) || exit 2
+  _CACHE_SEAL_TOKEN=${seen%%$'\n'*}
+  _CACHE_SEEN=$'\n'"${seen#"$_CACHE_SEAL_TOKEN"}"$'\n'
+  # A resume compares inputs across runs. Only a fresh seal needs the proof.
+  CACHE_TOKEN=${_CACHE_SEAL_TOKEN%%.*}
   _CACHE_MARKED=
   case "$_CACHE_SEEN" in *$'\n'"marked ${mark:-.}"$'\n'*) _CACHE_MARKED=$mark ;; esac
+}
+# Replace the unused stage when taking a new token under the same run lock.
+_cache_refresh() {
+  local d
+  for d in ${_CACHE_STAGED[@]+"${_CACHE_STAGED[@]}"}; do
+    rm -rf "$d"
+  done
+  _cache_look "$@"
 }
 # _cache_whole: the step has to run, and its token rests on a mark: take the one
 # of the whole files, for the tool and the seal. The step may have read its
 # other inputs since cache_step, so the first token must still hold after it.
 _cache_whole() {
   local first=$CACHE_TOKEN mark=$_CACHE_MARKED now
-  _cache_look whole
+  _cache_refresh whole
   now=$(_cache_noted token --mark "$mark") || exit 2
   _CACHE_KEY=$CACHE_TOKEN
   [ "${now%%$'\n'*}" = "$first" ] || _CACHE_KEY=
@@ -540,7 +552,7 @@ cache_continue() {
   _cache_started cache_continue
   _cache_open cache_continue
   CACHE_ARGS+=(--continues "$1")
-  _cache_look
+  _cache_refresh
 }
 # cache_seal: publish what the tool wrote into the staging folders to the
 # paths readers use and record that they are the ones the inputs of
@@ -549,7 +561,7 @@ cache_continue() {
 cache_seal() {
   local rc=0
   _cache_started cache_seal
-  _cache_og seal --token "$CACHE_TOKEN" --stage "$_CACHE_STAGE" || rc=$?
+  _cache_og seal --token "$_CACHE_SEAL_TOKEN" --stage "$_CACHE_STAGE" || rc=$?
   _cache_unstage
   [ "$rc" -eq 0 ] || exit 2
   _cache_publish
