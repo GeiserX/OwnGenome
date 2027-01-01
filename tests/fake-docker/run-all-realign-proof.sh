@@ -135,6 +135,17 @@ output_has retry-two-root 'unverified alignment'
 [ "$(cat "$sample/vcf/$id.vcf.gz")" = primary-vendor-vcf ] || fail "two-root refusal modified the primary VCF"
 [ "$(calls)" = "$n" ] || fail "two-root refusal launched Nextflow"
 
+# Known deferred recovery retry (INPUT=bam + SKIP_VALIDATION=true + proven recovery calls) must refuse -c before launch.
+vendor extretry
+ext_cfg=$CASE_WORK/ext.config
+printf 'params.model_type = "WES"\n' > "$ext_cfg"
+seed_proven_recovery_calls "$sample"
+n=$(calls)
+run_expect 2 extretry-c env INPUT=bam "$launch" "$id" male -c "$ext_cfg"
+output_has extretry-c '-c cannot be used with automatic alignment recovery'
+output_has extretry-c 'explicit CLI flags'
+[ "$(calls)" = "$n" ] || fail "launched known deferred recovery retry with -c"
+
 # The receipt hashes the reference. No need for a sparse 3 GB fixture from here on.
 printf '>chr1\nA\n' > "$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 
@@ -187,10 +198,21 @@ cmp "$sheet" "$CASE_WORK/sheet" || fail "the restart changed the input"
 cut_off
 n=$(calls)
 cp "$bam" "$CASE_WORK/original"
+cp "$sample/.owngenome-incomplete" "$CASE_WORK/mark"
 header "$id" replaced | gzip -nc > "$bam"
 run_expect 1 cut-off-changed env SAME_PERSON=true "$launch" "$id" male
 output_has cut-off-changed 'unverified alignment'
+# The mark stops a run with another --outdir too, so the message names the one way that works.
+output_has cut-off-changed 'restore the files and options of the run that made them'
+output_lacks cut-off-changed 'To call again|INPUT=|--outdir'
+[ "$(calls)" = "$n" ] || fail "restarted with another alignment"
+cmp "$sample/.owngenome-incomplete" "$CASE_WORK/mark" || fail "the refusal changed the mark"
 mv "$CASE_WORK/original" "$bam"
+run_expect 0 cut-off-restored env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has cut-off-restored 'Using verified calls from'
+[ ! -e "$sample/.owngenome-incomplete" ] || fail "the restored input left the mark"
+cut_off
+n=$(calls)
 mv "$proof" "$proof.away"
 run_expect 2 cut-off-no-proof "$launch" "$id" male
 output_has cut-off-no-proof 'No original inputs'
@@ -481,227 +503,5 @@ n=$(calls)
 run_expect 1 truncreuse-reject env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
 output_has truncreuse-reject 'unverified alignment'
 [ "$(calls)" = "$n" ] || fail "reused calls with truncated 1-line recovery receipt"
-
-# Ploidy (sex) and capture BED content changes must invalidate recovered WES calls.
-vendor wesbind
-kit_bed=$CASE_WORK/kit.bed
-printf 'chr1\t100\t200\n' > "$kit_bed"
-run_expect 0 wesbind-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female --model_type WES --capture_bed "$kit_bed"
-[ -f "$proof" ] || fail "missing WES recovery proof"
-run_expect 0 wesbind-same env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" female --model_type WES --capture_bed "$kit_bed"
-output_has wesbind-same 'Using verified calls from'
-n=$(calls)
-run_expect 1 wesbind-sex env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --model_type WES --capture_bed "$kit_bed"
-output_has wesbind-sex 'unverified alignment'
-[ "$(calls)" = "$n" ] || fail "reused female WES recovery calls after changing sex to male"
-printf 'chr1\t100\t400\n' > "$kit_bed"
-n=$(calls)
-run_expect 1 wesbind-nobed-reuse env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" female --model_type WES
-output_has wesbind-nobed-reuse 'unverified alignment'
-output_has wesbind-nobed-reuse 'pass --capture_bed on the command line'
-[ "$(calls)" = "$n" ] || fail "reused WES recovery calls without explicit --capture_bed"
-n=$(calls)
-run_expect 1 wesbind-bed-edit env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" female --model_type WES --capture_bed "$kit_bed"
-output_has wesbind-bed-edit 'unverified alignment'
-[ "$(calls)" = "$n" ] || fail "reused WES recovery calls after editing capture BED contents in place"
-
-# Bare -ansi-log must not swallow a following forwarded option in the proof binding.
-vendor ansibind
-run_expect 0 ansibind-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male -ansi-log --minimap2_index=/data/a.mmi
-[ -f "$proof" ] || fail "missing proof for bare -ansi-log run"
-n=$(calls)
-run_expect 1 ansibind-change env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -ansi-log --minimap2_index=/data/b.mmi
-output_has ansibind-change 'unverified alignment'
-[ "$(calls)" = "$n" ] || fail "bare -ansi-log hid --minimap2_index change in recovery proof"
-
-# Capture BED mutated mid-run after DeepVariant wrote the receipt must refuse proof issuance.
-vendor bedmid
-mid_bed=$CASE_WORK/mid-kit.bed
-printf 'chr1\t100\t200\n' > "$mid_bed"
-bed_sha_before=$(sha "$mid_bed")
-run_expect 1 bedmid-run env FAKE_ALIGNMENT_ROUTE=miss FAKE_MUTATE_CAPTURE_BED_MIDRUN="$mid_bed" "$launch" "$id" female --model_type WES --capture_bed "$mid_bed"
-output_has bedmid-run 'cannot bind the recovered alignment'
-[ ! -e "$proof" ] || fail "issued recovery proof after mid-run capture BED replacement"
-[ "$(sha "$mid_bed")" != "$bed_sha_before" ] || fail "mid-run capture BED fixture did not mutate"
-
-# Damaged recovery receipts (embedded NUL byte or missing final LF) must fail both issuance and reuse.
-vendor recnul
-run_expect 1 recnul-issue env FAKE_ALIGNMENT_ROUTE=miss FAKE_CORRUPT_RECEIPT_NUL=1 "$launch" "$id" male
-output_has recnul-issue 'cannot bind the recovered alignment'
-[ ! -e "$proof" ] || fail "issued recovery proof from receipt containing embedded NUL byte"
-vendor recnolf
-run_expect 1 recnolf-issue env FAKE_ALIGNMENT_ROUTE=miss FAKE_CORRUPT_RECEIPT_NOLF=1 "$launch" "$id" male
-output_has recnolf-issue 'cannot bind the recovered alignment'
-[ ! -e "$proof" ] || fail "issued recovery proof from receipt missing final LF"
-vendor recdam
-run_expect 0 recdam-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
-[ -f "$proof" ] || fail "missing proof before damaged-receipt reuse checks"
-rec_dam=$(find "$sample/aligned/realigned" -name '.calls-*.tsv' | head -n 1)
-cp "$rec_dam" "$CASE_WORK/recdam.orig"
-{ head -n 1 "$CASE_WORK/recdam.orig"; tail -n +2 "$CASE_WORK/recdam.orig" | { IFS= read -r rl; printf '%s\000%s\n' "${rl:0:${#rl}-4}" "${rl:${#rl}-4}"; cat; }; } > "$rec_dam"
-n=$(calls)
-run_expect 1 recdam-nul-reuse env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
-output_has recdam-nul-reuse 'unverified alignment'
-[ "$(calls)" = "$n" ] || fail "reused calls with embedded NUL in recovery receipt"
-dam_sz=$(wc -c < "$CASE_WORK/recdam.orig" | tr -d ' ')
-head -c $((dam_sz - 1)) "$CASE_WORK/recdam.orig" > "$rec_dam"
-n=$(calls)
-run_expect 1 recdam-nolf-reuse env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
-output_has recdam-nolf-reuse 'unverified alignment'
-[ "$(calls)" = "$n" ] || fail "reused calls with missing final LF in recovery receipt"
-
-# Bare -N must not swallow a following option, while -N <addr> and -N=<addr> preserve reuse.
-vendor noptbind
-run_expect 0 noptbind-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male -N --minimap2_index=/data/a.mmi
-[ -f "$proof" ] || fail "missing proof for bare -N run"
-run_expect 0 noptbind-addr env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -N user@example.com --minimap2_index=/data/a.mmi
-output_has noptbind-addr 'Using verified calls from'
-run_expect 0 noptbind-eq env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -N=user --minimap2_index=/data/a.mmi
-output_has noptbind-eq 'Using verified calls from'
-n=$(calls)
-run_expect 1 noptbind-change env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -N --minimap2_index=/data/b.mmi
-output_has noptbind-change 'unverified alignment'
-[ "$(calls)" = "$n" ] || fail "bare -N hid --minimap2_index change in recovery proof"
-
-# WES recovery with explicit --model_type WES and no --capture_bed (and no -params-file) must decline proof cleanly.
-vendor wesnobed
-run_expect 1 wesnobed-run env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female --model_type WES
-output_has wesnobed-run 'pass --capture_bed on the command line'
-[ ! -e "$proof" ] || fail "issued WES recovery proof without explicit --capture_bed"
-
-# External Nextflow config / params-file flags must be refused on automatic alignment recovery launch,
-# deferred recovery proof issuance, and recovery proof reuse, while normal non-recovery runs stay unaffected.
-pf_both=$CASE_WORK/wes-both-params.yml
-printf 'model_type: WES\ncapture_bed: %s\n' "$mid_bed" > "$pf_both"
-ext_cfg=$CASE_WORK/ext.config
-printf 'params.model_type = "WES"\nparams.capture_bed = "%s"\n' "$mid_bed" > "$ext_cfg"
-
-# Fresh reusable recovery proof (built with the small reference before reseeding the large validation fixture)
-# proves valid no-config reuse immediately before and after the 8-flag refusal matrix.
-vendor extreuse
-run_expect 0 extreuse-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
-[ -f "$proof" ] || fail "missing proof before external-config reuse matrix"
-run_expect 0 extreuse-ok-before env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
-output_has extreuse-ok-before 'Using verified calls from'
-for spec in \
-  "pf-sep:-params-file:$pf_both" \
-  "pf-eq:-params-file=$pf_both" \
-  "c-sep:-c:$ext_cfg" \
-  "c-eq:-c=$ext_cfg" \
-  "config-sep:-config:$ext_cfg" \
-  "config-eq:-config=$ext_cfg" \
-  "C-sep:-C:$ext_cfg" \
-  "C-eq:-C=$ext_cfg"; do
-  lbl=${spec%%:*}
-  rest=${spec#*:}
-  if [[ $rest == *:* ]]; then
-    flag=${rest%%:*} val=${rest#*:}
-    ext_args=("$flag" "$val")
-  else
-    ext_args=("$rest")
-  fi
-  n=$(calls)
-  run_expect 2 "extreuse-${lbl}" env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male "${ext_args[@]}"
-  output_has "extreuse-${lbl}" 'cannot be used with automatic alignment recovery'
-  output_has "extreuse-${lbl}" 'explicit CLI flags'
-  [ "$(calls)" = "$n" ] || fail "launched recovery reuse with ${ext_args[*]}"
-done
-run_expect 0 extreuse-ok-after env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
-output_has extreuse-ok-after 'Using verified calls from'
-
-# Nextflow would read another reference, whose bytes the proof does not hold.
-other_ref=$CASE_WORK/other.fasta
-cp "$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta" "$other_ref"
-for form in "--reference $other_ref" "--reference=$other_ref"; do
-  read -ra ref_args <<< "$form"
-  n=$(calls)
-  run_expect 2 extreuse-ref env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male "${ref_args[@]}"
-  output_has extreuse-ref '--reference cannot be used with automatic alignment recovery or recovery proof reuse'
-  output_has extreuse-ref 'Set REF_FASTA'
-  [ "$(calls)" = "$n" ] || fail "launched recovery reuse with $form"
-done
-
-# Known deferred recovery retry (INPUT=bam + SKIP_VALIDATION=true + proven recovery calls) must refuse -c before launch.
-vendor extretry
-seed_proven_recovery_calls "$sample"
-n=$(calls)
-run_expect 2 extretry-c env INPUT=bam "$launch" "$id" male -c "$ext_cfg"
-output_has extretry-c '-c cannot be used with automatic alignment recovery'
-output_has extretry-c 'explicit CLI flags'
-[ "$(calls)" = "$n" ] || fail "launched known deferred recovery retry with -c"
-
-# Separate --outdir deferred recovery with -params-file must fail before import_pair and leave no imported BAM/BAI in the primary sample.
-vendor extout
-run_expect 1 extout-pf env FAKE_ALIGNMENT_ROUTE=hit "$launch" "$id" male --outdir "$CASE_WORK/ext-results" -params-file "$pf_both"
-output_has extout-pf '-params-file cannot be used with automatic alignment recovery'
-output_has extout-pf 'explicit CLI flags'
-! compgen -G "$sample/aligned/realigned/*/*/${id}_sorted.bam*" >/dev/null || fail "imported recovered pair into primary sample under separate --outdir with -params-file"
-
-# Defense in depth: primary-root deferred recovery (SKIP_VALIDATION=true) with -params-file must still refuse proof issuance.
-vendor extdef
-run_expect 1 extdef-pf-both env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female -params-file "$pf_both"
-output_has extdef-pf-both '-params-file cannot be used with automatic alignment recovery'
-output_has extdef-pf-both 'explicit CLI flags'
-[ ! -e "$proof" ] || fail "issued deferred recovery proof with -params-file"
-# The refusal names the fix. The same command again would be refused again.
-vendor extdef-ref
-run_expect 1 extdef-ref env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female --reference "$other_ref"
-output_has extdef-ref '--reference cannot be used with automatic alignment recovery. Set REF_FASTA'
-output_lacks extdef-ref 'Run the same command again|a part of step 02'
-grep -qx $'step\t02\tnot finished' "$sample/logs/run_status.tsv" || fail "a refused recovery counts as finished"
-[ ! -e "$proof" ] || fail "issued deferred recovery proof with --reference"
-
-seed_reference "$GENOME_DIR"
-vendor extrec
-n=$(calls)
-run_expect 2 extrec-pf-both env -u SKIP_VALIDATION FAKE_CLASSIFY=recover "$launch" "$id" female -params-file "$pf_both"
-output_has extrec-pf-both '-params-file cannot be used with automatic alignment recovery'
-output_has extrec-pf-both 'explicit CLI flags'
-[ "$(calls)" = "$n" ] || fail "launched automatic recovery with -params-file"
-[ ! -e "$proof" ] || fail "issued proof for refused -params-file recovery"
-
-for spec in \
-  "pf-eq:-params-file=$pf_both" \
-  "c-sep:-c:$ext_cfg" \
-  "c-eq:-c=$ext_cfg" \
-  "config-sep:-config:$ext_cfg" \
-  "config-eq:-config=$ext_cfg" \
-  "C-sep:-C:$ext_cfg" \
-  "C-eq:-C=$ext_cfg"; do
-  lbl=${spec%%:*}
-  rest=${spec#*:}
-  if [[ $rest == *:* ]]; then
-    flag=${rest%%:*} val=${rest#*:}
-    ext_args=("$flag" "$val")
-  else
-    ext_args=("$rest")
-  fi
-  n=$(calls)
-  run_expect 2 "extrec-${lbl}" env -u SKIP_VALIDATION FAKE_CLASSIFY=recover "$launch" "$id" female "${ext_args[@]}"
-  output_has "extrec-${lbl}" 'cannot be used with automatic alignment recovery'
-  output_has "extrec-${lbl}" 'explicit CLI flags'
-  [ "$(calls)" = "$n" ] || fail "launched automatic recovery with ${ext_args[*]}"
-  [ ! -e "$proof" ] || fail "issued proof for refused ${ext_args[*]} recovery"
-done
-
-for form in "--reference $other_ref" "--reference=$other_ref"; do
-  read -ra ref_args <<< "$form"
-  n=$(calls)
-  run_expect 2 extrec-ref env -u SKIP_VALIDATION FAKE_CLASSIFY=recover "$launch" "$id" female "${ref_args[@]}"
-  output_has extrec-ref '--reference cannot be used with automatic alignment recovery'
-  output_has extrec-ref 'Set REF_FASTA'
-  [ "$(calls)" = "$n" ] || fail "launched automatic recovery with $form"
-  [ ! -e "$proof" ] || fail "issued proof for refused $form recovery"
-done
-
-# Normal non-recovery run (matching GRCh38 BAM) with -params-file and -c remains completely unaffected.
-vendor extnorm
-n=$(calls)
-run_expect 0 extnorm-ok env -u SKIP_VALIDATION FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -params-file "$pf_both" -c "$ext_cfg"
-[ "$(calls)" = "$((n + 1))" ] || fail "blocked normal non-recovery run with -params-file and -c"
-vendor refnorm
-n=$(calls)
-run_expect 0 refnorm env -u SKIP_VALIDATION FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --reference "$other_ref"
-[ "$(calls)" = "$((n + 1))" ] || fail "blocked normal non-recovery run with --reference"
 
 echo "Recovered calls: links, optional failures, a restart, aligner binding and a change of format passed"

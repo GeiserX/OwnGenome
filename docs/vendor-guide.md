@@ -206,7 +206,7 @@ Decoding stays offline by default. `CRAM_REFGET=true` permits downloads from EBI
 
 Automatic selection prefers indexed BAM, indexed CRAM, then paired FASTQ. It checks unindexed alignments before selecting a VCF alone. With `SKIP_VALIDATION=true` or `1`, select an unindexed file explicitly. Nextflow still checks the alignment.
 
-If the references differ and the folder also contains calls, automatic selection stops without proof that the calls belong to the recovered BAM. Use `INPUT=vcf` for a GRCh38 VCF alone. To make new calls, select the alignment and pass `--outdir` with an empty results folder. The run keeps the original alignment and index. See [realignment](realignment.md#step-by-step-one-sample) for the [paired read requirements](realignment.md#from-an-existing-bam).
+If the references differ and the folder also contains calls, automatic selection stops without proof that the calls belong to the recovered BAM. New images or code in an OwnGenome update do not change that proof. Use `INPUT=vcf` for a GRCh38 VCF alone. To make new calls, select the alignment and pass `--outdir` with an empty results folder. The run keeps the original alignment and index. See [realignment](realignment.md#step-by-step-one-sample) for the [paired read requirements](realignment.md#from-an-existing-bam).
 
 ---
 

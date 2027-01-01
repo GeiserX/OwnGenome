@@ -676,10 +676,10 @@ call_binding() (
     printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$SEX" "$alignment" "$r_src_sha" "$RUN_MODEL" "$REGIONS" "$capture_file" \
       "${DV_GPU:-}" "$effective_aligner" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
     # An input can be a link: the digest is of the file behind it. What the run made cannot.
+    # The images and the code are left out: an update changes what a new run would do, not which alignment these calls
+    # came from. The PAR BED comes with the code, so its content counts and its folder does not.
     for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" "$capture_file" -- \
-        "$PGP_ROOT/versions.env" "$PGP_ROOT/modules/local/realign/main.nf" "$PGP_ROOT/scripts/lib/realign.sh" \
-        "$PGP_ROOT/scripts/lib/input-validation.sh" "$PGP_ROOT/modules/local/deepvariant/main.nf" "$par_bed" \
-        "$pair" "$pair.bai" "$V" "$V.tbi" "$gv" "$gv.tbi" "$gv.pair.tsv"; do
+        "$par_bed" "$pair" "$pair.bai" "$V" "$V.tbi" "$gv" "$gv.tbi" "$gv.pair.tsv"; do
       [ -n "$file" ] || continue
       if [ "$file" = -- ]; then links=false; continue; fi
       [[ -s $file && -f $file && -r $file ]] && { "$links" || [ ! -L "$file" ]; } || exit 1
@@ -696,6 +696,7 @@ call_binding() (
         "$V"|"$V.tbi"|"$gv"|"$gv.tbi"|"$gv.pair.tsv")
           [ "$digest" = "${r_call_sha[${file##*/}]:-}" ] || exit 1 ;;
       esac
+      [ "$file" != "$par_bed" ] || file=par_bed
       printf '%s\0%s\0' "$file" "$digest"
     done
   } | _digest sha256 -
@@ -711,6 +712,13 @@ if [[ $input_mode == auto && -n $alignment && -n $fv && ( -e $CALL_PROOF || -L $
      ! binding=$(call_binding "$saved_key" "$saved_gen") || [ "$binding" != "$saved_binding" ] ||
      ! printf '%s\t%s\t%s\n' "$saved_key" "$saved_gen" "$binding" | cmp -s - "$CALL_PROOF"; then
     echo 'ERROR: The VCF belongs to another or unverified alignment. Recovery proof is incomplete or stale.' >&2
+    echo '  To reuse the calls, restore the files and options of the run that made them, and run again.' >&2
+    # An incomplete mark stops a run with another --outdir too.
+    if [ -z "$recovery" ]; then
+      again="add INPUT=${kind,,} and --outdir with an empty folder"
+      [ "$RUN_MODEL" != WES ] || again+=", and pass the --capture_bed of the exome kit"
+      echo "  To call again, ${again}. The calls in ${S}/vcf stay." >&2
+    fi
     if [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then
       echo '  WES recovery proof requires an explicit --capture_bed path; pass --capture_bed on the command line.' >&2
     fi
