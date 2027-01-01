@@ -15,7 +15,19 @@ trait SealNow {
 
 impl SealNow for Action {
     fn seal_now(&self, adopted: bool) -> Result<Sealed, Refused> {
-        self.seal(&self.token()?, adopted)
+        if adopted {
+            return self.seal(&self.clone().stage(None).token()?, true);
+        }
+        // The fixtures write the expected tool bytes to the published
+        // paths. Simulate the tool writing those bytes into a fresh stage.
+        let run = self.clone().stage(Some(".owngenome-stage-test"));
+        let token = run.token()?;
+        for (path, staged) in run.staged_outputs() {
+            if path.exists() {
+                fs::copy(path, staged).unwrap();
+            }
+        }
+        run.seal(&token, false)
     }
 }
 
@@ -1065,9 +1077,10 @@ fn a_prerequisite_from_before_receipts_is_refused_once_its_steps_images_change()
 fn a_seal_refuses_an_input_replaced_while_the_tool_ran() {
     let d = scratch("token");
     made(&d);
-    let token = step29(&d, None).token().unwrap();
+    let pending = step29(&d, None).stage(Some(".owngenome-stage-pending"));
+    let token = pending.token().unwrap();
     write(&d.join("S1.bam"), b"reads replaced while the tool ran");
-    let Err(Refused(msg)) = step29(&d, None).seal(&token, false) else {
+    let Err(Refused(msg)) = pending.seal(&token, false) else {
         panic!("a seal must not record inputs the tool never read");
     };
     assert!(msg.contains("changed while the step ran"), "{msg}");
@@ -1320,9 +1333,13 @@ fn an_index_a_run_writes_beside_its_input_is_its_output() {
             .input(Kind::Input, "vep", None, Some(&d.join("v.vcf.gz")), false)
             .output("vep_index", &d.join("v.vcf.gz.tbi"))
     };
-    let before = index().token().unwrap();
-    write(&d.join("v.vcf.gz.tbi"), b"index of A");
-    assert_eq!(index().seal(&before, false), Ok(Sealed::Sealed));
+    let pending = index().stage(Some(".owngenome-stage-pending"));
+    let before = pending.token().unwrap();
+    write(
+        &d.join(".owngenome-stage-pending/v.vcf.gz.tbi"),
+        b"index of A",
+    );
+    assert_eq!(pending.seal(&before, false), Ok(Sealed::Sealed));
     assert_eq!(index().hit(), Ok(Hit::Hit));
     write(&d.join("v.vcf.gz"), b"vep B");
     assert!(matches!(index().hit(), Ok(Hit::Miss(_))));
@@ -1602,9 +1619,10 @@ fn an_input_sealed_with_other_bytes_since_the_upgrade_adopts_nothing() {
             )
             .output("vep", &g.join("S1/v.vcf.gz"))
     };
-    let before = producer().token().unwrap();
-    write(&g.join("S1/v.vcf.gz"), b"vep B");
-    assert_eq!(producer().seal(&before, false), Ok(Sealed::Sealed));
+    let pending = producer().stage(Some(".owngenome-stage-pending"));
+    let before = pending.token().unwrap();
+    write(&g.join("S1/.owngenome-stage-pending/v.vcf.gz"), b"vep B");
+    assert_eq!(pending.seal(&before, false), Ok(Sealed::Sealed));
     let index = || {
         Action::new("30", "1")
             .genome_dir(Some(&g))
@@ -1871,14 +1889,15 @@ fn a_seal_refuses_once_an_index_read_after_the_token_changed_its_provenance() {
             )
             .output("out", &g.join("S1/out.txt"))
     };
-    let token = reader().token().unwrap();
+    let pending = reader().stage(Some(".owngenome-stage-pending"));
+    let token = pending.token().unwrap();
     // The tool reads through the adopted index; the index is then made
     // again, the same bytes, by a run that seals it verified.
     write(&g.join("S1/out.txt"), b"annotated");
     fs::remove_file(receipt_path(&g.join("S1/v.vcf.gz.tbi"))).unwrap();
     write(&g.join("S1/v.vcf.gz.tbi"), b"index of A");
     assert_eq!(index().seal_now(false), Ok(Sealed::Sealed));
-    let Err(Refused(msg)) = reader().seal(&token, false) else {
+    let Err(Refused(msg)) = pending.seal(&token, false) else {
         panic!("a run that read through an adopted index must not seal verified");
     };
     assert!(msg.contains("changed while the step ran"), "{msg}");
@@ -1973,7 +1992,8 @@ fn an_input_made_again_from_another_source_with_the_same_bytes_misses() {
     write(&d.join("r.txt"), b"result");
     result().seal_now(false).unwrap();
     assert_eq!(result().hit(), Ok(Hit::Hit));
-    let before = result().token().unwrap();
+    let pending = result().stage(Some(".owngenome-stage-pending"));
+    let before = pending.token().unwrap();
     write(&d.join("s.txt"), b"source B");
     make_m().seal_now(false).unwrap();
     assert!(matches!(make_q().hit(), Ok(Hit::Miss(_))));
@@ -1982,7 +2002,7 @@ fn an_input_made_again_from_another_source_with_the_same_bytes_misses() {
         panic!("a result made from q of source A must not hit once q is of source B");
     };
     assert!(why.contains("own sources have changed"), "{why}");
-    let Err(Refused(msg)) = result().seal(&before, false) else {
+    let Err(Refused(msg)) = pending.seal(&before, false) else {
         panic!("the token taken before q's lineage changed must not seal");
     };
     assert!(msg.contains("changed while the step ran"), "{msg}");
@@ -2040,10 +2060,11 @@ fn a_workspace_whose_receipt_changed_after_the_token_does_not_seal() {
     };
     let run = || step04(&g).continues(Some(&ws));
     assert_eq!(configure().seal_now(true), Ok(Sealed::Sealed));
-    let token = run().token().unwrap();
+    let pending = run().stage(Some(".owngenome-stage-pending"));
+    let token = pending.token().unwrap();
     fs::remove_file(receipt_path(&ws)).unwrap();
     assert_eq!(configure().seal_now(false), Ok(Sealed::Sealed));
-    let Err(Refused(msg)) = run().seal(&token, false) else {
+    let Err(Refused(msg)) = pending.seal(&token, false) else {
         panic!("a run that resumed the adopted workspace must not seal verified");
     };
     assert!(msg.contains("changed while the step ran"), "{msg}");
@@ -2487,7 +2508,7 @@ fn nothing_read_through_an_unknown_output_is_verified() {
         panic!("the shipped file cannot vouch for the old calls");
     };
     assert!(
-        why.contains("Run step") || why.contains("shipped with OwnGenome"),
+        why.contains("shipped assets cannot verify an old prerequisite"),
         "{why}"
     );
     // One that does not read it is legacy, never verified.
@@ -2548,9 +2569,9 @@ fn a_link_in_place_of_the_staging_folder_or_an_output_publishes_nothing() {
         let token = act.token().unwrap();
         let stage = g.join("S1/stage");
         if case == "folder" {
+            fs::remove_dir_all(&stage).unwrap();
             symlink(&elsewhere, &stage).unwrap();
         } else {
-            fs::create_dir(&stage).unwrap();
             symlink(elsewhere.join("S1.vcf.gz"), stage.join("S1.vcf.gz")).unwrap();
         }
         let Err(Refused(why)) = act.seal(&token, false) else {
@@ -2562,7 +2583,7 @@ fn a_link_in_place_of_the_staging_folder_or_an_output_publishes_nothing() {
         assert!(elsewhere.join("S1.vcf.gz").is_file() && elsewhere.join("other").is_file());
         // A real folder with a real file, as the control.
         let _ = fs::remove_file(&stage);
-        fs::create_dir(&stage).unwrap();
+        let token = act.token().unwrap();
         write(&stage.join("S1.vcf.gz"), b"new calls");
         assert_eq!(act.seal(&token, false), Ok(Sealed::Sealed), "{case}");
         assert_eq!(fs::read(&out).unwrap(), b"new calls", "{case}");
@@ -2996,14 +3017,14 @@ fn a_skip_without_a_memo_rests_on_the_mark_and_nothing_else_does() {
     settle();
     let act = || step03a(&g, "a.bam");
     let whole = act().token().unwrap();
-    assert_eq!(act().seal(&whole, false), Ok(Sealed::Sealed));
+    assert_eq!(act().seal_now(false), Ok(Sealed::Sealed));
     assert_eq!(marked(&act()), (Hit::Hit, vec!["alignment".to_owned()]));
     // The answer is told apart from a whole look, and no seal takes it.
     let (_, quick, _, _) = act().skip().unwrap();
     assert_ne!(quick, whole);
     assert!(matches!(act().seal(&quick, false), Err(Refused(_))));
     assert_eq!(act().token(), Ok(whole.clone()));
-    assert_eq!(act().seal(&whole, false), Ok(Sealed::Sealed));
+    assert_eq!(act().seal_now(false), Ok(Sealed::Sealed));
 
     // The limit: an edit between the ends, with size and time put back.
     edit(&g.join("S1/a.bam"), 3 * MIB as u64 / 2);
@@ -3181,11 +3202,11 @@ fn step91(g: &Path, out: &str) -> Action {
         .stage(Some(".og-stage-91"))
 }
 
-/// A genome folder for [`step91`], with its staging folder.
+/// A genome folder for [`step91`], with the path its token will create.
 fn sample91(name: &str) -> (Dir, PathBuf) {
     let g = scratch(name);
     let st = g.join("S1/.og-stage-91");
-    fs::create_dir_all(&st).unwrap();
+    fs::create_dir_all(g.join("S1")).unwrap();
     write(&g.join("S1/in.txt"), b"in 1");
     (g, st)
 }
@@ -3194,11 +3215,12 @@ fn sample91(name: &str) -> (Dir, PathBuf) {
 fn run91(g: &Path, out: &str, files: &[(&str, &[u8])]) -> Result<Sealed, Refused> {
     write(&g.join("S1/in.txt"), format!("for {files:?}").as_bytes());
     let st = g.join("S1/.og-stage-91");
-    fs::create_dir_all(&st).unwrap();
+    let run = step91(g, out);
+    let token = run.token()?;
     for (name, body) in files {
         write(&st.join(name), body);
     }
-    step91(g, out).seal_now(false)
+    run.seal(&token, false)
 }
 
 #[test]
@@ -3284,12 +3306,12 @@ fn a_link_in_the_staging_folder_is_refused_and_the_earlier_output_stays() {
     // Readable in staging as ../source, and broken once it is moved.
     write(&s.join("source"), b"source");
     let refused = |name: &str, to: &Path| {
-        fs::create_dir_all(&st).unwrap();
+        let token = step91(&g, "result").token().unwrap();
         if name != "result" {
             write(&st.join("result"), b"new");
         }
         symlink(to, st.join(name)).unwrap();
-        let got = step91(&g, "result").seal_now(false);
+        let got = step91(&g, "result").seal(&token, false);
         let Err(Refused(msg)) = got else {
             panic!("{name} -> {}: {got:?}", to.display());
         };
@@ -3306,8 +3328,10 @@ fn a_link_in_the_staging_folder_is_refused_and_the_earlier_output_stays() {
     let behind = g.join("behind");
     fs::create_dir_all(&behind).unwrap();
     write(&behind.join("result"), b"not this run's");
+    let token = step91(&g, "result").token().unwrap();
+    fs::remove_dir_all(&st).unwrap();
     symlink(&behind, &st).unwrap();
-    assert!(step91(&g, "result").seal_now(false).is_err());
+    assert!(step91(&g, "result").seal(&token, false).is_err());
     assert_eq!(fs::read(behind.join("result")).unwrap(), b"not this run's");
     assert_eq!(fs::read(s.join("result")).unwrap(), b"earlier");
 }
@@ -3319,10 +3343,11 @@ fn a_link_inside_a_staged_folder_is_published_only_when_it_still_leads_there() {
     let s = g.join("S1");
     write(&s.join("source"), b"source");
     let seal = |to: &Path| {
+        let token = step91(&g, "set").token()?;
         fs::create_dir_all(st.join("set/sub")).unwrap();
         write(&st.join("set/data"), b"data");
         symlink(to, st.join("set/sub/link")).unwrap();
-        step91(&g, "set").seal_now(false)
+        step91(&g, "set").seal(&token, false)
     };
     // An alias outside staging that leads into it.
     symlink(st.join("set/data"), s.join("alias")).unwrap();
@@ -3354,10 +3379,11 @@ fn a_staging_folder_that_cannot_be_listed_is_not_taken_for_an_empty_one() {
         return;
     }
     let (g, st) = sample91("staged-unlisted");
+    let token = step91(&g, "c.vcf.gz").token().unwrap();
     write(&st.join("c.vcf.gz"), b"calls");
     write(&st.join("c.vcf.gz.csi"), b"index");
     chmod(&st, 0o311);
-    let got = step91(&g, "c.vcf.gz").seal_now(false);
+    let got = step91(&g, "c.vcf.gz").seal(&token, false);
     chmod(&st, 0o755);
     let Err(Refused(msg)) = got else {
         panic!("the index would be lost without a word: {got:?}");
@@ -3386,9 +3412,10 @@ fn a_folder_with_a_slash_at_its_end_is_the_same_output() {
     fs::rename(&old, &elsewhere).unwrap();
     symlink(&elsewhere, &old).unwrap();
     let st = g.join("S1/.og-stage-91");
+    let token = step91(&g, "set/").token().unwrap();
     fs::create_dir_all(st.join("set")).unwrap();
     write(&st.join("set/data"), b"new");
-    assert_eq!(step91(&g, "set/").seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(step91(&g, "set/").seal(&token, false), Ok(Sealed::Sealed));
     assert_eq!(fs::read(old.join("data")).unwrap(), b"new");
     assert_eq!(fs::read(elsewhere.join("data")).unwrap(), b"data");
 }
@@ -3396,6 +3423,7 @@ fn a_folder_with_a_slash_at_its_end_is_the_same_output() {
 #[test]
 fn two_outputs_with_one_role_or_one_file_are_refused_before_anything_is_published() {
     let (g, st) = sample91("twice");
+    fs::create_dir(&st).unwrap();
     let s = g.join("S1");
     write(&s.join("a"), b"earlier");
     write(&st.join("a"), b"a");
@@ -3655,6 +3683,8 @@ fn an_output_that_holds_staging_another_output_or_an_input_is_refused() {
     // input the run rewrites, go on.
     let fine = act(&s.join("sub"), &s.join("sub.txt"));
     assert!(fine.token().is_ok());
+    fs::remove_dir_all(s.join(".st")).unwrap();
+    fs::remove_dir_all(s.join("sub/.st")).unwrap();
     assert!(act(&far, &s.join("y")).token().is_ok());
     let rewrites = Action::new("91", "1")
         .input(Kind::Input, "in", None, Some(&input), false)
@@ -3666,8 +3696,6 @@ fn an_output_that_holds_staging_another_output_or_an_input_is_refused() {
 fn an_index_output_written_another_way_is_still_the_runs_own() {
     let (g, st) = sample91("index-spelling");
     let s = g.join("S1");
-    write(&st.join("c.vcf.gz"), b"calls");
-    write(&st.join("c.vcf.gz.csi"), b"index");
     std::os::unix::fs::symlink("S1", g.join("linked")).unwrap();
     // The index comes first, so the calls are published after it.
     let act = Action::new("91", "1")
@@ -3675,7 +3703,10 @@ fn an_index_output_written_another_way_is_still_the_runs_own() {
         .output("index", &g.join("linked/c.vcf.gz.csi"))
         .output("calls", &s.join("c.vcf.gz"))
         .stage(Some(".og-stage-91"));
-    assert_eq!(act.seal_now(false), Ok(Sealed::Sealed));
+    let token = act.token().unwrap();
+    write(&st.join("c.vcf.gz"), b"calls");
+    write(&st.join("c.vcf.gz.csi"), b"index");
+    assert_eq!(act.seal(&token, false), Ok(Sealed::Sealed));
     assert_eq!(fs::read(s.join("c.vcf.gz.csi")).unwrap(), b"index");
     assert_eq!(act.hit(), Ok(Hit::Hit));
 }
@@ -3686,11 +3717,12 @@ fn a_staged_link_to_what_the_seal_replaces_is_refused() {
     let (g, st) = sample91("link-to-replaced");
     let s = g.join("S1");
     run91(&g, "calls", &[("calls", b"calls 1")]).unwrap();
+    let act = step91(&g, "calls").output("set", &s.join("set"));
+    let token = act.token().unwrap();
     fs::create_dir_all(st.join("set")).unwrap();
     write(&st.join("calls"), b"calls 2");
     std::os::unix::fs::symlink(s.join("calls"), st.join("set/link")).unwrap();
-    let act = step91(&g, "calls").output("set", &s.join("set"));
-    let got = act.seal_now(false);
+    let got = act.seal(&token, false);
     assert!(
         matches!(got, Err(Refused(_))),
         "{got:?}, then {:?}",
@@ -3709,4 +3741,56 @@ fn out_and_dot_slash_out_are_one_output() {
         panic!("one file passed for two outputs");
     };
     assert!(msg.contains("two outputs share"), "{msg}");
+}
+#[test]
+fn legacy_receipts_from_before_asset_provenance_require_a_fresh_run() {
+    let g = scratch("old-policy");
+    let out = g.join("output");
+    write(&out, b"old");
+    let run = Action::new("01", "1").output("result", &out);
+    assert_eq!(run.seal_now(true), Ok(Sealed::Sealed));
+    assert_eq!(run.hit(), Ok(Hit::Hit));
+    let receipt = receipt_path(&out);
+    let mut body: serde_json::Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    body.as_object_mut()
+        .unwrap()
+        .remove("legacy_policy")
+        .unwrap();
+    fs::write(&receipt, body.to_string()).unwrap();
+    assert!(matches!(run.hit(), Ok(Hit::Miss(_))));
+    assert!(matches!(run.seal_now(true), Ok(Sealed::NotAdopted(_))));
+    write(&out, b"fresh");
+    run.seal_now(false).unwrap();
+    assert_eq!(run.hit(), Ok(Hit::Hit));
+    assert!(!run.hit_detail().unwrap().2);
+}
+
+#[test]
+fn unrecorded_assets_cannot_vouch_for_a_receiptless_prerequisite() {
+    let g = scratch("unproven-prerequisite");
+    let assets = scratch("unproven-checkout");
+    let res = assets.join("SENTINEL");
+    let prior = g.join("run/prior");
+    fs::create_dir(g.join("run")).unwrap();
+    write(&prior, b"old");
+    write(&res, b"new");
+    let reader = Action::new("01", "1")
+        .genome_dir(Some(&g))
+        .assets_dir(&assets)
+        .input(Kind::Resource, "table", None, Some(&res), false)
+        .input(Kind::Require, "prior", None, Some(&prior), false)
+        .producer("prior", "00", "prior", 1, &r36(1));
+    assert_eq!(
+        reader.token().unwrap_err().0,
+        "ERROR: shipped assets cannot verify an old prerequisite. Run the prerequisite step again."
+    );
+    let run = Action::new("00", "1")
+        .genome_dir(Some(&g))
+        .assets_dir(&assets)
+        .input(Kind::Resource, "table", None, Some(&res), false)
+        .output("prior", &prior);
+    write(&prior, b"fresh");
+    run.seal_now(false).unwrap();
+    assert_eq!(run.hit(), Ok(Hit::Hit));
+    assert!(reader.token().is_ok());
 }

@@ -204,6 +204,9 @@ impl Receipt {
             ),
         );
         o.insert("self".into(), Value::String(self.this.clone()));
+        if self.is_legacy() {
+            o.insert("legacy_policy".into(), Value::from(2));
+        }
         if self.adopted {
             o.insert("adopted".into(), Value::Bool(true));
         }
@@ -286,6 +289,9 @@ impl Receipt {
             adopted: mark("adopted")?,
             legacy: mark("legacy")?,
         };
+        if r.is_legacy() && o.get("legacy_policy")?.as_u64()? != 2 {
+            return None;
+        }
         // The key must be the key of what the receipt says, the recipe the
         // hash of its number, images and og, the sum that of the whole, and
         // the lineage must name every input; a receipt edited by hand is no

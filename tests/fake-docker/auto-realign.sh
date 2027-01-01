@@ -43,7 +43,16 @@ case "$1 ${2-}" in
   "setup flush") ;;
   "cache token")
     echo token
+    stage=
+    previous=
     for arg in "$@"; do
+      case $previous in
+        --stage) stage=$arg ;;
+        --out|--out-opt)
+          file=${arg#*=}
+          if [ -n "$stage" ]; then mkdir -p "${file%/*}/$stage"; fi ;;
+      esac
+      previous=$arg
       case $arg in
         source=*|pairs=*|index_proof=*) echo "present ${arg%%=*}" ;;
         target=*|target_fai=*) echo "present res/${arg%%=*}" ;;

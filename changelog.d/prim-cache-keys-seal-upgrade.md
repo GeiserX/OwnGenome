@@ -1,0 +1,1 @@
+- Fresh cache seals now require staging folders created by the run's token. To keep eligible legacy results that depend on shipped assets, record the original checkout with `og cache prepare-upgrade` before switching releases. Without that evidence, affected steps run again.
