@@ -19,6 +19,7 @@ og-dev.workspace = true
 og-runlog.workspace = true
 jiff.workspace = true
 og-io.workspace = true
+og-map.workspace = true
 # The family page: the pedigree and its drawing, the couple screen's caveat
 # and step 41's order of the blood group systems, each from its one source.
 og-pedigree.workspace = true
