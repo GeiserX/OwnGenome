@@ -148,7 +148,7 @@ process CRAM_TO_BAM {
     # CRAM (an older step 34, sarek) holds only the MD/NM that differ from the
     # reference and decodes with the samtools default, which regenerates them.
     # A header that cannot be read says neither, so the task stops there.
-    mkdir md5
+    mkdir -p md5
     export REF_PATH="\$PWD/md5/%s" REF_CACHE="\$PWD/md5/%s"
     if ! samtools view -H --no-PG ${cram} | awk -F '\\t' -v OFS='\\t' '
         \$1=="@SQ" { line=\$1; for(i=2;i<=NF;i++) if(\$i !~ /^UR:/) line=line OFS \$i; print line; next }

@@ -134,14 +134,22 @@ module_script() {
   awk -v process="$1" '
     $0 == "process " process " {" {found=1}
     found && /^    script:/ {script=1; next}
-    script && /^    """/ {body=1; next}
-    body && /cat <<-END_VERSIONS/ {exit}
+    script && /^    """/ {
+      if (body) exit
+      body=1; next
+    }
+    body && /cat <<-END_VERSIONS/ {skip_ver=1; next}
+    skip_ver && /END_VERSIONS/ {skip_ver=0; next}
+    skip_ver {next}
     body {print}
   ' "${REPO}/modules/local/cram_archive/main.nf" |
     sed -e 's/${meta.id}/module/g' -e 's/${task.cpus}/1/g' \
         -e 's|${reference}|reference/GRCh38_no_alt_analysis_set.fasta|g' \
         -e 's|${bam}|checksum/aligned/original.bam|g' \
         -e 's|${cram}|module_sorted.cram|g' \
+        -e "s|\${meta.archive_check ? 'true' : 'false'}|false|g" \
+        -e 's/${meta.realigned}/false/g' \
+        -e "s|\${meta.bam_sha ?: ''}||g" \
         -e 's/\\\\/\\/g' -e 's/\\\$/\$/g'
 }
 # A successful command with no report must never certify a conversion. The
@@ -152,7 +160,7 @@ EMPTY_CHECKSUM='samtools() { if [ "$1" = checksum ]; then return 0; else command
 # A checksum that differs on the CRAM side only: the last report row's
 # combined value is replaced. The module must fail on the diff alone.
 # shellcheck disable=SC2016
-CHANGED_CHECKSUM='samtools() { if [ "$1" = checksum ]; then case "${@: -1}" in *.cram) command samtools "$@" | sed "\$s/[0-9a-f]\{8\}\$/00000000/" ;; *) command samtools "$@" ;; esac; else command samtools "$@"; fi; }'
+CHANGED_CHECKSUM='samtools() { if [ "$1" = checksum ]; then case "${@: -1}" in *.cram|-) command samtools "$@" | sed "\$s/[0-9a-f]\{8\}\$/00000000/" ;; *) command samtools "$@" ;; esac; else command samtools "$@"; fi; }'
 # A header read that fails must stop CRAM_TO_BAM, not choose the decoding of a
 # CRAM without stored MD/NM.
 # shellcheck disable=SC2016

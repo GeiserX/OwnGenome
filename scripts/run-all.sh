@@ -606,6 +606,14 @@ while (( _pa_i < ${#NFO[@]} )); do
   esac
 done
 unset _pa_i _pa_arg _pa_next
+EXT_CONFIG_FLAG=""
+for a in ${NFO[@]+"${NFO[@]}"}; do
+  case "$a" in
+    -params-file|-params-file=*|-c|-c=*|-config|-config=*|-C|-C=*)
+      EXT_CONFIG_FLAG=${a%%=*}
+      break ;;
+  esac
+done
 PROOF_CAPTURE_BED=$RUN_CAPTURE
 if [[ -n $PROOF_CAPTURE_BED && $PROOF_CAPTURE_BED != /* ]]; then PROOF_CAPTURE_BED=$S/nextflow/$PROOF_CAPTURE_BED; fi
 PROOF_PAR_BED=""
@@ -623,6 +631,7 @@ call_binding() (
   local links=true
   local gv=${V%.vcf.gz}.g.vcf.gz
   [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
+  if [ -n "$EXT_CONFIG_FLAG" ]; then exit 1; fi
   if [ "$RUN_MODEL" = WES ] && [ -z "$capture_file" ]; then exit 1; fi
   if [ "$mode" = issue ]; then
     if [ -n "$capture_file" ] && [[ ! $PRE_CAPTURE_BED_SHA =~ ^[0-9a-f]{64}$ ]]; then exit 1; fi
@@ -688,12 +697,20 @@ call_binding() (
   } | _digest sha256 -
 )
 if [[ $input_mode == auto && -n $alignment && -n $fv && ( -e $CALL_PROOF || -L $CALL_PROOF ) ]]; then
+  if [ -n "$EXT_CONFIG_FLAG" ]; then
+    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery or recovery proof reuse. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+    exit 2
+  fi
   if [[ ! -f $CALL_PROOF || -L $CALL_PROOF ]] ||
      ! IFS=$'\t' read -r saved_key saved_gen saved_binding < "$CALL_PROOF" ||
      [[ ! $saved_binding =~ ^[a-f0-9]{64}$ ]] ||
      ! binding=$(call_binding "$saved_key" "$saved_gen") || [ "$binding" != "$saved_binding" ] ||
      ! printf '%s\t%s\t%s\n' "$saved_key" "$saved_gen" "$binding" | cmp -s - "$CALL_PROOF"; then
-    echo 'ERROR: The VCF belongs to another or unverified alignment. Recovery proof is incomplete or stale.' >&2; exit 1
+    echo 'ERROR: The VCF belongs to another or unverified alignment. Recovery proof is incomplete or stale.' >&2
+    if [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then
+      echo '  WES recovery proof requires an explicit --capture_bed path; pass --capture_bed on the command line.' >&2
+    fi
+    exit 1
   fi
   effective_dir=aligned/realigned/$saved_key/$saved_gen
   effective=$S/$effective_dir/${SAMPLE}_sorted.bam
@@ -833,6 +850,11 @@ publish_mode() {
   done
   printf '%s' "$mode"
 }
+# External Nextflow config or parameter files can override calling inputs (such as model_type or capture_bed) without the launcher seeing them.
+if [[ ( $decision == recover || -n $proven_recovery_calls ) && -n $EXT_CONFIG_FLAG ]]; then
+  echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+  exit 2
+fi
 # The proof ties a recovered alignment to call files, and a symbolic link into work/ is none. Say so before the hours of work.
 if [[ $decision != match && -n $alignment && -z $fv && $G -ef $NF_OUTDIR ]]; then
   mode=$(publish_mode ${NFO[@]+"${NFO[@]}"})
@@ -1931,7 +1953,11 @@ fi
 # The proof needs the alignment and the calls whole, and no more: a failed optional step stays a failure of its own.
 if [[ $rc == 0 && $route_ok == true && -z $fv && $G -ef $NF_OUTDIR ]]; then
   if [[ $alignment_route == hit || $alignment_route == miss ]]; then
-    if [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then
+    if [ -n "$EXT_CONFIG_FLAG" ]; then
+      echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+      rm -f "$CALL_PROOF"
+      failed=1 OPTIN=()
+    elif [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then
       echo 'ERROR: cannot bind a WES recovery proof without an explicit --capture_bed path; pass --capture_bed on the command line.' >&2
       rm -f "$CALL_PROOF"
       failed=1 OPTIN=()
