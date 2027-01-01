@@ -12,6 +12,9 @@
 //!                              section and what the plugins add
 //! GET /runs/<run>/events       the stored messages as Server-Sent Events
 //!                              (Last-Event-ID resumes)
+//! POST /map/protein            a reference protein trace from the local cache
+//! POST /runs/<run>/map-missense
+//!                              start or poll a local VEP scan for visible findings
 //! GET /runs/<run>/report.html  the run's <run>_report.html
 //! GET /runs/<run>/<relpath>    a file that report links to by a relative href, or
 //!                              one a plugin names; nothing else from disk

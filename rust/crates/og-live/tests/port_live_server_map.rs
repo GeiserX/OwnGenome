@@ -510,7 +510,6 @@ fn a_local_mane_projection_is_bound_to_the_report_and_current_vcf() {
         &[r#"{"event":"pgp_run_finished","exit":0,"utcTime":"2026-01-02T10:06:41Z"}"#],
     );
     let mut cfg = m.config(true);
-    cfg.ops.disk_warn_percent = Some("invalid".into());
     cfg.results = Some(ResultsFns {
         build: report,
         overview,
@@ -534,7 +533,12 @@ fn a_local_mane_projection_is_bound_to_the_report_and_current_vcf() {
     fs::write(&model,r#"{"v":1,"source":"AlphaFold DB","license":"CC BY 4.0","release":6,"protein":"ENSP00000000001.4","accession":"Q00001","transcript":"ENST00000000001.3","sequence":"AC","points":[[0,0,0,96],[0,2,0,80]]}"#).unwrap();
     let server = start(cfg);
     let snapshot = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
-    let hash = snapshot.header("etag").unwrap().trim_matches('"');
+    let Value::Object(page) = snapshot.json() else {
+        panic!("missing snapshot");
+    };
+    let Value::Str(hash) = &page["projection_hash"] else {
+        panic!("missing projection hash");
+    };
     let query = |hash: &str, id: &str| {
         let body = format!("{hash}\n{id}");
         raw(
@@ -549,18 +553,37 @@ fn a_local_mane_projection_is_bound_to_the_report_and_current_vcf() {
     let id = "variant-2-123-g-a";
     assert_eq!(query("stale", id).status, 409);
     assert_eq!(query(hash, "variant-2-124-g-a").status, 404);
+    assert_eq!(
+        request(
+            server.port(),
+            "POST",
+            &format!("/runs/{RUN}/map-missense"),
+            &[("Content-Length", "0")]
+        )
+        .status,
+        400
+    );
+    let rows: Vec<_> = log_rows(&m.w)
+        .into_iter()
+        .filter(|row| row[3] == "map" && row[4] == RUN && row[5] == "consequences")
+        .map(|row| row[6].clone())
+        .collect();
+    assert_eq!(rows, ["409", "404", "400"]);
     let project = || {
         let first = query(hash, id);
         assert_eq!(first.status, 200);
         assert!(first.text().contains("preparing"));
-        for _ in 0..30 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(25));
             let response = query(hash, id);
+            assert_eq!(response.status, 200);
             if response.text().contains("ready") {
-                return response.text().to_string();
+                return response.text();
             }
+            assert!(response.text().contains("preparing"));
+            assert!(std::time::Instant::now() < deadline, "scan did not finish");
         }
-        panic!("scan did not finish")
     };
     assert!(project().contains("Cys2Tyr"));
     let original = fs::read_to_string(&model).unwrap();
@@ -573,6 +596,11 @@ fn a_local_mane_projection_is_bound_to_the_report_and_current_vcf() {
     fs::write(&model, original).unwrap();
     install(&record.replace("Cys2Tyr", "Cys2His"));
     assert!(!project().contains("Cys2Tyr"));
+    write(
+        &m.w.root().join(RUN).join(".owngenome-secondary-findings"),
+        "false",
+    );
+    assert_eq!(query(hash, id).status, 409, "visibility changed");
     let log = fs::read_to_string(m.w.state().join("access.log")).unwrap();
     assert!(!log.contains(id) && !log.contains("Cys2Tyr"));
 }
