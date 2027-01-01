@@ -4,6 +4,7 @@
 
 use crate::digest::{FileDigest, Memo, digest, is_sha256, sha256_hex, writable_dir};
 use crate::receipt::{Receipt, compute_key, receipt_path, recipe_hash, sorted_images};
+use crate::stage;
 use crate::upgrade::Stamps;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -748,11 +749,20 @@ impl Action {
     }
 
     /// The tool writes the outputs into the staging folder `name` beside
-    /// each one ([`Action::staged`]); [`Action::seal`] reads them there and
-    /// publishes each to its own path.
+    /// each one ([`Action::staged`]). Set this before [`Action::token`] so the
+    /// token can create the folders and bind them to the run.
     pub fn stage(mut self, name: Option<&str>) -> Self {
         self.stage = name.map(str::to_owned);
         self
+    }
+
+    /// The published and working paths for each output of a staged run.
+    pub fn staged_outputs(&self) -> impl Iterator<Item = (&Path, PathBuf)> {
+        self.outputs.iter().filter_map(|(_, path, _)| {
+            self.stage
+                .as_deref()
+                .map(|name| (path.as_path(), Self::staged(path, name)))
+        })
     }
 
     fn redo(&self, role: &str) -> String {
@@ -970,6 +980,14 @@ impl Action {
             if let Some(assets) = self.assets.as_deref()
                 && let Ok(relative) = path.strip_prefix(assets)
             {
+                if let Some(held) = stamps.as_ref().and_then(|st| st.asset(relative)) {
+                    f.held = held.map(str::to_owned);
+                    f.since = side_since_upgrade(held, f.id.as_deref(), held.is_some());
+                    if f.id.is_some() && held.is_none() {
+                        f.since = Some("was added after the upgrade");
+                    }
+                    continue;
+                }
                 f.since = match &f.id {
                     Some(id) if crate::upgrade::released(assets, relative, id) => Some(SHIPPED),
                     None if f.beside.is_some() => None,
@@ -1134,6 +1152,14 @@ impl Action {
                             )));
                         }
                         let d = self.sample_dir(path);
+                        if let Some((g, _)) = migration
+                            && let Some(root) = &self.assets
+                            && g.path.as_ref().is_some_and(|p| p.starts_with(root))
+                        {
+                            return Err(Refused(
+                                "ERROR: shipped assets cannot verify an old prerequisite. Run the prerequisite step again.".into()
+                            ));
+                        }
                         let snapshot = self.before_receipts(f, d.as_deref(), migration, &mut snaps);
                         for (k, v) in snapshot.map_err(|why| refuse(&why))? {
                             add(qualify(&k), v, origin(false))?;
@@ -1320,11 +1346,18 @@ impl Action {
             .collect())
     }
 
+    fn staged_token(&self, input: String) -> Result<String, Refused> {
+        let Some(name) = self.stage.as_deref() else {
+            return Ok(input);
+        };
+        stage::prepare(&self.checked_dirs(name)?, &input)
+    }
+
     /// The key of the inputs as they are now: take it before the tool runs
     /// and give it to [`Action::seal`] after, so an input replaced while the
     /// tool ran is never recorded as what the output was made from.
     pub fn token(&self) -> Result<String, Refused> {
-        Ok(self.resolve(Look::Whole)?.token)
+        self.staged_token(self.resolve(Look::Whole)?.token)
     }
 
     /// [`Action::token`], and what it saw of each declared file and each
@@ -1333,14 +1366,14 @@ impl Action {
     /// come from one look at the disk.
     pub fn token_presence(&self) -> Result<(String, Vec<(String, bool)>), Refused> {
         let r = self.resolve(Look::Whole)?;
-        Ok((r.token, r.presence))
+        Ok((self.staged_token(r.token)?, r.presence))
     }
 
     /// The CLI also distinguishes an empty file from a missing one, and
     /// names each input the look knew by its mark.
     pub(crate) fn token_listing(&self, presence: bool) -> Result<String, Refused> {
         let r = self.resolve(Look::Quick)?;
-        let mut text = format!("{}\n", r.token);
+        let mut text = format!("{}\n", self.staged_token(r.token)?);
         for role in &r.quick {
             text.push_str(&format!("marked {role}\n"));
         }
@@ -1360,15 +1393,23 @@ impl Action {
     /// when the inputs disagree with each other or a required input has no
     /// receipt.
     pub fn hit(&self) -> Result<Hit, Refused> {
-        self.hit_token().map(|(h, _)| h)
+        self.hit_detail().map(|(h, _, _)| h)
     }
 
-    /// [`Action::hit`], and the [`Action::token`] of the inputs it checked.
+    /// [`Action::hit`] and the token of the inputs it checked. On a miss,
+    /// prepare the requested staging folders as [`Action::token`] does.
     pub fn hit_token(&self) -> Result<(Hit, String), Refused> {
-        self.hit_detail().map(|(h, k, _)| (h, k))
+        let (hit, input, _) = self.hit_detail()?;
+        let token = if hit == Hit::Hit {
+            input
+        } else {
+            self.staged_token(input)?
+        };
+        Ok((hit, token))
     }
 
-    /// [`Action::hit_token`], and on a hit whether the outputs are legacy:
+    /// A read-only check, the input token without staging, and on a hit
+    /// whether the outputs are legacy:
     /// adopted, or made from a legacy input. A legacy output whose inputs
     /// are all verified now misses, so the step runs and its receipt is
     /// verified too.
@@ -1489,7 +1530,7 @@ impl Action {
     /// Records that the outputs these inputs make are the ones readers
     /// find. `before` is the [`Action::token`] taken before the tool ran:
     /// the inputs are read again now, and when any changed meanwhile nothing
-    /// is recorded or published. With a staging folder ([`Action::stage`])
+    /// is recorded or published. For a fresh seal, [`Action::stage`] is required.
     /// the seal reads only the files the tool wrote there, and publishes
     /// each one to its own path by a rename on the same file system; an
     /// output the run did not write is withdrawn with its receipt, so no
@@ -1501,17 +1542,16 @@ impl Action {
     /// reads is the file of the upgrade. When none is known to be another
     /// file but one cannot be shown to be it, [`Sealed::Unknown`].
     pub fn seal(&self, before: &str, adopted: bool) -> Result<Sealed, Refused> {
-        let staged = self.stage.as_deref().filter(|_| !adopted);
-        let Some(name) = staged else {
-            return self.seal_inner(before, adopted, None);
-        };
-        // Before anything is cleaned: a staging folder may be in an output.
         self.outputs_apart()?;
+        if adopted {
+            return self.seal_inner(before, true, None);
+        }
+        let name = self.stage.as_deref().ok_or_else(stage::refused)?;
         // A link in place of a staging folder, or of a file in it, names
         // files this run did not write there, and a relative one names
         // another file once it is moved: nothing is published or removed
         // through it, and the earlier outputs stay as they are.
-        let dirs = self.stage_dirs(name);
+        let dirs = self.checked_dirs(name)?;
         let linked = |p: &Path| {
             Refused(format!(
                 "ERROR: step {}: {} is a symbolic link, so nothing shows that this run wrote what it names. Nothing was recorded.\n  Run the step again.",
@@ -1522,6 +1562,7 @@ impl Action {
         if let Some(d) = dirs.iter().find(|d| d.is_symlink()) {
             return Err(linked(d));
         }
+        let before = stage::claim(&dirs, before)?;
         let link = dirs.iter().find_map(|d| match staged_link(d) {
             Ok(None) => None,
             Ok(Some(p)) => Some(linked(&p)),
@@ -1529,7 +1570,7 @@ impl Action {
         });
         let result = match link {
             Some(refused) => Err(refused),
-            None => self.seal_inner(before, adopted, staged),
+            None => self.seal_inner(before, false, Some(name)),
         };
         // The staging folders never outlive the seal: what the run wrote
         // there is published, or dropped with the run.
@@ -1537,6 +1578,19 @@ impl Action {
             let _ = std::fs::remove_dir_all(d);
         }
         result
+    }
+
+    fn checked_dirs(&self, name: &str) -> Result<BTreeSet<PathBuf>, Refused> {
+        if !stage::valid(name) || self.outputs.is_empty() {
+            return Err(stage::refused());
+        }
+        let dirs = self.stage_dirs(name);
+        if self.outputs.iter().any(|(_, p, _)| {
+            p.file_name().is_none() || dirs.iter().any(|d| p.starts_with(d) || d.starts_with(p))
+        }) {
+            return Err(stage::refused());
+        }
+        Ok(dirs.into_iter().map(|d| way_here(&d, false).end).collect())
     }
 
     /// Where the tool writes `final_path` for the staging folder `name`.

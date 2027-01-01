@@ -4,7 +4,7 @@
 //! while it keeps its stamp; a file that was not there, or has another stamp,
 //! is unknown (docs/design/cache-keys.md, "Prerequisite read"). A file that
 //! ships with OwnGenome came with the checkout, so a look at it says nothing
-//! about the release before: only [`RELEASED`] does.
+//! about the release before: use an explicit pre-upgrade record or consult [`RELEASED`].
 
 use crate::action::{SNAPSHOT, shown};
 use crate::digest::{sha256_hex, stamp, writable_dir};
@@ -25,7 +25,7 @@ pub const RELEASED: &str = "released_assets.tsv";
 
 /// The body is checked as a whole: one truncated at a row boundary reads as
 /// a list of fewer files.
-const FORMAT: &str = "og-stamps-2";
+const FORMAT: &str = "og-stamps-3";
 
 /// The stamp of what was there but could not be read, or of a folder that a
 /// second path leads to: nothing shows what is under it, so no file there is
@@ -36,6 +36,7 @@ const UNLISTED: &str = "unlisted";
 #[derive(Clone, Debug, Default)]
 pub struct Stamps {
     genome: PathBuf,
+    pre_upgrade_assets: bool,
     downloads: Option<PathBuf>,
     map: BTreeMap<String, String>,
 }
@@ -70,6 +71,21 @@ impl Stamps {
 
     fn stamp_of(&self, p: &Path) -> Option<&str> {
         self.map.get(&self.key_of(p)?).map(String::as_str)
+    }
+
+    /// An asset tree is recorded in full or not at all. Even its empty
+    /// folders have entries. Without the root digest (including stamps
+    /// from older versions) we cannot infer the absence of any member.
+    pub(crate) fn asset(&self, relative: &Path) -> Option<Option<&str>> {
+        if !self.pre_upgrade_assets
+            || relative
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        {
+            return None;
+        }
+        self.map.get(&key("a/", Path::new("")))?;
+        Some(self.map.get(&key("a/", relative)).map(String::as_str))
     }
 
     /// Whether the metadata walk covers `p` under GENOME_DIR or OG_DOWNLOADS.
@@ -203,11 +219,34 @@ pub(crate) fn released(assets: &Path, relative: &Path, id: &str) -> bool {
     })
 }
 
+// Record absence only if the entire tree could be listed and hashed.
+fn assets(root: &Path) -> io::Result<BTreeMap<String, String>> {
+    if !fs::symlink_metadata(root)?.is_dir() {
+        return Err(io::Error::other("no shipped asset directory"));
+    }
+    let mut entries = BTreeMap::new();
+    let mut todo = vec![PathBuf::new()];
+    while let Some(rel) = todo.pop() {
+        let p = root.join(&rel);
+        let meta = fs::symlink_metadata(&p)?;
+        if meta.is_dir() {
+            for e in fs::read_dir(&p)? {
+                todo.push(rel.join(e?.file_name()));
+            }
+        } else if !meta.is_file() {
+            return Err(io::Error::other("incomplete asset tree"));
+        }
+        let d = crate::digest::digest(&p, None)?;
+        entries.insert(key("a/", &rel), format!("sha256:{}", d.sha256));
+    }
+    Ok(entries)
+}
+
 fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> {
     let (header, body) = text.split_once('\n')?;
     if header != "og-stamps-1" {
         let (version, checksum) = header.split_once('\t')?;
-        if version != FORMAT || checksum != sha256_hex(body.as_bytes()) {
+        if !matches!(version, FORMAT | "og-stamps-2") || checksum != sha256_hex(body.as_bytes()) {
             return None;
         }
     }
@@ -218,6 +257,7 @@ fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> 
     }
     Some(Stamps {
         genome: genome.to_path_buf(),
+        pre_upgrade_assets: header.split_once('\t').is_some_and(|(v, _)| v == FORMAT),
         downloads: downloads.map(Path::to_path_buf),
         map,
     })
@@ -229,6 +269,32 @@ fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> 
 /// GENOME_DIR, or that are damaged, are an error: stamps taken later would
 /// vouch for the files as they are then.
 pub fn load_or_record(genome: &Path, downloads: Option<&Path>) -> Result<Option<Stamps>, String> {
+    // First use may follow a release checkout. Never infer what shipped
+    // with the previous release from the bytes installed today.
+    record(genome, downloads, None)
+}
+
+/// Record the still-installed assets before replacing the checkout. This is
+/// an explicit assertion by the upgrader about the origin of the tree.
+/// An earlier record always wins, even one with no asset evidence.
+pub fn prepare_upgrade(
+    genome: &Path,
+    downloads: Option<&Path>,
+    old_assets: &Path,
+) -> Result<(), String> {
+    const UNAVAILABLE: &str = "ERROR: no complete pre-upgrade asset record is available. Steps using shipped assets must run again.";
+    let stamps = record(genome, downloads, Some(old_assets))
+        .map_err(|_| UNAVAILABLE)?
+        .ok_or(UNAVAILABLE)?;
+    stamps.asset(Path::new("")).flatten().ok_or(UNAVAILABLE)?;
+    Ok(())
+}
+
+fn record(
+    genome: &Path,
+    downloads: Option<&Path>,
+    shipped: Option<&Path>,
+) -> Result<Option<Stamps>, String> {
     let dir = genome.join(SNAPSHOT);
     let file = dir.join(STAMPS);
     let damaged = || {
@@ -266,6 +332,10 @@ pub fn load_or_record(genome: &Path, downloads: Option<&Path>) -> Result<Option<
             }
             _ => {}
         }
+    }
+    // A failed preparation must leave the first record available for a retry.
+    if let Some(root) = shipped {
+        map.extend(assets(root).map_err(|e| format!("cannot record shipped assets: {e}"))?);
     }
     if let Err(e) = fs::create_dir_all(&dir) {
         return fail(e);
