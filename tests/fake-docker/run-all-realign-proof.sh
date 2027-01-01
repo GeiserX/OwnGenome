@@ -481,4 +481,61 @@ run_expect 1 ansibind-change env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -
 output_has ansibind-change 'unverified alignment'
 [ "$(calls)" = "$n" ] || fail "bare -ansi-log hid --minimap2_index change in recovery proof"
 
+# Capture BED mutated mid-run after DeepVariant wrote the receipt must refuse proof issuance.
+vendor bedmid
+mid_bed=$CASE_WORK/mid-kit.bed
+printf 'chr1\t100\t200\n' > "$mid_bed"
+bed_sha_before=$(sha "$mid_bed")
+run_expect 1 bedmid-run env FAKE_ALIGNMENT_ROUTE=miss FAKE_MUTATE_CAPTURE_BED_MIDRUN="$mid_bed" "$launch" "$id" female --model_type WES --capture_bed "$mid_bed"
+output_has bedmid-run 'cannot bind the recovered alignment'
+[ ! -e "$proof" ] || fail "issued recovery proof after mid-run capture BED replacement"
+[ "$(sha "$mid_bed")" != "$bed_sha_before" ] || fail "mid-run capture BED fixture did not mutate"
+
+# Damaged recovery receipts (embedded NUL byte or missing final LF) must fail both issuance and reuse.
+vendor recnul
+run_expect 1 recnul-issue env FAKE_ALIGNMENT_ROUTE=miss FAKE_CORRUPT_RECEIPT_NUL=1 "$launch" "$id" male
+output_has recnul-issue 'cannot bind the recovered alignment'
+[ ! -e "$proof" ] || fail "issued recovery proof from receipt containing embedded NUL byte"
+vendor recnolf
+run_expect 1 recnolf-issue env FAKE_ALIGNMENT_ROUTE=miss FAKE_CORRUPT_RECEIPT_NOLF=1 "$launch" "$id" male
+output_has recnolf-issue 'cannot bind the recovered alignment'
+[ ! -e "$proof" ] || fail "issued recovery proof from receipt missing final LF"
+vendor recdam
+run_expect 0 recdam-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
+[ -f "$proof" ] || fail "missing proof before damaged-receipt reuse checks"
+rec_dam=$(find "$sample/aligned/realigned" -name '.calls-*.tsv' | head -n 1)
+cp "$rec_dam" "$CASE_WORK/recdam.orig"
+{ head -n 1 "$CASE_WORK/recdam.orig"; tail -n +2 "$CASE_WORK/recdam.orig" | { IFS= read -r rl; printf '%s\000%s\n' "${rl:0:${#rl}-4}" "${rl:${#rl}-4}"; cat; }; } > "$rec_dam"
+n=$(calls)
+run_expect 1 recdam-nul-reuse env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has recdam-nul-reuse 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused calls with embedded NUL in recovery receipt"
+dam_sz=$(wc -c < "$CASE_WORK/recdam.orig" | tr -d ' ')
+head -c $((dam_sz - 1)) "$CASE_WORK/recdam.orig" > "$rec_dam"
+n=$(calls)
+run_expect 1 recdam-nolf-reuse env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has recdam-nolf-reuse 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused calls with missing final LF in recovery receipt"
+
+# Bare -N must not swallow a following option, while -N <addr> and -N=<addr> preserve reuse.
+vendor noptbind
+run_expect 0 noptbind-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male -N --minimap2_index=/data/a.mmi
+[ -f "$proof" ] || fail "missing proof for bare -N run"
+run_expect 0 noptbind-addr env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -N user@example.com --minimap2_index=/data/a.mmi
+output_has noptbind-addr 'Using verified calls from'
+run_expect 0 noptbind-eq env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -N=user --minimap2_index=/data/a.mmi
+output_has noptbind-eq 'Using verified calls from'
+n=$(calls)
+run_expect 1 noptbind-change env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -N --minimap2_index=/data/b.mmi
+output_has noptbind-change 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "bare -N hid --minimap2_index change in recovery proof"
+
+# WES recovery with capture_bed only in -params-file (no explicit --capture_bed) must decline proof cleanly.
+vendor wespf
+pf_yml=$CASE_WORK/wes-params.yml
+printf 'capture_bed: %s\n' "$mid_bed" > "$pf_yml"
+run_expect 1 wespf-run env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female --model_type WES -params-file "$pf_yml"
+output_has wespf-run 'pass --capture_bed on the command line'
+[ ! -e "$proof" ] || fail "issued WES recovery proof without explicit --capture_bed"
+
 echo "Recovered calls: links, optional failures, a restart, aligner binding and a change of format passed"

@@ -590,11 +590,11 @@ _pa_i=0
 while (( _pa_i < ${#NFO[@]} )); do
   _pa_arg=${NFO[_pa_i]}
   case "$_pa_arg" in
-    --max_cpus|--max_memory|--max_time|--publish_dir_mode|--publish_bam_mode|--tools|--outdir|--model_type|--capture_bed|-qs|-queue-size|-poll-interval|-name|-N|-log)
+    --max_cpus|--max_memory|--max_time|--publish_dir_mode|--publish_bam_mode|--tools|--outdir|--model_type|--capture_bed|-qs|-queue-size|-poll-interval|-name|-log)
       _pa_i=$((_pa_i + 2)) ;;
     --max_cpus=*|--max_memory=*|--max_time=*|--publish_dir_mode=*|--publish_bam_mode=*|--tools=*|--outdir=*|--model_type=*|--capture_bed=*|-w=*|-work-dir=*|-ansi-log=*|-qs=*|-queue-size=*|-poll-interval=*|-name=*|-N=*|-log=*|-resume=*|-with-report=*|-with-trace=*|-with-timeline=*|-with-dag=*|-with-weblog=*)
       _pa_i=$((_pa_i + 1)) ;;
-    -resume|-with-report|-with-trace|-with-timeline|-with-dag|-with-weblog)
+    -N|-resume|-with-report|-with-trace|-with-timeline|-with-dag|-with-weblog)
       _pa_next=$((_pa_i + 1))
       if (( _pa_next < ${#NFO[@]} )) && [[ ${NFO[_pa_next]} != -* ]]; then _pa_i=$((_pa_i + 2))
       else _pa_i=$((_pa_i + 1)); fi ;;
@@ -606,16 +606,28 @@ while (( _pa_i < ${#NFO[@]} )); do
   esac
 done
 unset _pa_i _pa_arg _pa_next
+PROOF_CAPTURE_BED=$RUN_CAPTURE
+if [[ -n $PROOF_CAPTURE_BED && $PROOF_CAPTURE_BED != /* ]]; then PROOF_CAPTURE_BED=$S/nextflow/$PROOF_CAPTURE_BED; fi
+PROOF_PAR_BED=""
+if [ "$SEX" = male ]; then PROOF_PAR_BED=$PGP_ROOT/assets/par_grch38.bed; fi
+PRE_CAPTURE_BED_SHA="" PRE_PAR_BED_SHA=""
 call_binding() (
   set -o pipefail
   local key=$1 gen=$2 pair=$S/aligned/realigned/$1/$2/${SAMPLE}_sorted.bam file digest decode
-  local capture_file=$RUN_CAPTURE par_bed=""
+  local mode=${3:-reuse}
+  local capture_file=$PROOF_CAPTURE_BED par_bed=$PROOF_PAR_BED
   local receipt=$S/aligned/realigned/$1/.calls-$2.tsv r_line r_key r_gen r_bam_sha r_bai_sha r_src_sha
   local tab=$'\t' hdr_re row_re f_name f_sum r_rows=0
+  local -a r_canon=()
   local -A r_call_sha=()
   local links=true
   local gv=${V%.vcf.gz}.g.vcf.gz
   [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
+  if [ "$RUN_MODEL" = WES ] && [ -z "$capture_file" ]; then exit 1; fi
+  if [ "$mode" = issue ]; then
+    if [ -n "$capture_file" ] && [[ ! $PRE_CAPTURE_BED_SHA =~ ^[0-9a-f]{64}$ ]]; then exit 1; fi
+    if [ -n "$par_bed" ] && [[ ! $PRE_PAR_BED_SHA =~ ^[0-9a-f]{64}$ ]]; then exit 1; fi
+  fi
   [ -d "$S" ] && [ ! -L "$S" ] && plain_path "$G" "$SAMPLE" || exit 1
   plain_path "$S" "aligned/realigned/$key/$gen" || exit 1
   plain_path "$S" "vcf" || exit 1
@@ -625,6 +637,7 @@ call_binding() (
   {
     IFS= read -r r_line || exit 1
     [[ $r_line =~ $hdr_re ]] || exit 1
+    r_canon=("$r_line")
     r_key=${BASH_REMATCH[1]} r_gen=${BASH_REMATCH[2]} r_bam_sha=${BASH_REMATCH[3]} r_bai_sha=${BASH_REMATCH[4]} r_src_sha=${BASH_REMATCH[5]}
     [[ $r_key == "$key" && $r_gen == "$gen" ]] || exit 1
     while IFS= read -r r_line || [ -n "$r_line" ]; do
@@ -636,16 +649,16 @@ call_binding() (
       esac
       [[ -z ${r_call_sha[$f_name]+x} ]] || exit 1
       r_call_sha[$f_name]=$f_sum
+      r_canon+=("$r_line")
       r_rows=$((r_rows + 1))
     done
   } < "$receipt"
   [ "$r_rows" -eq 5 ] || exit 1
+  printf '%s\n' "${r_canon[@]}" | cmp -s - "$receipt" || exit 1
   whole_record "$CALLED_FROM" && ! grep -qx unchecked "$CALLED_FROM" &&
     grep -q "^${kind,,}"$'\t' "$CALLED_FROM" || exit 1
   decode=${alignment_options[cram_ref]:-}
   if [[ -n $decode && $decode != /* ]]; then decode=$S/nextflow/$decode; fi
-  if [[ -n $capture_file && $capture_file != /* ]]; then capture_file=$S/nextflow/$capture_file; fi
-  if [ "$SEX" = male ]; then par_bed=$PGP_ROOT/assets/par_grch38.bed; fi
   {
     printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$SEX" "$alignment" "$r_src_sha" "$RUN_MODEL" "$REGIONS" "$capture_file" \
       "${DV_GPU:-}" "$effective_aligner" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
@@ -662,6 +675,10 @@ call_binding() (
       if [ "$file" = "$alignment" ] && [ "$digest" != "$r_src_sha" ]; then exit 1; fi
       if [ "$file" = "$pair" ] && [ "$digest" != "$r_bam_sha" ]; then exit 1; fi
       if [ "$file" = "$pair.bai" ] && [ "$digest" != "$r_bai_sha" ]; then exit 1; fi
+      if [ "$mode" = issue ]; then
+        if [ -n "$capture_file" ] && [ "$file" = "$capture_file" ] && [ "$digest" != "$PRE_CAPTURE_BED_SHA" ]; then exit 1; fi
+        if [ -n "$par_bed" ] && [ "$file" = "$par_bed" ] && [ "$digest" != "$PRE_PAR_BED_SHA" ]; then exit 1; fi
+      fi
       case "$file" in
         "$V"|"$V.tbi"|"$gv"|"$gv.tbi"|"$gv.pair.tsv")
           [ "$digest" = "${r_call_sha[${file##*/}]:-}" ] || exit 1 ;;
@@ -1659,6 +1676,14 @@ RUN_READS=(r1 r2) RUN_MAKES=()
 if [ -n "$f1" ]; then RUN_MAKES+=(bam); else RUN_READS+=("${kind,,}"); fi
 if [ -n "$fv" ]; then RUN_READS+=(vcf); else RUN_MAKES+=(vcf); fi
 [ -z "$NOBAM" ] || [ -n "$CALLED_NOW" ] || CALLED_NOW=$(called_from "${RUN_READS[@]}") || CALLED_NOW=""
+if [[ -z $fv && $G -ef $NF_OUTDIR ]]; then
+  if [ -n "$PROOF_CAPTURE_BED" ] && [[ -s $PROOF_CAPTURE_BED && -f $PROOF_CAPTURE_BED && -r $PROOF_CAPTURE_BED ]]; then
+    PRE_CAPTURE_BED_SHA=$(_digest sha256 "$PROOF_CAPTURE_BED" 2>/dev/null) || PRE_CAPTURE_BED_SHA=""
+  fi
+  if [ -n "$PROOF_PAR_BED" ] && [[ -s $PROOF_PAR_BED && -f $PROOF_PAR_BED && ! -L $PROOF_PAR_BED && -r $PROOF_PAR_BED ]]; then
+    PRE_PAR_BED_SHA=$(_digest sha256 "$PROOF_PAR_BED" 2>/dev/null) || PRE_PAR_BED_SHA=""
+  fi
+fi
 rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 # Without the BAM these steps would write over fuller files of an earlier run.
 set_aside_steps "$LAST_RUN" ${LESS_STEPS[@]+"${LESS_STEPS[@]}"} || exit 1
@@ -1906,8 +1931,12 @@ fi
 # The proof needs the alignment and the calls whole, and no more: a failed optional step stays a failure of its own.
 if [[ $rc == 0 && $route_ok == true && -z $fv && $G -ef $NF_OUTDIR ]]; then
   if [[ $alignment_route == hit || $alignment_route == miss ]]; then
-    if ! made 02 || ! made 03 || [[ -n ${OPEN[alignment]:-}${BAD[alignment]:-}${OPEN[deepvariant]:-}${BAD[deepvariant]:-} ]] || ! current=$(called_from "${RUN_READS[@]}") || [ "$current" != "$CALLED_NOW" ] ||
-       ! binding=$(call_binding "$route_key" "$generation"); then
+    if [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then
+      echo 'ERROR: cannot bind a WES recovery proof without an explicit --capture_bed path; pass --capture_bed on the command line.' >&2
+      rm -f "$CALL_PROOF"
+      failed=1 OPTIN=()
+    elif ! made 02 || ! made 03 || [[ -n ${OPEN[alignment]:-}${BAD[alignment]:-}${OPEN[deepvariant]:-}${BAD[deepvariant]:-} ]] || ! current=$(called_from "${RUN_READS[@]}") || [ "$current" != "$CALLED_NOW" ] ||
+       ! binding=$(call_binding "$route_key" "$generation" issue); then
       echo 'ERROR: cannot bind the recovered alignment to its completed calls.' >&2
       failed=1 OPTIN=()
     else

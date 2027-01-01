@@ -108,6 +108,20 @@ if [[ ${1:-} == run && -n ${FAKE_ALIGNMENT_ROUTE:-} ]]; then
         head -n 1 "$root/aligned/realigned/$key/.calls-$gen.tsv" > "$root/aligned/realigned/$key/.calls-$gen.tsv.trunc"
         mv -f "$root/aligned/realigned/$key/.calls-$gen.tsv.trunc" "$root/aligned/realigned/$key/.calls-$gen.tsv"
       fi
+      if [ -n "${FAKE_CORRUPT_RECEIPT_NUL:-}" ]; then
+        rf=$root/aligned/realigned/$key/.calls-$gen.tsv
+        { head -n 1 "$rf"; tail -n +2 "$rf" | { IFS= read -r l1; printf '%s\000%s\n' "${l1:0:${#l1}-4}" "${l1:${#l1}-4}"; cat; }; } > "$rf.nul"
+        mv -f "$rf.nul" "$rf"
+      fi
+      if [ -n "${FAKE_CORRUPT_RECEIPT_NOLF:-}" ]; then
+        rf=$root/aligned/realigned/$key/.calls-$gen.tsv
+        sz=$(wc -c < "$rf" | tr -d ' ')
+        head -c $((sz - 1)) "$rf" > "$rf.nolf"
+        mv -f "$rf.nolf" "$rf"
+      fi
+      if [ -n "${FAKE_MUTATE_CAPTURE_BED_MIDRUN:-}" ] && [ -f "$FAKE_MUTATE_CAPTURE_BED_MIDRUN" ]; then
+        printf 'chr1\t100\t999\n' > "$FAKE_MUTATE_CAPTURE_BED_MIDRUN"
+      fi
       if [ -n "${FAKE_MUTATE_SOURCE_MIDRUN:-}" ] && [ -n "$src_align" ] && [ -f "$src_align" ]; then
         orig_byte=$(dd if="$src_align" bs=1 skip=1100000 count=1 status=none | od -An -tu1 | tr -d ' \n')
         if [ "${orig_byte:-0}" -eq 88 ]; then repl_byte=Y; else repl_byte=X; fi
