@@ -16,6 +16,7 @@ use std::path::Path;
 pub(crate) struct Snapshot {
     pub body: String,
     pub hash: String,
+    pub projection_hash: String,
     pub active: bool,
     pub results: Value,
     /// The scope of the summary `results` was built from.
@@ -106,20 +107,41 @@ impl Snapshot {
         if latest.as_ref().map(Publication::run_id) != run_id {
             return Err("run changed during snapshot".into());
         }
-        let body = dumps_compact(&obj([
-            ("state", state),
-            ("results", results.clone()),
-            ("summary_run_id", producer),
-        ]));
+        let (body, projection_hash) = page(state, &results, producer);
         let hash = hex(&Sha256::digest(body.as_bytes()));
         Ok(Self {
             body,
             hash,
+            projection_hash,
             active: st.run == RunState::Running,
             results,
             scope,
         })
     }
+}
+
+fn page(state: Value, results: &Value, producer: Value) -> (String, String) {
+    // Keep the full telemetry in the page and its ETag. A local VCF scan
+    // may outlive many disk updates, but must still match this publication,
+    // its gated findings and the rest of the run state.
+    let mut stable = state.clone();
+    if let Value::Object(fields) = &mut stable
+        && let Some(Value::Object(plugins)) = fields.get_mut("plugins")
+        && let Some(Value::Object(ops)) = plugins.get_mut("ops")
+    {
+        ops.shift_remove("disk");
+    }
+    let mut doc = obj([
+        ("state", stable),
+        ("results", results.clone()),
+        ("summary_run_id", producer),
+    ]);
+    let hash = hex(&Sha256::digest(dumps_compact(&doc).as_bytes()));
+    if let Value::Object(fields) = &mut doc {
+        fields.insert("state".into(), state);
+        fields.insert("projection_hash".into(), s(&hash));
+    }
+    (dumps_compact(&doc), hash)
 }
 
 pub(crate) fn published_addons(addons: &mut Value, publication: &Publication) {
@@ -244,6 +266,25 @@ fn disk_for_display(disk: &mut Obj) {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    #[test]
+    fn free_bytes_can_change_between_protein_polls() {
+        let poll = |free: u64, visible: bool, run: &str| {
+            let state = loads(&format!(
+                r#"{{"plugins":{{"ops":{{"disk":[{{"free_bytes":{free}}}]}},"family":{{"child":false}}}}}}"#
+            ))
+            .unwrap();
+            page(state, &obj([("visible", Value::Bool(visible))]), s(run))
+        };
+        let (before, key) = poll(500 << 30, true, "first");
+        let (after, next) = poll(499 << 30, true, "first");
+        assert_ne!(before, after);
+        assert!(before.contains(&format!(r#""projection_hash":"{key}""#)));
+        assert!(after.contains(&format!(r#""projection_hash":"{key}""#)));
+        assert_eq!(key, next, "a disk update invalidated the next poll");
+        assert_ne!(key, poll(499 << 30, false, "first").1);
+        assert_ne!(key, poll(499 << 30, true, "second").1);
+    }
 
     #[test]
     fn disk_capacity_changes_do_not_invalidate_a_report_snapshot() {

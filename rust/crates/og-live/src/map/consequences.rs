@@ -164,7 +164,6 @@ fn scan(mut input: impl BufRead, wanted: &Targets) -> Option<Hits> {
 #[derive(PartialEq, Eq)]
 struct Identity {
     run: String,
-    snapshot: String,
     requested: Targets,
     file: (u64, u64, u64, i64, i64, i64, i64),
 }
@@ -197,9 +196,25 @@ pub(crate) struct Cache(Arc<Mutex<Slots>>);
 
 impl Cache {
     fn lookup(&self, key: Identity, file: File) -> State {
+        self.lookup_with(key, move |requested| {
+            og_io::reader(file)
+                .ok()
+                .and_then(|input| scan(input, requested))
+        })
+    }
+
+    fn lookup_with(
+        &self,
+        key: Identity,
+        read: impl FnOnce(&Targets) -> Option<Hits> + Send + std::panic::UnwindSafe + 'static,
+    ) -> State {
         let mut slots = lock(&self.0);
         if let Some(i) = slots.iter().position(|(saved, _)| *saved == key) {
             let entry = slots.remove(i).expect("index under lock");
+            // Report a failed attempt once. The next explicit request may retry.
+            if matches!(entry.1, State::Failed) {
+                return State::Failed;
+            }
             let state = entry.1.clone();
             slots.push_back(entry);
             return state;
@@ -216,9 +231,8 @@ impl Cache {
         if std::thread::Builder::new()
             .name("report-mane".into())
             .spawn(move || {
-                let result = og_io::reader(file)
-                    .ok()
-                    .and_then(|input| scan(input, &requested));
+                // Publish a failure even on unwind so other runs can start.
+                let result = std::panic::catch_unwind(|| read(&requested)).ok().flatten();
                 let mut slots = lock(&job);
                 if let Some((_, state)) =
                     slots.iter_mut().find(|(_, s)| matches!(s, State::Scanning))
@@ -259,40 +273,43 @@ fn checked(root: &Path, change: &Change, rebuild: &mut bool) -> Option<Value> {
 }
 
 pub(crate) fn serve(req: &mut Req<'_>, name: &str) -> io::Result<()> {
+    let refuse = |req: &mut Req<'_>, status| {
+        req.log("map", name, "consequences", status);
+        req.deny(status, None)
+    };
     let Some(run) = req.live.run(name).filter(|v| !v.is_family()) else {
-        return req.deny(404, None);
+        return refuse(req, 404);
     };
     let Some(n) = req
         .header("content-length")
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| (1..=65536).contains(n))
     else {
-        return req.deny(400, None);
+        return refuse(req, 400);
     };
     let payload = req.read_body(n)?;
     let Ok(requested) = std::str::from_utf8(&payload) else {
-        return req.deny(400, None);
+        return refuse(req, 400);
     };
     let Some((hash, ids)) = requested.split_once('\n') else {
-        return req.deny(400, None);
+        return refuse(req, 400);
     };
     let Ok(snapshot) = crate::snapshot::Snapshot::read(req.live, &run) else {
-        return req.deny(409, None);
+        return refuse(req, 409);
     };
-    if snapshot.active || snapshot.hash != hash {
-        return req.deny(409, None);
+    if snapshot.active || snapshot.projection_hash != hash {
+        return refuse(req, 409);
     }
     let wanted = targets(&snapshot.results, ids);
     if wanted.is_empty() || wanted.len() > 512 {
-        return req.deny(404, None);
+        return refuse(req, 404);
     }
     let root = &req.live.root;
     let Some((file, m)) = source(root, name) else {
-        return req.deny(404, None);
+        return refuse(req, 404);
     };
     let key = Identity {
         run: name.into(),
-        snapshot: snapshot.hash,
         requested: wanted,
         file: (
             m.dev(),
@@ -306,7 +323,7 @@ pub(crate) fn serve(req: &mut Req<'_>, name: &str) -> io::Result<()> {
     };
     let result = match req.live.mane.lookup(key, file) {
         State::Scanning => obj([("state", s("preparing"))]),
-        State::Failed => return req.deny(404, None),
+        State::Failed => return refuse(req, 404),
         State::Complete(hits) => {
             let mut rebuild = false;
             let changes = hits
@@ -390,26 +407,57 @@ mod tests {
             1
         );
     }
+    fn key(run: &str) -> Identity {
+        Identity {
+            run: run.into(),
+            requested: Targets::new(),
+            file: (1, 2, 3, 4, 5, 6, 7),
+        }
+    }
+
+    fn wait(cache: &Cache, run: &str) -> State {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let state = cache.lookup_with(key(run), |_| panic!("unexpected new scan"));
+            if !matches!(state, State::Scanning) {
+                return state;
+            }
+            assert!(std::time::Instant::now() < deadline, "worker stayed busy");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn completed_scans_are_not_lost_when_another_run_polls() {
         let cache = Cache::default();
-        let key = |run: &str| Identity {
-            run: run.into(),
-            snapshot: "snapshot".into(),
-            requested: Targets::new(),
-            file: (1, 2, 3, 4, 5, 6, 7),
-        };
-        let lookup = |run: &str| cache.lookup(key(run), File::open("/dev/null").unwrap());
         for run in ["first", "second"] {
-            assert!(matches!(lookup(run), State::Scanning));
-            for _ in 0..100 {
-                if matches!(lookup(run), State::Failed) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            assert!(matches!(lookup(run), State::Failed));
+            assert!(matches!(
+                cache.lookup_with(key(run), |_| Some(Hits::new())),
+                State::Scanning
+            ));
+            assert!(matches!(wait(&cache, run), State::Complete(_)));
         }
-        assert!(matches!(lookup("first"), State::Failed));
+        assert!(matches!(wait(&cache, "first"), State::Complete(_)));
+    }
+
+    #[test]
+    fn a_temporary_read_error_can_be_retried() {
+        let cache = Cache::default();
+        cache.lookup_with(key("first"), |_| None);
+        assert!(matches!(wait(&cache, "first"), State::Failed));
+        assert!(matches!(
+            cache.lookup_with(key("first"), |_| Some(Hits::new())),
+            State::Scanning
+        ));
+        assert!(matches!(wait(&cache, "first"), State::Complete(_)));
+    }
+
+    #[test]
+    fn a_worker_panic_releases_the_scanner() {
+        let cache = Cache::default();
+        cache.lookup_with(key("first"), |_| panic!("planted worker panic"));
+        assert!(matches!(wait(&cache, "first"), State::Failed));
+        cache.lookup_with(key("second"), |_| Some(Hits::new()));
+        assert!(matches!(wait(&cache, "second"), State::Complete(_)));
     }
 }
