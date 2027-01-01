@@ -548,6 +548,62 @@ printf 'model_type: WES\ncapture_bed: %s\n' "$mid_bed" > "$pf_both"
 ext_cfg=$CASE_WORK/ext.config
 printf 'params.model_type = "WES"\nparams.capture_bed = "%s"\n' "$mid_bed" > "$ext_cfg"
 
+# Fresh reusable recovery proof (built with the small reference before reseeding the large validation fixture)
+# proves valid no-config reuse immediately before and after the 8-flag refusal matrix.
+vendor extreuse
+run_expect 0 extreuse-init env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
+[ -f "$proof" ] || fail "missing proof before external-config reuse matrix"
+run_expect 0 extreuse-ok-before env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has extreuse-ok-before 'Using verified calls from'
+for spec in \
+  "pf-sep:-params-file:$pf_both" \
+  "pf-eq:-params-file=$pf_both" \
+  "c-sep:-c:$ext_cfg" \
+  "c-eq:-c=$ext_cfg" \
+  "config-sep:-config:$ext_cfg" \
+  "config-eq:-config=$ext_cfg" \
+  "C-sep:-C:$ext_cfg" \
+  "C-eq:-C=$ext_cfg"; do
+  lbl=${spec%%:*}
+  rest=${spec#*:}
+  if [[ $rest == *:* ]]; then
+    flag=${rest%%:*} val=${rest#*:}
+    ext_args=("$flag" "$val")
+  else
+    ext_args=("$rest")
+  fi
+  n=$(calls)
+  run_expect 2 "extreuse-${lbl}" env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male "${ext_args[@]}"
+  output_has "extreuse-${lbl}" 'cannot be used with automatic alignment recovery'
+  output_has "extreuse-${lbl}" 'explicit CLI flags'
+  [ "$(calls)" = "$n" ] || fail "launched recovery reuse with ${ext_args[*]}"
+done
+run_expect 0 extreuse-ok-after env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
+output_has extreuse-ok-after 'Using verified calls from'
+
+# Known deferred recovery retry (INPUT=bam + SKIP_VALIDATION=true + proven recovery calls) must refuse -c before launch.
+vendor extretry
+seed_proven_recovery_calls "$sample"
+n=$(calls)
+run_expect 2 extretry-c env INPUT=bam "$launch" "$id" male -c "$ext_cfg"
+output_has extretry-c '-c cannot be used with automatic alignment recovery'
+output_has extretry-c 'explicit CLI flags'
+[ "$(calls)" = "$n" ] || fail "launched known deferred recovery retry with -c"
+
+# Separate --outdir deferred recovery with -params-file must fail before import_pair and leave no imported BAM/BAI in the primary sample.
+vendor extout
+run_expect 1 extout-pf env FAKE_ALIGNMENT_ROUTE=hit "$launch" "$id" male --outdir "$CASE_WORK/ext-results" -params-file "$pf_both"
+output_has extout-pf '-params-file cannot be used with automatic alignment recovery'
+output_has extout-pf 'explicit CLI flags'
+! compgen -G "$sample/aligned/realigned/*/*/${id}_sorted.bam*" >/dev/null || fail "imported recovered pair into primary sample under separate --outdir with -params-file"
+
+# Defense in depth: primary-root deferred recovery (SKIP_VALIDATION=true) with -params-file must still refuse proof issuance.
+vendor extdef
+run_expect 1 extdef-pf-both env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female -params-file "$pf_both"
+output_has extdef-pf-both '-params-file cannot be used with automatic alignment recovery'
+output_has extdef-pf-both 'explicit CLI flags'
+[ ! -e "$proof" ] || fail "issued deferred recovery proof with -params-file"
+
 seed_reference "$GENOME_DIR"
 vendor extrec
 n=$(calls)
@@ -557,7 +613,14 @@ output_has extrec-pf-both 'explicit CLI flags'
 [ "$(calls)" = "$n" ] || fail "launched automatic recovery with -params-file"
 [ ! -e "$proof" ] || fail "issued proof for refused -params-file recovery"
 
-for spec in   "pf-eq:-params-file=$pf_both"   "c-sep:-c:$ext_cfg"   "c-eq:-c=$ext_cfg"   "config-sep:-config:$ext_cfg"   "config-eq:-config=$ext_cfg"   "C-sep:-C:$ext_cfg"   "C-eq:-C=$ext_cfg"; do
+for spec in \
+  "pf-eq:-params-file=$pf_both" \
+  "c-sep:-c:$ext_cfg" \
+  "c-eq:-c=$ext_cfg" \
+  "config-sep:-config:$ext_cfg" \
+  "config-eq:-config=$ext_cfg" \
+  "C-sep:-C:$ext_cfg" \
+  "C-eq:-C=$ext_cfg"; do
   lbl=${spec%%:*}
   rest=${spec#*:}
   if [[ $rest == *:* ]]; then
@@ -572,32 +635,6 @@ for spec in   "pf-eq:-params-file=$pf_both"   "c-sep:-c:$ext_cfg"   "c-eq:-c=$ex
   output_has "extrec-${lbl}" 'explicit CLI flags'
   [ "$(calls)" = "$n" ] || fail "launched automatic recovery with ${ext_args[*]}"
   [ ! -e "$proof" ] || fail "issued proof for refused ${ext_args[*]} recovery"
-done
-
-# Defense in depth: deferred recovery (SKIP_VALIDATION=true) with -params-file must still refuse proof issuance.
-vendor extdef
-run_expect 1 extdef-pf-both env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female -params-file "$pf_both"
-output_has extdef-pf-both '-params-file cannot be used with automatic alignment recovery'
-output_has extdef-pf-both 'explicit CLI flags'
-[ ! -e "$proof" ] || fail "issued deferred recovery proof with -params-file"
-
-# Recovery proof reuse with any external config / params-file flag must be refused before launch.
-id=linked
-[ -f "$GENOME_DIR/$id/nextflow/realigned-calls.tsv" ] || fail "missing proof on linked before external-config reuse checks"
-for spec in   "pf-sep:-params-file:$pf_both"   "pf-eq:-params-file=$pf_both"   "c-sep:-c:$ext_cfg"   "c-eq:-c=$ext_cfg"   "config-sep:-config:$ext_cfg"   "config-eq:-config=$ext_cfg"   "C-sep:-C:$ext_cfg"   "C-eq:-C=$ext_cfg"; do
-  lbl=${spec%%:*}
-  rest=${spec#*:}
-  if [[ $rest == *:* ]]; then
-    flag=${rest%%:*} val=${rest#*:}
-    ext_args=("$flag" "$val")
-  else
-    ext_args=("$rest")
-  fi
-  n=$(calls)
-  run_expect 2 "extreuse-${lbl}" env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male "${ext_args[@]}"
-  output_has "extreuse-${lbl}" 'cannot be used with automatic alignment recovery'
-  output_has "extreuse-${lbl}" 'explicit CLI flags'
-  [ "$(calls)" = "$n" ] || fail "launched recovery reuse with ${ext_args[*]}"
 done
 
 # Normal non-recovery run (matching GRCh38 BAM) with -params-file and -c remains completely unaffected.

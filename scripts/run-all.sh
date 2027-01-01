@@ -1196,6 +1196,10 @@ if [ -z "$proven_recovery_calls" ] && [ "$decision" = deferred ] && [ -n "$align
    [ -d "$NF_OUTDIR/$SAMPLE/vcf" ] && [ -n "$(ls -A "$NF_OUTDIR/$SAMPLE/vcf")" ] &&
    recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
   proven_recovery_calls=1
+  if [ -n "$EXT_CONFIG_FLAG" ]; then
+    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+    exit 2
+  fi
 fi
 keep_other_files || exit 2
 NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
@@ -1881,6 +1885,7 @@ PRODUCERS[02]=ALIGN_MINIMAP2
 PRODUCERS[03]=DEEPVARIANT
 # ALIGN_MINIMAP2 and its index are idle for recovered reads. Count the
 # shards, including cached tasks. An empty or aborted publication never passes.
+ext_config_refused=false
 if [ -n "$alignment" ] && { [ -n "$alignment_route" ] || ! "$route_ok"; }; then
   case "$alignment_route" in
     hit) PRODUCERS[02]=ALIGNMENT_PRECHECK,VERIFY_REALIGN ;;
@@ -1892,11 +1897,18 @@ if [ -n "$alignment" ] && { [ -n "$alignment_route" ] || ! "$route_ok"; }; then
   fi
   if [ "$rc" -eq 0 ] && [ -z "${MADE[ALIGNMENT_PRECHECK]:-}" ]; then route_ok=false; fi
   if [ "$rc" -eq 0 ] && "$route_ok" && [ "$alignment_route" != bam ]; then
-    case "$alignment_route" in
-      cram) [ -n "${MADE[CRAM_TO_BAM]:-}" ] || route_ok=false ;;
-      private) [ -n "${MADE[PRIVATE_BAI]:-}" ] || route_ok=false ;;
-    esac
-    import_pair || route_ok=false
+    if [[ ( $alignment_route == hit || $alignment_route == miss ) && -n $EXT_CONFIG_FLAG ]]; then
+      echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+      if [ "$G" -ef "$NF_OUTDIR" ]; then rm -f "$CALL_PROOF"; fi
+      OPEN[alignment]=1 failed=1 OPTIN=()
+      ext_config_refused=true
+    else
+      case "$alignment_route" in
+        cram) [ -n "${MADE[CRAM_TO_BAM]:-}" ] || route_ok=false ;;
+        private) [ -n "${MADE[PRIVATE_BAI]:-}" ] || route_ok=false ;;
+      esac
+      import_pair || route_ok=false
+    fi
   fi
   if ! "$route_ok"; then
     echo 'ERROR: missing, stale or incomplete alignment route. Cannot use the original alignment for follow-up calls.' >&2
@@ -1954,7 +1966,7 @@ fi
 if [[ $rc == 0 && $route_ok == true && -z $fv && $G -ef $NF_OUTDIR ]]; then
   if [[ $alignment_route == hit || $alignment_route == miss ]]; then
     if [ -n "$EXT_CONFIG_FLAG" ]; then
-      echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+      "$ext_config_refused" || echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
       rm -f "$CALL_PROOF"
       failed=1 OPTIN=()
     elif [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then

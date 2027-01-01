@@ -156,7 +156,7 @@ module_script() {
 # other samtools verbs still run for real, so flagstat and quickcheck pass.
 # The function expands its arguments in the container shell.
 # shellcheck disable=SC2016
-EMPTY_CHECKSUM='samtools() { if [ "$1" = checksum ]; then return 0; else command samtools "$@"; fi; }'
+EMPTY_CHECKSUM='samtools() { if [ "$1" = checksum ]; then [ "${@: -1}" != - ] || cat >/dev/null; return 0; else command samtools "$@"; fi; }'
 # A checksum that differs on the CRAM side only: the last report row's
 # combined value is replaced. The module must fail on the diff alone.
 # shellcheck disable=SC2016
@@ -177,8 +177,9 @@ for process in CRAM_ARCHIVE CRAM_TO_BAM; do
   check_eq "${process}: faithful module script passes" "$rc" 0
   rc=0
   in_genome "$SAMTOOLS_IMAGE" bash -euo pipefail -c "${EMPTY_CHECKSUM}
-${body}" || rc=$?
+${body}" > "${CASE_TMP}/empty-${process}.log" 2>&1 || rc=$?
   check "${process}: empty checksum reports fail" test "$rc" -ne 0
+  check "${process}: empty checksum failure is the content check" has "content .*differs" "$(cat "${CASE_TMP}/empty-${process}.log")"
   rc=0
   in_genome "$SAMTOOLS_IMAGE" bash -euo pipefail -c "${CHANGED_CHECKSUM}
 ${body}" > "${CASE_TMP}/changed-${process}.log" 2>&1 || rc=$?
