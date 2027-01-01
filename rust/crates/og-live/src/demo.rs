@@ -353,13 +353,9 @@ impl Demo<'_> {
             .join("tests/fixtures/map/gencode-slice/reference");
         let dst = self.live.root.join("reference");
         copy_tree(&src, &dst)?;
-        let gtf = io_at(&dst, fs::read_dir(&dst))?
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .find(|p| p.extension() == Some(OsStr::new("gtf")))
-            .ok_or("the demo GENCODE slice has no GTF")?;
+        let og_map::genes::Inputs { gtf, bed, .. } =
+            og_map::genes::locate(&self.live.root).map_err(|e| e.to_string())?;
         let mut text = read(&gtf)?;
-        let bed = gtf.with_file_name("gencode.v50.basic.exons.bed");
         let mut exons = read(&bed)?;
         // The synthetic ClinVar rows supply their own invented gene names
         // and spans. Add only those names, leaving the real GENCODE slice intact.
