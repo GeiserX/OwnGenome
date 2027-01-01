@@ -1630,3 +1630,34 @@ fn guard_compares_a_pull_request_with_the_base_of_the_tested_merge() {
     );
     assert_eq!(run("push", ""), "dev reuse check");
 }
+
+#[test]
+fn the_recipe_table_follows_the_scripts() {
+    let g = Git::new("recipes");
+    g.write("scripts/x.sh", "if [ a -nt b ]; then :; fi\n");
+    let root = g.0.to_str().unwrap();
+    // Every step at 1: no table needed.
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 0, "{out}");
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=1", "CACHE_RECIPE=2");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("step 29 is at 2 in its script but absent in the table"),
+        "{out}"
+    );
+    let (rc, out) = check(&["check", "--root", root, "--write-baseline"]);
+    assert_eq!(rc, 0, "{out}");
+    let table = fs::read_to_string(g.0.join("assets/cache_recipes.tsv")).unwrap();
+    assert!(table.ends_with("step\tcache_recipe\n29\t2\n"), "{table}");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 0, "{out}");
+    // Back to 1 with the row left: the table no longer says what the step is.
+    g.edit("scripts/29-step.sh", "CACHE_RECIPE=2", "CACHE_RECIPE=1");
+    let (rc, out) = check(&["check", "--root", root]);
+    assert_eq!(rc, 1, "{out}");
+    assert!(
+        out.contains("step 29 is at 1 (no CACHE_RECIPE above 1) in its script but 2 in the table"),
+        "{out}"
+    );
+}

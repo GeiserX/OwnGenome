@@ -58,8 +58,9 @@ case " $* " in
     sed 's/0\.50/0.5/' "${v}/sample1_vep.vcf" | gzip -c > "${v}/sample1_vep.${to}" ;;
   *" index -f -t "*)
     [ -z "${FAKE_FAIL_INDEX:-}" ] || exit 1
+    # Rebuilding the same index must reproduce its bytes, including the gzip header.
     index="index of $(cksum < "${v}/sample1_vep.vcf.gz")"
-    case " $* " in *" cat "*) gzip -c <<< "$index" ;; *) gzip -c <<< "$index" > "${v}/sample1_vep.vcf.gz.tbi" ;; esac ;;
+    case " $* " in *" cat "*) gzip -nc <<< "$index" ;; *) gzip -nc <<< "$index" > "${v}/sample1_vep.vcf.gz.tbi" ;; esac ;;
   *"/strip_chr.txt"*) cp "${v}/sample1_vep.vcf.gz" "${w}/nochr_input.vcf.gz" ;;
   *"/add_chr.txt"*) gzip -c "${w}/nochr_annotated.vcf" > "${w}/pass1_output.vcf.gz" ;;
   *"/final.vcf.gz"*) gzip -c "${w}/pass2_output.vcf" > "${w}/final.vcf.gz"; echo index > "${w}/final.vcf.gz.tbi" ;;
@@ -197,7 +198,7 @@ for disk in "${DISKS[@]}"; do
   done
   # Copies of one plain file have the same calls, also when bcftools writes a number in another way.
   rm "$VEP" "${VEP}.tbi"
-  vep 260 | sed 's/GT\t0\/1/GT:AF\t0\/1:0.50/' > "${VEP%.gz}"
+  vep 260 | sed 's/GT[[:space:]]0\/1/GT:AF	0\/1:0.50/' > "${VEP%.gz}"
   grep -q '0\.50$' "${VEP%.gz}" || fail "the plain VEP file has no 0.50"
   step "${t}-number" 2 "the VEP output has other calls"
   step "${t}-number-again" 0 "the compressed file is the copy of the plain one"
