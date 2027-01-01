@@ -65,10 +65,11 @@
     const controller=new AbortController();
     let retry;
     const snapshot=document.documentElement.dataset.pgpSnapshot;
+    const projection=U.snapshot()?.projection_hash;
     const eligible=records.filter(({row,finding})=>row?.pos && finding.viewer && finding.gene &&
       row.id===finding.id && /^variant-([0-9]+|x|y)-[0-9]+-[acgt]-[acgt]$/.test(row.id));
     if(document.documentElement.dataset.mode!=='replay' && build==='GRCh38' &&
-       /^[0-9a-f]{64}$/.test(snapshot) && eligible.length){
+       /^[0-9a-f]{64}$/.test(snapshot) && /^[0-9a-f]{64}$/.test(projection) && eligible.length){
       const state=el('span',{role:'status'});
       const polling='Reading local VEP annotations. You can continue exploring.';
       let action=()=>scan(3000);
@@ -82,9 +83,11 @@
         if(state.textContent!==polling)state.textContent='Checking visible substitutions against local VEP and MANE Select…';
         try{
           const response=await fetch('map-missense',{method:'POST',cache:'no-store',mode:'same-origin',
-            redirect:'error',signal:controller.signal,body:[snapshot,...eligible.map(x=>x.row.id)].join('\n')});
+            redirect:'error',signal:controller.signal,body:[projection,...eligible.map(x=>x.row.id)].join('\n')});
           if(response.status===409){
-            state.textContent='Check after this run finishes and the report refreshes.';
+            state.textContent='Wait for the run to finish. If it has finished, reload the report and try again.';
+            check.removeAttribute('aria-disabled');
+            action=()=>scan(3000);
             return;
           }
           if(!response.ok)throw Error();
