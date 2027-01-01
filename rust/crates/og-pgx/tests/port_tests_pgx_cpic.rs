@@ -51,6 +51,9 @@
 //!    the table's shape, a pathogenic POLG hit and the hits that add
 //!    nothing, no or an unreadable hits table, and the control: the table
 //!    without its POLG row gives no valproic acid line for the same hit.
+//! 10. `html-warning` puts the array warning at the top of PharmCAT's own
+//!     HTML report for a chip-to-vcf.sh input, and the unknown-source one
+//!     for an unreadable header; a sequencing VCF leaves the page as it was.
 
 use std::fs;
 use std::io::Write;
@@ -205,6 +208,12 @@ struct Opts<'a> {
     hits: Option<String>,
     /// pypgx's CNV_call by gene (`.` for the others).
     cnv: Vec<(&'a str, &'a str)>,
+    /// The header of PharmCAT's input VCF, given with --vcf.
+    vcf: Option<&'a str>,
+    /// A --vcf path given as it is (a missing or corrupt file).
+    vcf_path: Option<String>,
+    /// PharmCAT's HTML report, given with --pharmcat-html.
+    pharmcat_html: Option<String>,
 }
 
 /// What one run wrote: exit code, recommendations text, phenotypes rows,
@@ -280,6 +289,16 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
         };
         fs::write(&path, h).unwrap();
         opt("--clinvar-hits", path);
+    }
+    if let Some(v) = o.vcf {
+        fs::write(p("input.vcf"), v).unwrap();
+        opt("--vcf", p("input.vcf"));
+    }
+    if let Some(v) = &o.vcf_path {
+        opt("--vcf", v.clone());
+    }
+    if let Some(v) = &o.pharmcat_html {
+        opt("--pharmcat-html", v.clone());
     }
     let comp = p("comparison.tsv");
     if let Some(rows) = &o.pypgx {
@@ -1787,6 +1806,11 @@ fn og_child() {
 
 /// `og pgx ARGV` in a child copy of this test binary: (exit code, stdout).
 fn og_out(argv: &[&str]) -> (i32, String) {
+    let (code, out, _) = og_output(argv);
+    (code, out)
+}
+
+fn og_output(argv: &[&str]) -> (i32, String, String) {
     let child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -1798,14 +1822,15 @@ fn og_out(argv: &[&str]) -> (i32, String) {
         .env(CHILD, argv.join("\u{1f}"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let done = child.wait_with_output().unwrap();
     let code = done.status.code().unwrap_or(-1);
     let out = String::from_utf8_lossy(&done.stdout);
+    let err = String::from_utf8_lossy(&done.stderr);
     match out.split_once(MARK) {
-        Some((_, rest)) => (code, rest.to_owned()),
+        Some((_, rest)) => (code, rest.to_owned(), err.to_string()),
         None => panic!("the child never reached the verb: {out}"),
     }
 }
@@ -3141,6 +3166,466 @@ fn control_without_the_polg_row_no_valproate_line() {
     assert!(
         !contra_section(&r.rec).contains("valproic acid"),
         "control: without the POLG row the same hit gives no valproic acid line"
+    );
+}
+
+/// PGx calls from a chip-to-vcf.sh file are labelled as array calls in the
+/// gene results, the drug lines and a WARNING the summary carries; a VCF
+/// from sequencing, or none, leaves the report as it was.
+#[test]
+fn array_input_labels_every_call_as_an_array_call() {
+    let work = Scratch::new("array");
+    let ann = o(vec![
+        (
+            "phenotypes",
+            o(vec![("DPYD", s("Intermediate Metabolizer"))]),
+        ),
+        ("classification", s("Strong")),
+        ("drugRecommendation", s("Reduce the starting dose by 50%.")),
+        (
+            "genotypes",
+            a(vec![o(vec![(
+                "diplotypes",
+                a(vec![o(vec![("gene", s("DPYD")), ("label", s("*1/*2A"))])]),
+            )])]),
+        ),
+    ]);
+    let data = with(
+        genes(vec![
+            ("DPYD", dip("*1", "*2A", "Intermediate Metabolizer")),
+            ("CYP3A5", dip("*1", "*1", "Normal Metabolizer")),
+        ]),
+        "drugs",
+        cpic_drugs("fluorouracil", vec![ann]),
+    );
+    const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+                        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    const WGS: &str = "##fileformat=VCFv4.2\n##source=DeepVariant\n\
+                       #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let chip = run_report(
+        &work,
+        "CHIP",
+        &data,
+        &Opts {
+            vcf: Some(CHIP),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(chip.rc, 0, "{}", chip.rec);
+    assert!(
+        chip.rec
+            .lines()
+            .any(|l| l.starts_with("WARNING: The input VCF holds genotyping array (chip) calls.")),
+        "a WARNING the summary keeps says the input is array data: {}",
+        chip.rec
+    );
+    for gene in ["DPYD", "CYP3A5"] {
+        let row = between(&chip.rec, "Gene Results:", "Affected Medications:")
+            .lines()
+            .find(|l| l.starts_with(gene))
+            .unwrap_or_default();
+        assert!(
+            row.ends_with("[Genotyping array call. Confirm with clinical testing]"),
+            "the {gene} result is labelled an array call: {row:?}"
+        );
+    }
+    let b = block(&chip.rec, "DPYD");
+    assert!(
+        b.contains("Unverified: a genotyping array call. Confirm with clinical testing")
+            && b.contains("Reduce the starting dose by 50%."),
+        "the DPYD drug lines say the call is unverified and keep the guidance: {b}"
+    );
+    // The phenotypes table says it too, in a last column a summary rebuilt
+    // from the saved table reads.
+    assert_eq!(
+        table_head(&work, "CHIP"),
+        strs(&["Gene", "Diplotype", "Phenotype", "Status", "Call_source"])
+    );
+    for gene in ["DPYD", "CYP3A5"] {
+        assert_eq!(
+            cell(&chip.rows, gene, 4),
+            "genotyping array",
+            "the {gene} row records the array source"
+        );
+    }
+
+    let wgs = run_report(
+        &work,
+        "SEQ",
+        &data,
+        &Opts {
+            vcf: Some(WGS),
+            ..Opts::default()
+        },
+    );
+    let wgs_head = table_head(&work, "SEQ");
+    let none = plain(&work, "SEQ", &data);
+    assert!(
+        wgs.rec == none.rec && !wgs.rec.contains("genotyping array"),
+        "a sequencing VCF changes nothing: {}",
+        wgs.rec
+    );
+    assert!(
+        wgs.rows == none.rows && wgs_head == table_head(&work, "SEQ"),
+        "a sequencing VCF leaves the phenotypes table as it was"
+    );
+    assert_eq!(
+        wgs_head,
+        strs(&["Gene", "Diplotype", "Phenotype", "Status"])
+    );
+}
+
+/// The header row of a run's phenotypes table.
+fn table_head(work: &Scratch, name: &str) -> Vec<String> {
+    let path = work.0.join(name).join(format!("{name}_phenotypes.tsv"));
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split('\t')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A --vcf whose header cannot be read (a missing file, a corrupt gzip, a
+/// header that ends before #CHROM) never gives an unqualified report: every
+/// call is marked as of unknown source, in the text and in the table.
+#[test]
+fn unreadable_input_vcf_marks_every_call_of_unknown_source() {
+    let work = Scratch::new("array-unknown");
+    let data = genes(vec![
+        ("DPYD", dip("*1", "*2A", "Intermediate Metabolizer")),
+        ("CYP3A5", dip("*1", "*1", "Normal Metabolizer")),
+    ]);
+    let corrupt = work.0.join("corrupt.vcf.gz");
+    fs::create_dir_all(&work.0).unwrap();
+    fs::write(&corrupt, b"\x1f\x8b\x08\x00not a gzip stream at all").unwrap();
+    let cases = [
+        (
+            "MISSING",
+            Opts {
+                vcf_path: Some(work.0.join("absent.vcf.gz").to_string_lossy().into_owned()),
+                ..Opts::default()
+            },
+        ),
+        (
+            "CORRUPT",
+            Opts {
+                vcf_path: Some(corrupt.to_string_lossy().into_owned()),
+                ..Opts::default()
+            },
+        ),
+        (
+            "CUT",
+            Opts {
+                vcf: Some("##fileformat=VCFv4.2\n##source=DeepVariant\n"),
+                ..Opts::default()
+            },
+        ),
+    ];
+    for (name, opts) in &cases {
+        let r = run_report(&work, name, &data, opts);
+        let dir = work.0.join(name);
+        let input = dir.join("input.vcf");
+        let vcf = opts
+            .vcf_path
+            .as_deref()
+            .unwrap_or_else(|| input.to_str().unwrap());
+        let (code, _, err) = og_output(&[
+            "cpic-report",
+            "--sample",
+            name,
+            "--report",
+            dir.join("report.json").to_str().unwrap(),
+            "--outdir",
+            dir.to_str().unwrap(),
+            "--vcf",
+            vcf,
+        ]);
+        assert_eq!(code, 0);
+        assert!(!err.contains(vcf));
+        assert!(
+            !err.contains(
+                std::path::Path::new(vcf)
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            )
+        );
+        let warning = if opts.vcf.is_some() {
+            "WARNING: --vcf ends before its #CHROM line"
+        } else {
+            "WARNING: could not read the header of --vcf"
+        };
+        assert!(err.contains(&format!(
+            "{warning}; every VCF-derived call is marked as of unknown source"
+        )));
+        assert_eq!(r.rc, 0, "{name}: {}", r.rec);
+        assert!(
+            r.rec.lines().any(|l| l.starts_with(
+                "WARNING: The header of the input VCF could not be read, so this report cannot tell whether its calls come from a genotyping array (chip)."
+            )),
+            "{name}: a WARNING the summary keeps says the source is unknown: {}",
+            r.rec
+        );
+        for gene in ["DPYD", "CYP3A5"] {
+            let row = between(&r.rec, "Gene Results:", "Affected Medications:")
+                .lines()
+                .find(|l| l.starts_with(gene))
+                .unwrap_or_default();
+            assert!(
+                row.ends_with(&format!("[{}]", og_clinvar::UNKNOWN_SOURCE_REVIEW)),
+                "{name}: the {gene} result is marked of unknown source: {row:?}"
+            );
+            assert_eq!(cell(&r.rows, gene, 4), "unknown", "{name}: {gene} row");
+        }
+        assert!(
+            block(&r.rec, "DPYD").contains("Unverified: the call source is not known."),
+            "{name}: the DPYD drug lines say the call is unverified: {}",
+            r.rec
+        );
+        assert_eq!(
+            table_head(&work, name),
+            strs(&["Gene", "Diplotype", "Phenotype", "Status", "Call_source"])
+        );
+    }
+}
+
+/// PharmCAT's own HTML report shows the same chip-derived diplotypes and
+/// drug recommendations as step 27, so `html-warning` gives it the same
+/// warning, once, right after `<body>`. A sequencing VCF changes nothing; an
+/// unreadable header gives the unknown-source warning.
+#[test]
+fn html_warning_marks_pharmcats_own_report_for_array_input() {
+    let work = Scratch::new("html-warning");
+    const PAGE: &str = "<!DOCTYPE html>\n<html><head><title>PharmCAT</title></head>\n<body class=\"report\">\n<h1>DPYD</h1><p>fluorouracil: Reduce the starting dose by 50%.</p>\n</body></html>\n";
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let row = "chr1\t97450058\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\n";
+    let chip = work.file(
+        "chip.vcf",
+        &format!("##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n{header}{row}"),
+    );
+    let seq = work.file(
+        "seq.vcf",
+        &format!("##fileformat=VCFv4.2\n##source=DeepVariant\n{header}{row}"),
+    );
+    let cut = work.file("cut.vcf", "##fileformat=VCFv4.2\n##source=Deep");
+    let run = |vcf: &str, html: &str| {
+        og_pgx::main(&strs(&["html-warning", "--vcf", vcf, "--html", html]))
+    };
+
+    let html = work.file("chip.report.html", PAGE);
+    assert_eq!(run(&chip, &html), 0);
+    let page = fs::read_to_string(&html).unwrap();
+    let banner = "<body class=\"report\"><div id=\"og-call-source-warning\" role=\"alert\"";
+    assert!(page.contains(banner), "the warning opens the body: {page}");
+    assert!(
+        page.contains("WARNING: The input VCF holds genotyping array (chip) calls.")
+            && page.contains("Confirm with clinical testing before acting on any of them."),
+        "the warning is step 27's: {page}"
+    );
+    // Step 27 marks each outside call in its text. PharmCAT's page does not,
+    // so its warning names the genes and no mark.
+    assert!(
+        !page.contains("[outside call]")
+            && page.contains("such as CYP2D6, HLA-A, HLA-B and MT-RNR1"),
+        "the warning points to a mark this page does not have: {page}"
+    );
+    assert_eq!(
+        page.replacen(
+            &page[page.find("<div id=").unwrap()..page.find(" -->").unwrap() + 4],
+            "",
+            1
+        ),
+        PAGE,
+        "nothing else on the page changes"
+    );
+    assert_eq!(run(&chip, &html), 0);
+    assert_eq!(
+        fs::read_to_string(&html).unwrap(),
+        page,
+        "a second run adds no second warning"
+    );
+
+    let html = work.file("seq.report.html", PAGE);
+    assert_eq!(run(&seq, &html), 0);
+    let page = fs::read_to_string(&html).unwrap();
+    assert_eq!(
+        page.replacen("<!-- og-call-source: unmarked -->", "", 1),
+        PAGE,
+        "a sequencing VCF adds only the comment that records it"
+    );
+    assert!(page.contains("<body class=\"report\"><!-- og-call-source: unmarked -->"));
+
+    for vcf in [cut.clone(), work.path("missing.vcf.gz")] {
+        let html = work.file("cut.report.html", PAGE);
+        assert_eq!(run(&vcf, &html), 0);
+        let page = fs::read_to_string(&html).unwrap();
+        assert!(
+            page.contains("id=\"og-call-source-warning\"")
+                && page.contains("cannot tell whether its calls come from a genotyping array"),
+            "an unreadable header gives the unknown-source warning: {page}"
+        );
+        assert!(!page.contains("[outside call]"), "{page}");
+    }
+
+    assert_eq!(
+        run(&chip, &work.path("no-such.report.html")),
+        1,
+        "a report that cannot be read is an error"
+    );
+}
+
+/// Only a call that says PharmCAT made it from the VCF has the VCF's source.
+#[test]
+fn a_gene_without_a_call_source_is_not_labelled_an_array_call() {
+    let work = Scratch::new("array-no-source");
+    let mut silent = dip("*1", "*1", "Normal Metabolizer");
+    let Value::Object(fields) = &mut silent else {
+        panic!()
+    };
+    fields.shift_remove("callSource");
+    let odd = with(
+        dip("*1", "*1", "Normal Metabolizer"),
+        "callSource",
+        s("SOMETHING_ELSE"),
+    );
+    let data = genes(vec![
+        ("DPYD", dip("*1", "*2A", "Intermediate Metabolizer")),
+        ("CYP3A5", silent),
+        ("TPMT", odd),
+    ]);
+    const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+                        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let r = run_report(
+        &work,
+        "S",
+        &data,
+        &Opts {
+            vcf: Some(CHIP),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(r.rc, 0, "{}", r.rec);
+    for (gene, source, note) in [
+        ("DPYD", "genotyping array", og_clinvar::ARRAY_REVIEW),
+        ("CYP3A5", "unknown", og_clinvar::UNKNOWN_SOURCE_REVIEW),
+        ("TPMT", "unknown", og_clinvar::UNKNOWN_SOURCE_REVIEW),
+    ] {
+        assert_eq!(cell(&r.rows, gene, 4), source, "{gene}");
+        let row = between(&r.rec, "Gene Results:", "Affected Medications:")
+            .lines()
+            .find(|l| l.starts_with(gene))
+            .unwrap_or_default();
+        assert!(row.ends_with(&format!("[{note}]")), "{gene}: {row:?}");
+    }
+}
+
+/// The pipeline's PharmCAT report can come from another VCF than the one at
+/// hand: its source is the one `html-warning` recorded in the HTML report
+/// that the run's record pairs with it, and unknown without one.
+#[test]
+fn a_pipeline_report_takes_its_call_source_from_its_html_report() {
+    let work = Scratch::new("pipeline-source");
+    let data = genes(vec![("DPYD", dip("*1", "*2A", "Intermediate Metabolizer"))]);
+    let json = dumps(&data, &Dump::default()).unwrap();
+    let head = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let chip = work.file(
+        "chip.vcf",
+        &format!("##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n{head}"),
+    );
+    let seq = work.file(
+        "seq.vcf",
+        &format!("##fileformat=VCFv4.2\n##source=DeepVariant\n{head}"),
+    );
+    let cut = work.file("cut.vcf", "##fileformat=VCFv4.2\n");
+    let paired = |name: &str, vcf: Option<&str>, json: &str| {
+        let html = work.file(
+            &format!("{name}.report.html"),
+            "<html><body><h1>DPYD</h1></body></html>",
+        );
+        if let Some(vcf) = vcf {
+            assert_eq!(og(&["html-warning", "--vcf", vcf, "--html", &html]), 0);
+        }
+        let page = fs::read(&html).unwrap();
+        let line = |key: &str, bytes: &[u8]| {
+            format!(
+                "{key}\t{}\t{}\n",
+                bytes.len(),
+                og_pgx::origin::sha256_hex(bytes)
+            )
+        };
+        work.file(
+            &format!("{name}.report.html.pair.tsv"),
+            &format!(
+                "version\tpharmcat-pair-v1\n{}{}",
+                line("json", json.as_bytes()),
+                line("html", &page)
+            ),
+        );
+        fs::rename(
+            work.path(&format!("{name}.report.html.pair.tsv")),
+            work.path(&format!("{name}.report.pair.tsv")),
+        )
+        .unwrap();
+        html
+    };
+    let unpaired = paired("unpaired", Some(&seq), &json);
+    fs::remove_file(work.path("unpaired.report.pair.tsv")).unwrap();
+    for (name, html, want) in [
+        (
+            "array",
+            paired("array", Some(&chip), &json),
+            "genotyping array",
+        ),
+        ("sequencing", paired("sequencing", Some(&seq), &json), ""),
+        ("cut", paired("cut", Some(&cut), &json), "unknown"),
+        ("no-record", paired("no-record", None, &json), "unknown"),
+        (
+            "other-run",
+            paired("other-run", Some(&seq), "{}"),
+            "unknown",
+        ),
+        ("unpaired", unpaired, "unknown"),
+        ("absent", work.path("absent.report.html"), "unknown"),
+    ] {
+        let r = run_report(
+            &work,
+            name,
+            &data,
+            &Opts {
+                pharmcat_html: Some(html),
+                ..Opts::default()
+            },
+        );
+        assert_eq!(r.rc, 0, "{name}: {}", r.rec);
+        assert_eq!(cell(&r.rows, "DPYD", 4), want, "{name}");
+        assert_eq!(
+            r.rec.contains("WARNING:"),
+            !want.is_empty(),
+            "{name}: {}",
+            r.rec
+        );
+    }
+    // One report has one source.
+    let d = work.path("array");
+    assert_eq!(
+        og(&[
+            "cpic-report",
+            "--sample",
+            "S",
+            "--report",
+            &format!("{d}/report.json"),
+            "--outdir",
+            &d,
+            "--vcf",
+            &seq,
+            "--pharmcat-html",
+            &work.path("array.report.html"),
+        ]),
+        2
     );
 }
 
@@ -5832,5 +6317,89 @@ fn step27_unnamed_or_blank_list_items_never_emit_placeholder_normal_row() {
         }),
         "must not emit UNKNOWN/blank row beside clean sibling: {:?}",
         rb.rows
+    );
+}
+
+/// When an array VCF is paired with a BAM outside call (CYP2D6), the
+/// VCF-derived gene (DPYD) gets `genotyping array` and its unverified warning,
+/// while the outside call gets `outside call` in Call_source, keeps `[outside call]`
+/// without an array tag in Gene Results, and gets no own-gene array Unverified line;
+/// when joint drug guidance (amitriptyline) also rests on a VCF-derived array gene
+/// (CYP2C19), the outside gene's medication block carries the co-gene array warning.
+#[test]
+fn array_vcf_with_outside_call_labels_only_vcf_derived_genes() {
+    let work = Scratch::new("pgx-mixed-sources");
+    const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+                        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMIX\n";
+    let report = loads(
+        r#"{
+        "pharmcatVersion": "3.4.0",
+        "genes": {
+            "DPYD": {
+                "geneSymbol": "DPYD",
+                "callSource": "MATCHER",
+                "sourceDiplotypes": [{"label": "*1/*2A", "phenotypes": ["Intermediate Metabolizer"]}]
+            },
+            "CYP2C19": {
+                "geneSymbol": "CYP2C19",
+                "callSource": "MATCHER",
+                "sourceDiplotypes": [{"label": "*1/*1", "phenotypes": ["Normal Metabolizer"]}]
+            },
+            "CYP2D6": {
+                "geneSymbol": "CYP2D6",
+                "callSource": "OUTSIDE",
+                "sourceDiplotypes": [{"label": "*4/*4", "phenotypes": ["Poor Metabolizer"]}]
+            }
+        },
+        "drugs": {
+            "CPIC Guideline Annotation": {
+                "fluorouracil": {"guidelines": [{"annotations": [{"classification": "Strong",
+                    "drugRecommendation": "Reduce the starting dose by 50%.",
+                    "phenotypes": {"DPYD": "Intermediate Metabolizer"}}]}]},
+                "codeine": {"guidelines": [{"annotations": [{"classification": "Strong",
+                    "drugRecommendation": "Avoid codeine use.",
+                    "phenotypes": {"CYP2D6": "Poor Metabolizer"}}]}]},
+                "amitriptyline": {"guidelines": [{"annotations": [{"classification": "Strong",
+                    "drugRecommendation": "Avoid tricyclic use.",
+                    "phenotypes": {"CYP2D6": "Poor Metabolizer", "CYP2C19": "Normal Metabolizer"},
+                    "genotypes": [{"diplotypes": [
+                        {"gene": "CYP2D6", "label": "*4/*4"},
+                        {"gene": "CYP2C19", "label": "*1/*1"}
+                    ]}]}]}]}
+            }
+        }
+    }"#,
+    )
+    .unwrap();
+    let r = run_report(
+        &work,
+        "MIX",
+        &report,
+        &Opts {
+            consensus: Some(vec![("CYP2D6", "*4/*4", "yes")]),
+            vcf: Some(CHIP),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(r.rc, 0, "{}", r.rec);
+    assert_eq!(cell(&r.rows, "DPYD", 4), "genotyping array");
+    assert_eq!(cell(&r.rows, "CYP2C19", 4), "genotyping array");
+    assert_eq!(cell(&r.rows, "CYP2D6", 4), "outside call");
+    let gene_sec = between(&r.rec, "Gene Results:", "Affected Medications:");
+    let dpyd_line = gene_sec.lines().find(|l| l.starts_with("DPYD")).unwrap();
+    let d6_line = gene_sec.lines().find(|l| l.starts_with("CYP2D6")).unwrap();
+    assert!(dpyd_line.contains("[Genotyping array call."), "{dpyd_line}");
+    assert!(
+        d6_line.contains("[outside call]") && !d6_line.contains("Genotyping array call"),
+        "{d6_line}"
+    );
+    assert!(block(&r.rec, "DPYD").contains("Unverified: a genotyping array call."));
+    let d6_block = block(&r.rec, "CYP2D6");
+    assert!(!d6_block.contains("Unverified: a genotyping array call."));
+    assert!(
+        d6_block.contains(
+            "joint drug guidance below also rests on VCF-derived genotyping array call(s) (CYP2C19)"
+        ),
+        "CYP2D6 joint amitriptyline block warns about array CYP2C19: {d6_block}"
     );
 }

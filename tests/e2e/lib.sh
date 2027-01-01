@@ -137,6 +137,19 @@ in_genome() {
 }
 bcf() { in_genome "$BCFTOOLS_IMAGE" bcftools "$@"; }
 
+# A synthetic pipeline report from an unmarked VCF. Bind both files just
+# as the PHARMCAT process does, so step 27 can verify the source comment.
+pair_unmarked_pharmcat() {
+  local prefix=${1%.json} ext
+  printf '<html><body><!-- og-call-source: unmarked --></body></html>\n' > "${prefix}.html"
+  {
+    printf 'version\tpharmcat-pair-v1\n'
+    for ext in json html; do
+      printf '%s\t%s\t%s\n' "$ext" "$(wc -c < "${prefix}.${ext}" | tr -d ' ')" "$(_sha256 "${prefix}.${ext}")"
+    done
+  } > "${prefix}.pair.tsv"
+}
+
 # Paths, including the optional reference index, are relative to GENOME_DIR.
 # PAIR_CALLER names the caller in the record (default synthetic).
 bind_fixture_pair() {

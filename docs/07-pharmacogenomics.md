@@ -117,6 +117,8 @@ docker run --rm \
 
 ## Output
 - HTML report with drug recommendations per gene, including HLA-A, HLA-B and CYP2D6 when [step 36](36-pgx-consensus.md) passed them as outside calls, and MT-RNR1 (aminoglycosides) when step 20's chrM calls gave it a call
+- Step 07 and the PHARMCAT module run `og pgx html-warning` after PharmCAT. It reads the header of the file PharmCAT used, including the companion gVCF when selected. If [chip-to-vcf.sh](chip-data-guide.md) marked the file with `##source=OwnGenome-chip-to-vcf`, the HTML report opens with the same warning as [step 27](27-cpic-lookup.md). Confirm each array call and its drug guidance with clinical testing. Calls from a BAM, such as CYP2D6, HLA-A, HLA-B and MT-RNR1, come from their own callers.
+- An unreadable header gives an unknown-source warning. A sequencing VCF adds no warning. Every page records the source in a hidden comment (`<!-- og-call-source: unmarked -->`, `array` or `unknown`). The step 27 script reads it after verifying the HTML and JSON pair in either output directory.
 - JSON report used by step 27 (`${SAMPLE}.report.json`)
 - `${SAMPLE}.pharmcat_run.tsv`: the VCF and gVCF the report was made from (size and partial checksum). Step 27 and the reports use it to leave out a report made from other calls
 - A rerun removes the earlier report in `vcf/`, this record and `${SAMPLE}.missing_pgx_var.vcf` before it checks its input. When it refuses the VCF or fails before the new report is written, `vcf/` holds no report of this step. Step 27 then uses another report it can use, for example the Nextflow pipeline's in `pharmcat/`, and stops only when there is none

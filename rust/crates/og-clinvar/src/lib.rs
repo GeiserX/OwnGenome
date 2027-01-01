@@ -235,6 +235,27 @@ pub fn array_source(header: &str) -> bool {
 }
 
 pub const ARRAY_REVIEW: &str = "Genotyping array call. Confirm with clinical testing";
+/// The note on a call whose input VCF header could not be read, so whether
+/// it came from a genotyping array is not known.
+pub const UNKNOWN_SOURCE_REVIEW: &str = "Call source not known: the header of the input VCF or the PharmCAT report does not say where the call comes from. Confirm with clinical testing if it may be genotyping array data";
+/// The `Call_source` values of step 27's phenotypes table. A table without
+/// the column has calls from an input VCF not marked as array data.
+pub const ARRAY_CALL_SOURCE: &str = "genotyping array";
+pub const UNKNOWN_CALL_SOURCE: &str = "unknown";
+/// Step 27's `Call_source` for a gene called outside PharmCAT's input VCF
+/// (for example CYP2D6, HLA-A, HLA-B or MT-RNR1 from a BAM caller).
+pub const OUTSIDE_CALL_SOURCE: &str = "outside call";
+
+/// The note for a `Call_source` value: none for an empty value or an outside
+/// call, the array note for array data, and the unknown-source note for
+/// anything else.
+pub fn call_source_review(source: &str) -> Option<&'static str> {
+    match source.trim() {
+        "" | OUTSIDE_CALL_SOURCE => None,
+        ARRAY_CALL_SOURCE => Some(ARRAY_REVIEW),
+        _ => Some(UNKNOWN_SOURCE_REVIEW),
+    }
+}
 pub const MISSING_READ_QUALITY: &str =
     "No genotype quality or read depth. Confirm with clinical testing";
 

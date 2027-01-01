@@ -4,9 +4,9 @@
 # differs; rewrite it with og dev reuse check --write-baseline.
 step	cache_recipe
 06	2
-07	2
+07	3
 25	2
-27	2
+27	3
 35	2
 37	2
 41	2

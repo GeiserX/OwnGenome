@@ -241,6 +241,7 @@ workflow PGX {
     ch_pharmcat_html = Channel.empty()
     ch_pharmcat_json = Channel.empty()
     ch_pharmcat_pair = Channel.empty()
+    ch_pharmcat_source = Channel.empty()
     if (tools.contains('pharmcat')) {
         // A sample with a gVCF has its reference blocks expanded over
         // PharmCAT's regions, so a PGx position where it matches the
@@ -250,21 +251,28 @@ workflow PGX {
             .join(ch_gvcf.map { meta, gvcf, gidx -> [meta.id, gvcf, gidx] }, remainder: true)
             .filter { row -> row[1] != null }
             .map { row -> [row[1], row[2], row[3], row[4] ?: [], row[5] ?: []] }
+        // What PharmCAT's calls come from: the gVCF in place of the VCF for a
+        // sample that has one. The two headers can differ.
+        ch_pharmcat_source = ch_pharmcat_input.map { meta, vcf, idx, gvcf, gidx -> [meta.id, gvcf ?: vcf] }
         PHARMCAT_PREPROCESS(ch_pharmcat_input, ch_reference, ch_reference_fai)
         // PharmCAT waits for the sample's outside calls and its chrM calls
         // (MT-RNR1), with the BAM whose depth shows MT-RNR1 was covered;
-        // [] without them (no BAM without the chrM calls)
+        // [] without them (no BAM without the chrM calls). The file PharmCAT's
+        // calls come from comes too: its header says whether they are from an
+        // array.
         PHARMCAT(
             PHARMCAT_PREPROCESS.out.preprocessed_vcf
                 .map { meta, vcf -> [meta.id, meta, vcf] }
                 .join(ch_outside_calls.map { meta, f -> [meta.id, f] }, remainder: true)
                 .join(ch_mito_vcf.map { meta, f -> [meta.id, f] }, remainder: true)
                 .join(ch_bam.map { meta, bam, bai -> [meta.id, [bam, bai]] }, remainder: true)
+                .join(ch_pharmcat_source)
                 .filter { row -> row[1] != null }
                 .map { row ->
                     // the BAM is staged only with a chrM call set, the one case that reads it
                     def bam = (row[4] && row[5]) ? row[5] : [[], []]
-                    [row[1], row[2], row[3] ?: [], row[4] ?: [], bam[0], bam[1]]
+                    // row[6]: the gVCF or VCF whose header marks array input
+                    [row[1], row[2], row[3] ?: [], row[4] ?: [], bam[0], bam[1], row[6]]
                 }
         )
         ch_pharmcat_html = PHARMCAT.out.html_report
@@ -299,15 +307,16 @@ workflow PGX {
             .join(ch_consensus.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_clinvar_dir.map { meta, dir -> [meta.id, dir] }, remainder: true)
             .join(ch_marker_vcf.map { meta, vcf, idx -> [meta.id, [vcf, idx]] }, remainder: true)
+            .join(ch_pharmcat_source, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
-            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: [], row[6] ?: [[], []]) }
+            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: [], row[6] ?: [[], []], row[7] ?: []) }
             // The medication list is one person's (main.nf requires
             // --medications_sample with more than one sample): only that
             // sample's task stages it, every other sample gets []
             .combine(ch_medications.map { meds -> [meds] })
-            .map { meta, json, pypgx, cons, hits, marker, meds ->
+            .map { meta, json, pypgx, cons, hits, marker, source, meds ->
                 def mine = meds && (!params.medications_sample || meta.id == params.medications_sample)
-                tuple(meta, json, pypgx, cons, hits, mine ? meds : [], marker[0], marker[1])
+                tuple(meta, json, pypgx, cons, hits, mine ? meds : [], marker[0], marker[1], source)
             }
         CPIC_LOOKUP(ch_cpic_input, ch_inhibitors, ch_contraindications)
         ch_cpic_recommendations = CPIC_LOOKUP.out.recommendations

@@ -43,10 +43,10 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/companion-input.sh"
 
 # A fix changed what this step writes before receipts existed, so its
-# CACHE_RECIPE starts at 2: a reader takes an output of it from before
-# receipts as older code's (docs/design/cache-keys.md, "Recorded instances").
+# CACHE_RECIPE started at 2 (docs/design/cache-keys.md, "Recorded instances");
+# bumped to 3 when step 27 began reading the call source from PharmCAT's HTML.
 # shellcheck disable=SC2034  # listed in assets/cache_recipes.tsv (og dev reuse check)
-CACHE_RECIPE=2
+CACHE_RECIPE=3
 validate_sample "$SAMPLE"
 OUTDIR="${GENOME_DIR}/${SAMPLE}/cpic"
 OUTPUT="${OUTDIR}/${SAMPLE}_cpic_recommendations.txt"
@@ -160,6 +160,10 @@ if [ ! -f "${PGP_ROOT}/assets/pgx_contraindications.tsv" ]; then
   exit 1
 fi
 CONTRA_ARGS=(--contraindications /pgp-assets/pgx_contraindications.tsv)
+# Step 07 recorded the source before publishing the pair in either layout.
+# Companion selection can change between runs. An unverifiable pair leaves
+# the source unknown, even if a VCF is available now.
+PHARMCAT_HTML="${PHARMCAT_JSON%.json}.html"
 CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 if [ ! -f "$CLINVAR_HITS" ] && [ -f "${CLINVAR_HITS%.vcf}.tsv" ]; then
   CLINVAR_HITS="${CLINVAR_HITS%.vcf}.tsv"
@@ -254,7 +258,8 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" \
     --outdir "$(cpath "$OUTDIR")" \
     ${PYPGX_ARGS[@]+"${PYPGX_ARGS[@]}"} \
     ${MED_ARGS[@]+"${MED_ARGS[@]}"} \
-    "${CONTRA_ARGS[@]}" || RC=$?
+    "${CONTRA_ARGS[@]}" \
+    --pharmcat-html "$(cpath "$PHARMCAT_HTML")" || RC=$?
 
 echo ""
 echo "============================================"

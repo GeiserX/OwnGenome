@@ -162,6 +162,15 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             (d.gene.clone(), Disagree::new(&d, cnv))
         })
         .collect();
+    let row_call_source_review = |row: &Value| match get(row, &["call_source"]) {
+        None | Some(Value::Null) => None,
+        Some(Value::Str(source)) => og_summary::collect::pgx::call_source_review(source),
+        Some(_) => Some(og_summary::collect::pgx::UNKNOWN_SOURCE_REVIEW),
+    };
+    let row_reviews: HashMap<&str, &'static str> = saved_rows
+        .iter()
+        .filter_map(|r| Some((text(r, &["gene"])?, row_call_source_review(r)?)))
+        .collect();
     let mut read: HashSet<&str> = HashSet::new();
     for row in saved_rows {
         let Some(gene) = text(row, &["gene"]) else {
@@ -655,6 +664,7 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         let mut dg = Vec::new();
         let mut omitted = HashSet::new();
         let mut guidance_limits = Vec::new();
+        let mut co_reviews: Vec<(String, &'static str)> = Vec::new();
         if derived.is_some() {
             guidance_limits.push(s(VKORC1_DERIVED_LIMIT));
         }
@@ -820,6 +830,13 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                     note_limits(&mut guidance_limits, &drug, &notes);
                     continue;
                 }
+                for co in &g.co_genes {
+                    if let Some(&rev) = row_reviews.get(co.gene.as_str())
+                        && !co_reviews.iter().any(|(cg, _)| *cg == co.gene)
+                    {
+                        co_reviews.push((co.gene.clone(), rev));
+                    }
+                }
                 dg.push(o);
             }
             for g in matching.varying {
@@ -880,6 +897,36 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         }
         if let Some(limit) = own.and_then(|d| d.limit.as_deref()) {
             guidance_limits.insert(0, s(&clean_text(limit)));
+        }
+        // Step 27 marked the call as genotyping array data, or its input
+        // VCF's header could not be read: the call and its drug guidance
+        // need clinical testing, so the fact is low confidence and says so.
+        let review = if from_row {
+            row_call_source_review(row)
+        } else {
+            None
+        };
+        let (mut conf, mut basis) = match review {
+            Some(review) => {
+                guidance_limits.insert(0, s(&format!("{review}.")));
+                let combined = if basis.is_empty() {
+                    review.to_owned()
+                } else {
+                    format!("{review}; {basis}")
+                };
+                ("low", combined)
+            }
+            None => (conf, basis),
+        };
+        for (co_gene, co_rev) in co_reviews {
+            let lim = format!("Joint drug guidance also rests on {co_gene}: {co_rev}.");
+            guidance_limits.insert(0, s(&lim));
+            conf = "low";
+            basis = if basis.is_empty() {
+                format!("joint drug guidance rests on {co_gene}: {co_rev}")
+            } else {
+                format!("{basis}; joint drug guidance rests on {co_gene}: {co_rev}")
+            };
         }
         if !guidance_limits.is_empty() {
             put(&mut fact, "limitations", Value::Array(guidance_limits));

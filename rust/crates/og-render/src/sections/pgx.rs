@@ -2,6 +2,7 @@
 //! (step 27), and pypgx (step 32) with Cyrius (step 21) and step 36's
 //! CYP2D6 verdict, which both reports show in one section (`cyp2d6`).
 
+use og_summary::collect::pgx::{ARRAY_REVIEW, UNKNOWN_SOURCE_REVIEW, call_source_review};
 use og_summary::collect::pgx::{
     CYP2D6_GT_DOSAGE_OK, CYP2D6_GT_PRESENT, CYP2D6_GT_VERIFIED, verified_saved_cyp2d6_probable,
 };
@@ -249,9 +250,98 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
 pub const CPIC_INCOMPLETE_LABEL: &str =
     "Genes called with positions PharmCAT never read (no drug guidance)";
 
-/// Non-normal, ambiguous, incomplete and unclear calls: (gene, diplotype,
-/// phenotype).
-fn unusual<'a>(sec: &Section<'a>) -> Result<Vec<[&'a Value; 3]>, Malformed> {
+/// The note on a CPIC gene row whose call step 27 marked as genotyping
+/// array data or as of unknown source (`call_source`); none otherwise.
+pub fn cpic_gene_review(g: &Value) -> Option<&'static str> {
+    match g {
+        Value::Object(m) => match m.get("call_source")? {
+            Value::Str(source) => call_source_review(source),
+            Value::Null => None,
+            _ => Some(UNKNOWN_SOURCE_REVIEW),
+        },
+        _ => None,
+    }
+}
+
+/// The note for the CPIC section. When every gene carries the same review note
+/// (all genotyping array, or all unknown source), returns that note. When
+/// sources differ across genes (for example array VCF calls beside outside BAM
+/// calls), names the affected genes so an outside call is never labelled as
+/// array data.
+pub fn cpic_source_review(genes: &[Value]) -> Option<String> {
+    let mut array_genes: Vec<String> = Vec::new();
+    let mut unknown_genes: Vec<String> = Vec::new();
+    let mut other_count = 0usize;
+    for g in genes {
+        let name = match g {
+            Value::Object(m) => match m.get("gene") {
+                Some(Value::Str(s)) if !s.trim().is_empty() => s.trim().to_owned(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        match cpic_gene_review(g) {
+            Some(r) if r == ARRAY_REVIEW => array_genes.push(name),
+            Some(_) => unknown_genes.push(name),
+            None => other_count += 1,
+        }
+    }
+    if array_genes.is_empty() && unknown_genes.is_empty() {
+        return None;
+    }
+    if other_count == 0 && unknown_genes.is_empty() {
+        return Some(ARRAY_REVIEW.to_owned());
+    }
+    if other_count == 0 && array_genes.is_empty() {
+        return Some(UNKNOWN_SOURCE_REVIEW.to_owned());
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if !array_genes.is_empty() {
+        let names = array_genes
+            .iter()
+            .filter(|n| !n.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if names.is_empty() {
+            parts.push("genotyping array calls".to_owned());
+        } else {
+            parts.push(format!("genotyping array call for {names}"));
+        }
+    }
+    if !unknown_genes.is_empty() {
+        let names = unknown_genes
+            .iter()
+            .filter(|n| !n.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if names.is_empty() {
+            parts.push("call source not known for some genes".to_owned());
+        } else {
+            parts.push(format!("call source not known for {names}"));
+        }
+    }
+    Some(format!(
+        "Sources differ by gene (marked per row); {}. Confirm with clinical testing",
+        parts.join("; ")
+    ))
+}
+
+/// A phenotype with its call-source note, as the reports show it.
+fn with_review(phenotype: String, review: Option<&str>) -> String {
+    match review {
+        Some(r) => format!("{phenotype} [{r}]"),
+        None => phenotype,
+    }
+}
+
+/// Non-normal, ambiguous, incomplete and unclear calls: (gene, diplotype, phenotype)
+/// and the call's source note.
+#[allow(clippy::type_complexity)]
+fn unusual<'a>(
+    sec: &Section<'a>,
+) -> Result<Vec<([&'a Value; 3], Option<&'static str>)>, Malformed> {
     let mut out = Vec::new();
     for (i, g) in items(Some(sec.need("genes")?), "sections.cpic.data.genes")?
         .iter()
@@ -262,11 +352,14 @@ fn unusual<'a>(sec: &Section<'a>) -> Result<Vec<[&'a Value; 3]>, Malformed> {
         if matches!(st, Value::Str(status)
             if matches!(status.as_str(), "non-normal" | "ambiguous" | "incomplete" | "unclear"))
         {
-            out.push([
-                need(g, "gene", &p)?,
-                need(g, "diplotype", &p)?,
-                need(g, "phenotype", &p)?,
-            ]);
+            out.push((
+                [
+                    need(g, "gene", &p)?,
+                    need(g, "diplotype", &p)?,
+                    need(g, "phenotype", &p)?,
+                ],
+                cpic_gene_review(g),
+            ));
         }
     }
     Ok(out)
@@ -298,12 +391,17 @@ pub fn cpic_text(s: &Summary) -> Result<Vec<String>, Malformed> {
         {
             w.push(format!("  {CPIC_INCOMPLETE_LABEL}: {}", py(incomplete)?));
         }
-        for [g, d, p] in unusual(&sec)? {
+        if let Some(review) =
+            cpic_source_review(items(sec.get("genes")?, "sections.cpic.data.genes")?)
+        {
+            w.push(format!("  {review}."));
+        }
+        for ([g, d, p], review) in unusual(&sec)? {
             w.push(format!(
                 "    {} {} {}",
                 left(g, 10, "a CPIC gene")?,
                 left(d, 28, "a CPIC diplotype")?,
-                py(p)?
+                with_review(py(p)?, review)
             ));
         }
         for warn in items(Some(sec.need("warnings")?), "sections.cpic.data.warnings")? {
@@ -367,6 +465,11 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
         if let Some(incomplete) = incomplete {
             body.push(stat(CPIC_INCOMPLETE_LABEL, Inline::Text(py(incomplete)?)));
         }
+        if let Some(review) =
+            cpic_source_review(items(sec.get("genes")?, "sections.cpic.data.genes")?)
+        {
+            body.push(stat("Call source", Inline::Badge(review, Colour::Yellow)));
+        }
     }
     if og_summary::pgx_holds::cpic_undocumented_checked(s.root()) {
         body.push(stat(
@@ -405,11 +508,11 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
             let mut body = Vec::new();
             if has_gene_details {
                 let mut rows = Vec::new();
-                for [g, d, p] in unusual(&sec)? {
+                for ([g, d, p], review) in unusual(&sec)? {
                     rows.push(vec![
                         Cell::Text(text_of(g, "a CPIC gene")?),
                         Cell::Text(text_of(d, "a CPIC diplotype")?),
-                        Cell::Text(text_of(p, "a CPIC phenotype")?),
+                        Cell::Text(with_review(text_of(p, "a CPIC phenotype")?, review)),
                     ]);
                 }
                 body.push(Line::Table(Table {
