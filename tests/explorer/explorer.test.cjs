@@ -189,7 +189,9 @@ function createHarness({ fetchImpl, snapshot = 'a'.repeat(64) }) {
     }
     return parent;
   };
+  const disk = { free_bytes: 500 * 2 ** 30 };
   const PGPUI = {
+    snapshot: () => ({ projection_hash: 'b'.repeat(64), state: { plugins: { ops: { disk: [disk] } } } }),
     el,
     add,
     LEVEL_WORDS: { act: 'Actionable' },
@@ -256,7 +258,7 @@ function createHarness({ fetchImpl, snapshot = 'a'.repeat(64) }) {
     async () => ({ state: 'ready', g: { n: 0, s: [], e: [], o: { name: [] } }, x: { n: 0, s: [], e: [] } })
   );
   const dialog = doc.body.children[0];
-  return { doc, dialog, timers, close, id };
+  return { doc, dialog, timers, close, id, disk };
 }
 
 test('background VEP scan finishing while in Explore 3D or Protein 3D refreshes detail pane on return', async () => {
@@ -328,6 +330,26 @@ test('flight canvas keydown ignores shortcuts when Ctrl, Alt, or Meta is held', 
   }
   const shiftPlus = canvas.dispatchEvent({ type: 'keydown', key: '+', shiftKey: true });
   assert.equal(shiftPlus.defaultPrevented, true, 'Shift++ should still zoom');
+  close();
+});
+
+test('protein polls keep the report key when the displayed free space changes', async () => {
+  const calls = [];
+  const fetchImpl = async (url, { body }) => {
+    calls.push([url, body]);
+    const data = calls.length === 1 ? { state: 'preparing' } : { state: 'ready', changes: {} };
+    return { ok: true, status: 200, json: async () => data };
+  };
+  const { dialog, timers, close, id, disk } = createHarness({ fetchImpl });
+  dialog.querySelector('.gx-mane').click();
+  await flush();
+  assert.equal(timers.size, 1);
+  disk.free_bytes -= 2 ** 30;
+  timers.values().next().value.fn();
+  await flush();
+  const poll = ['map-missense', 'b'.repeat(64) + '\n' + id];
+  assert.deepEqual(calls, [poll, poll]);
+  assert.match(dialog.querySelector('.gx-mane-tools').textContent, /No matching MANE/);
   close();
 });
 
