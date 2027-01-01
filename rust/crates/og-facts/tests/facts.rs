@@ -847,6 +847,66 @@ fn pgx_calls_carry_terms_and_guidance_and_cyp2d6_its_caller() {
     }
 }
 
+/// A PGx call step 27 marked as genotyping array data (or of unknown
+/// source) is exported at low confidence with the array note as its basis
+/// and first limitation, beside its drug guidance; the file still
+/// validates, and the same call without the mark keeps high confidence.
+#[test]
+fn pgx_calls_from_array_data_are_low_confidence_with_the_array_note() {
+    let plain_row = r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    let review = "Genotyping array call. Confirm with clinical testing";
+    for (name, source, note) in [
+        ("pgx-array", "genotyping array", review),
+        (
+            "pgx-unknown",
+            "unknown",
+            og_summary::collect::pgx::UNKNOWN_SOURCE_REVIEW,
+        ),
+    ] {
+        let all = full_sections();
+        assert!(all.contains(plain_row), "the fixture has the CYP2C19 row");
+        let marked = all.replace(
+            plain_row,
+            &plain_row.replace(
+                r#""status":"normal"}"#,
+                &format!(r#""status":"normal","call_source":"{source}"}}"#),
+            ),
+        );
+        let (b, _) = run(name, &marked);
+        let c19 = fact(&b, "pgx", "CYP2C19")[0];
+        assert_eq!(st(c19, &["confidence", "level"]), "low", "{name}");
+        assert!(
+            st(c19, &["confidence", "basis"]).starts_with(&format!("{note}; ")),
+            "{name}: basis keeps note and underlying basis: {}",
+            st(c19, &["confidence", "basis"])
+        );
+        assert_eq!(
+            arr(c19, "limitations").first(),
+            Some(&Value::Str(format!("{note}."))),
+            "{name}: the first limitation is the note"
+        );
+        assert!(
+            !arr(c19, "drug_guidance").is_empty(),
+            "{name}: the guidance stays, with the note beside it"
+        );
+        let schema_text =
+            std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+        let schema = json::loads(&schema_text).unwrap();
+        let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+    }
+    // Control: the unmarked call.
+    let (b, _) = run("pgx-unmarked", &full_sections());
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["confidence", "level"]), "high");
+    assert!(
+        !arr(c19, "limitations")
+            .iter()
+            .any(|l| matches!(l, Value::Str(t) if t.contains(review))),
+        "control: no array note without the mark"
+    );
+}
+
 #[test]
 fn hla_prs_and_lpa() {
     let (b, _) = run("other", &full_sections());
@@ -5521,6 +5581,102 @@ fn voriconazole_export(name: &str, annotations: &str) -> Built {
     );
     std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
     build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+/// When joint drug guidance (amitriptyline) rests on an outside-call CYP2D6
+/// (unmarked) and a genotyping-array CYP2C19, the exported CYP2D6 fact carries
+/// the array limitation for CYP2C19 and drops to low confidence.
+#[test]
+fn joint_guidance_carries_array_limitation_from_co_gene() {
+    let sections = full_sections()
+        .replace(
+            r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+            r#"{"gene":"CYP2D6","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}"#,
+        )
+        .replace(
+            r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#,
+            r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal","call_source":"genotyping array"}"#,
+        );
+    let dir = folder_with("pgx-joint-array-cogene", &sections, &cyp2d6_agreed(true));
+    std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+    std::fs::write(
+        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+        "Gene	Result	Outside_call	Reason	Evidence
+CYP2D6	*1/*1	yes	confirmed	cyrius=*1/*1; pypgx=*1/*1
+",
+    )
+    .unwrap();
+    let report = r#"{"genes":{
+        "CYP2C19":{"sourceDiplotypes":[{"label":"*38/*38","phenotypes":["Normal Metabolizer"]}]},
+        "CYP2D6":{"callSource":"OUTSIDE","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}
+    },"drugs":{"CPIC Guideline Annotation":{"amitriptyline":{
+        "guidelines":[{"annotations":[{"classification":"Strong",
+            "drugRecommendation":"Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal.",
+            "phenotypes":{"CYP2C19":"Normal Metabolizer","CYP2D6":"Normal Metabolizer"},
+            "genotypes":[{"diplotypes":[
+                {"gene":"CYP2C19","label":"*38/*38"},{"gene":"CYP2D6","label":"*1/*1"}]}]}]}]
+    }}}}"#;
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let d6_all = fact(&b, "pgx", "CYP2D6");
+    assert_eq!(d6_all.len(), 1, "expected one CYP2D6 fact: {d6_all:?}");
+    let d6 = d6_all[0];
+    let dg = match get(d6, &["drug_guidance"]) {
+        Some(Value::Array(a)) => a.as_slice(),
+        other => panic!("missing value.drug_guidance: {other:?}"),
+    };
+    assert!(
+        dg.iter().any(|v| {
+            get(v, &["drug"]).is_some_and(
+                |d| matches!(d, Value::Str(n) if n.eq_ignore_ascii_case("amitriptyline")),
+            )
+        }),
+        "joint amitriptyline recommendation must be exported: {dg:?}"
+    );
+    assert_eq!(st(d6, &["confidence", "level"]), "low");
+    assert!(
+        st(d6, &["confidence", "basis"]).contains("CYP2C19")
+            && st(d6, &["confidence", "basis"]).contains("Genotyping array call"),
+        "CYP2D6 basis names co-gene array source: {}",
+        st(d6, &["confidence", "basis"])
+    );
+    assert!(
+        arr(d6, "limitations").iter().any(|v| {
+            matches!(v, Value::Str(t) if t.contains("CYP2C19") && t.contains("Genotyping array call"))
+        }),
+        "CYP2D6 limitations carry co-gene array limitation: {:?}",
+        arr(d6, "limitations")
+    );
+}
+
+/// When PharmCAT left CYP2D6 `not called` with an array `call_source` and a
+/// verified PyPGx BAM call replaces it (`from_row == false`), the exported
+/// CYP2D6 fact does not inherit the array limitation or drop to low confidence.
+#[test]
+fn pypgx_replacement_for_uncalled_cyp2d6_does_not_inherit_array_source() {
+    let sections = full_sections().replace(
+        r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+        r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called","call_source":"genotyping array"}"#,
+    );
+    let dir = folder("pgx-pypgx-replaces-array-nocall", &sections);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let d6 = fact(&b, "pgx", "CYP2D6");
+    assert_eq!(d6.len(), 1, "expected exactly one CYP2D6 fact, got {d6:?}");
+    let f = d6[0];
+    assert_eq!(st(f, &["value", "diplotype"]), "*3/*4");
+    assert_eq!(st(f, &["confidence", "level"]), "medium");
+    assert!(
+        !st(f, &["confidence", "basis"]).contains("Genotyping array call"),
+        "PyPGx replacement must not inherit array basis: {}",
+        st(f, &["confidence", "basis"])
+    );
+    assert!(
+        !arr(f, "limitations")
+            .iter()
+            .any(|v| matches!(v, Value::Str(t) if t.contains("Genotyping array call"))),
+        "PyPGx replacement must not inherit array limitation: {:?}",
+        arr(f, "limitations")
+    );
 }
 
 #[test]

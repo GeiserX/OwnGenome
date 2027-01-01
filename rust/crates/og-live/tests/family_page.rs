@@ -1531,6 +1531,44 @@ fn a_disagreement_of_an_earlier_comparison_stays_in_the_cell() {
     );
 }
 
+/// A member's CPIC call that step 27 marked as genotyping array data keeps
+/// that note on the family page; a call without it shows none.
+#[test]
+fn a_cpic_call_from_array_data_is_marked_side_by_side() {
+    let review = "Genotyping array call. Confirm with clinical testing";
+    let mut chip = summary(
+        "*1/*1",
+        &[("DPYD", "*1/*2A", "Intermediate Metabolizer")],
+        "H1",
+        None,
+    );
+    set(
+        &mut chip,
+        &["sections", "cpic", "data", "genes"],
+        j(
+            r#"[{"gene": "DPYD", "diplotype": "*1/*2A", "phenotype": "Intermediate Metabolizer",
+              "call_source": "genotyping array"}]"#,
+        ),
+    );
+    let plain = summary(
+        "*1/*1",
+        &[("DPYD", "*1/*2A", "Intermediate Metabolizer")],
+        "H1",
+        None,
+    );
+    let sb = side_by_side(
+        &names(&["A", "B"]),
+        &sums(&[("A", Some(chip)), ("B", Some(plain))]),
+    );
+    assert_eq!(
+        values(&sb, "Medicines", "DPYD"),
+        vec![
+            format!("*1/*2A \"Intermediate Metabolizer\" [{review}]"),
+            "*1/*2A \"Intermediate Metabolizer\"".to_owned(),
+        ]
+    );
+}
+
 #[test]
 fn the_haplogroup_rows_carry_the_one_line_note() {
     use og_render::notes::{MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE};

@@ -20,7 +20,9 @@ MED="${CASE_TMP}/medications.txt"
 printf 'Paroxetine 20 mg\nfluconazole\nnotadrug\n# a comment\n' > "$MED"
 
 S2="${SAMPLE}meds"
-mkdir -p "${G}/${S2}/pharmcat"
+rm -rf "${G:?}/${S2}"
+mkdir -p "${G}/${S2}/pharmcat" "${G}/${S2}/vcf"
+printf "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n" "$S2" | gzip -c > "${G}/${S2}/vcf/${S2}.vcf.gz"
 cat > "${G}/${S2}/pharmcat/${S2}.report.json" <<'JSON'
 {"pharmcatVersion": "3.4.0",
  "genes": {
@@ -32,6 +34,7 @@ cat > "${G}/${S2}/pharmcat/${S2}.report.json" <<'JSON'
                                     "phenotypes": ["Normal Metabolizer"]}]}},
  "drugs": {}}
 JSON
+pair_unmarked_pharmcat "${G}/${S2}/pharmcat/${S2}.report.json"
 PHENO="${G}/${S2}/cpic/${S2}_phenotypes.tsv"
 REC="${G}/${S2}/cpic/${S2}_cpic_recommendations.txt"
 

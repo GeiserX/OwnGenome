@@ -131,6 +131,7 @@ pgx-2-outside-calls	scheduled	Compare HLA outside calls through CPIC after the f
 pgx-4-parascopy	scheduled	Exercise optional Parascopy SMN copy calls with a separate model install.
 pgx-5-kir	scheduled	Run a second T1K pass against the optional KIR database and check sparse reads.
 pgx-6-gvcf-column	scheduled	Verify supplied gVCF reuse in Nextflow against the full FASTQ run it depends on.
+pgx-chip-array-label-1-native-html	core	Verify PharmCAT native HTML report labels genotyping array VCFs and omits the warning on sequencing VCFs.
 pgx-inhibitor-rows-1-contraindication	core	Distinguish contraindication warnings from carrier notes and missing evidence.
 pgx-parse-fixes-1-labels	scheduled	Compare PGx phenotype labels after the full Nextflow PyPGx rerun.
 pharmcat-indel-refblocks-1	core	Require complete reference block coverage for multi-base PharmCAT calls.

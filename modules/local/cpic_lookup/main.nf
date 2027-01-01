@@ -27,6 +27,9 @@
     a WARNING naming the drug, or a NOTE for one heterozygous hit in a
     recessive urea-cycle gene (a carrier); without the hits the report says
     they were not checked.
+    With the VCF or gVCF PharmCAT read, a header from chip-to-vcf.sh (genotyping
+    array data) labels every gene result and drug line as an array call to
+    confirm with clinical testing.
     Fails when the report yields no gene.
 
     Equivalent to: scripts/27-cpic-lookup.sh
@@ -58,8 +61,11 @@ process CPIC_LOOKUP {
     // list for the sample --medications_sample names and [] for every other
     // sample (or without --medications), so no one else's task stages it;
     // marker_vcf is the sample's VCF, with its index (og reads no VCF without
-    // one), on an exome, else []
-    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits), path(medications), path(marker_vcf), path(marker_vcf_index)
+    // one), on an exome, else []; pharmcat_vcf is the gVCF or VCF PharmCAT's
+    // calls come from, whose header says whether they are from a genotyping
+    // array, in a folder of its own: it can be marker_vcf's file
+    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits), path(medications), path(marker_vcf), path(marker_vcf_index),
+        path(pharmcat_vcf, stageAs: 'source-vcf/*')
     // inhibitors is assets/pgx_inhibitors.tsv; contraindications is
     // assets/pgx_contraindications.tsv
     path(inhibitors)
@@ -81,6 +87,7 @@ process CPIC_LOOKUP {
     def medication_args = medications ? "--medications ${medications} --inhibitors ${inhibitors}" : ''
     def contra_args = contraindications ? "--contraindications ${contraindications}" : ''
     def hits_args = contraindications && clinvar_hits ? "--clinvar-hits ${clinvar_hits}" : ''
+    def vcf_args = pharmcat_vcf ? "--vcf ${pharmcat_vcf}" : ''
     """
     og pgx cpic-report \\
         --sample ${meta.id} \\
@@ -90,7 +97,8 @@ process CPIC_LOOKUP {
         ${consensus_args} \\
         ${medication_args} \\
         ${contra_args} \\
-        ${hits_args}
+        ${hits_args} \\
+        ${vcf_args}
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    og: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$(og --version)" "\$og_tree" > versions.yml

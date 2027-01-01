@@ -2610,6 +2610,9 @@ fn ugt1a1(
             agreement = if n == dec { "agrees" } else { "differs" };
         }
     }
+    let source_note = row
+        .and_then(|r| og_clinvar::call_source_review(&r.call_source))
+        .map_or_else(String::new, |rev| format!(" ({rev})"));
     let old = if cpic == State::Stale && agreement != "not_compared" {
         " (step 27's table is from an earlier run)"
     } else {
@@ -2617,10 +2620,12 @@ fn ugt1a1(
     };
     reading += &match agreement {
         "agrees" => {
-            format!(" PharmCAT (step 7) called {pc}: the same number of *28 and *37 copies{old}.")
+            format!(
+                " PharmCAT (step 7) called {pc}: the same number of *28 and *37 copies{old}{source_note}."
+            )
         }
         "differs" => format!(
-            " PharmCAT (step 7) called {pc}, a different number of *28 and *37 copies{old}: read the reads at chr2:233760234 before using either."
+            " PharmCAT (step 7) called {pc}, a different number of *28 and *37 copies{old}{source_note}: read the reads at chr2:233760234 before using either."
         ),
         _ if incomplete => {
             " Not compared with PharmCAT because it did not read all defining positions.".to_owned()

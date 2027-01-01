@@ -708,6 +708,11 @@
                "unclear",
                ""
               ]
+             },
+             "call_source": {
+              "description": "Step 27's Call_source: genotyping array, outside call, or unknown when nothing says where the call comes from (an unreadable input VCF header, a pipeline report without its record, a gene without callSource); written only for array or unknown-source input.",
+              "type": "string",
+              "minLength": 1
              }
             }
            }

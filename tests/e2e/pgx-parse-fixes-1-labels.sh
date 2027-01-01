@@ -58,7 +58,7 @@ OUT2=$(cat "${GENOME_DIR}/${S2}/cpic/${S2}_cpic_recommendations.txt" 2>/dev/null
 check "CYP4F2 C/T: the labelled fallback with the genotype" \
   has 'WARNING: PharmCAT has no result for CYP4F2; single-position fallback, not a PharmCAT call: rs2108622 reads C/T' "$OUT2"
 check "CYP4F2 C/T: the CPIC warfarin rule under it" has 'Warfarin \(CPIC\): .*5-10%' "$OUT2"
-check "CYP4F2 stays not called in the phenotypes table" \
-  grep -q $'^CYP4F2\tUnknown/Unknown\tNo Result\tnot called$' "${GENOME_DIR}/${S2}/cpic/${S2}_phenotypes.tsv"
+check "CYP4F2 stays not called in the phenotypes table (unknown source without VCF)" \
+  grep -q $'^CYP4F2\tUnknown/Unknown\tNo Result\tnot called\tunknown$' "${GENOME_DIR}/${S2}/cpic/${S2}_phenotypes.tsv"
 
 finish

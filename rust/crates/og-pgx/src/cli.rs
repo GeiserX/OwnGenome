@@ -1,10 +1,12 @@
-//! `og pgx cpic-report` and `og pgx step36-outside`.
+//! `og pgx cpic-report`, `og pgx html-warning` and `og pgx step36-outside`.
 
-use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype_for, drug_lines};
-use crate::origin::{Origin, origin};
+use crate::guidance::{
+    INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype_for, drug_lines, shown_co_genes,
+};
+use crate::origin::{Origin, origin, verify_pharmcat_pair};
 use crate::pyio::{PyErr, basename, load_json};
 use crate::report::{
-    CYP2C19_REVIEW, CYP2C19_REVIEW_WARNING, GeneCall, Parsed, cyp2c19_core_matches,
+    CYP2C19_REVIEW, CYP2C19_REVIEW_WARNING, CallSource, GeneCall, Parsed, cyp2c19_core_matches,
     cyp2c19_review_call, parse_genes, parse_genes_with_core_hold, related_drugs, text,
 };
 use crate::sections::{
@@ -18,12 +20,16 @@ use crate::tables::{
     Medication, clinical_clinvar_hits, read_consensus, read_contraindications, read_inhibitors,
     read_medications, read_pypgx_with_marker,
 };
+use og_clinvar::{
+    ARRAY_CALL_SOURCE, ARRAY_REVIEW, OUTSIDE_CALL_SOURCE, UNKNOWN_CALL_SOURCE,
+    UNKNOWN_SOURCE_REVIEW, array_source,
+};
 use og_io::write_atomic;
 use og_steps::pypgx_summary::{Cyp2c19Marker, DEFAULT_GQ_FLOOR, cyp2c19_vcf_marker};
 use pycompat::csv::Writer;
 use pycompat::json::Value;
 use std::collections::HashSet;
-use std::io;
+use std::io::{self, BufRead};
 use std::path::Path;
 
 const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outdir DIR
@@ -33,6 +39,8 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
                           [--medications LIST --inhibitors pgx_inhibitors.tsv]
                           [--contraindications pgx_contraindications.tsv
                            [--clinvar-hits S_clinvar_hits.vcf|.tsv]]
+                          [--vcf S.vcf.gz | --pharmcat-html S.report.html]
+       og pgx html-warning --vcf S.vcf.gz --html S.report.html
        og pgx step36-outside --report R.json
        og pgx origin --dir SAMPLE_DIR --sample S --report R.json [--pipeline P.json]
 ";
@@ -43,11 +51,19 @@ const VERBS: &str = "
                   PharmCAT's report, and with --pypgx and --comparison the PharmCAT/pypgx
                   comparison; --medications, --consensus and --contraindications add sections;
                   --marker-vcf, for an exome (PyPGx does not run), checks CYP2C19 against
-                  rs4244285 in the VCF as PyPGx's summary would, or says it was not done
+                  rs4244285 in the VCF as PyPGx's summary would, or says it was not done;
+                  --vcf (PharmCAT's input VCF) marks VCF-derived calls as array calls when its
+                  header says it came from a genotyping array, and as of unknown source when
+                  its header cannot be read; --pharmcat-html gives PharmCAT's HTML report
+                  instead, where html-warning wrote that of the run that made the report
   step36-outside  lists step 36 genes (CYP2D6, HLA-A, HLA-B) with outside entries in the
                   report, including unresolved calls, one per line
   origin          prints whether step 07's report in SAMPLE_DIR/vcf was made from the VCF
                   there now: same, other or unknown (P.json: the pipeline's report)
+  html-warning    puts cpic-report's array (or unknown-source) warning at the top of
+                  PharmCAT's own HTML report when --vcf, PharmCAT's input VCF, is marked
+                  as genotyping array data or its header cannot be read, and records the
+                  call source in a comment of the page in every case
   An optional option given as an empty string counts as not given.
 ";
 
@@ -68,6 +84,12 @@ pub struct CpicArgs {
     /// The VCF whose rs4244285 genotype stands in for the marker evidence
     /// of a pypgx summary, when the run skipped pypgx.
     pub marker_vcf: Option<String>,
+    /// PharmCAT's input VCF. Its header says whether the genotypes came
+    /// from a genotyping array (chip-to-vcf.sh).
+    pub vcf: Option<String>,
+    /// PharmCAT's own HTML report, beside `report`, for a run whose input VCF
+    /// is not at hand: [`html_warning`] records the call source in it.
+    pub pharmcat_html: Option<String>,
     /// The `Date:` line (`YYYY-MM-DD`); today in UTC when `None`. Hidden:
     /// for fixed test outputs.
     pub date: Option<String>,
@@ -118,7 +140,7 @@ pub fn main(args: &[String]) -> u8 {
     }
     match args.first().map(String::as_str) {
         Some("cpic-report") => {
-            const NAMES: [&str; 12] = [
+            const NAMES: [&str; 14] = [
                 "--sample",
                 "--report",
                 "--outdir",
@@ -131,6 +153,8 @@ pub fn main(args: &[String]) -> u8 {
                 "--clinvar-hits",
                 "--date",
                 "--marker-vcf",
+                "--vcf",
+                "--pharmcat-html",
             ];
             let v = match options(&args[1..], &NAMES) {
                 Ok(v) => v,
@@ -162,7 +186,12 @@ pub fn main(args: &[String]) -> u8 {
                 clinvar_hits: given(9),
                 date: given(10),
                 marker_vcf: given(11),
+                vcf: given(12),
+                pharmcat_html: given(13),
             };
+            if a.vcf.is_some() && a.pharmcat_html.is_some() {
+                return usage_error("--vcf and --pharmcat-html do not go together");
+            }
             if a.marker_vcf.is_some() && a.pypgx.is_some() {
                 return usage_error(
                     "--marker-vcf goes without --pypgx: the summary holds the marker evidence",
@@ -183,6 +212,13 @@ pub fn main(args: &[String]) -> u8 {
             }
             cpic_report(&a)
         }
+        Some("html-warning") => match options(&args[1..], &["--vcf", "--html"]) {
+            Ok(v) => match (&v[0], &v[1]) {
+                (Some(vcf), Some(html)) => html_warning(vcf, html),
+                _ => usage_error("the following arguments are required: --vcf, --html"),
+            },
+            Err(e) => usage_error(&e),
+        },
         Some("step36-outside") => match options(&args[1..], &["--report"]) {
             Ok(v) => match &v[0] {
                 Some(report) => step36_outside(report),
@@ -521,6 +557,167 @@ fn marker_section(marker: &Result<Cyp2c19Marker, String>, calls: &[GeneCall]) ->
     out
 }
 
+/// Where the genotypes of PharmCAT's input VCF came from, as its header or
+/// the record of its run says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputSource {
+    /// No `--vcf`, or a header with no array mark.
+    Unmarked,
+    /// A header from a genotyping array (scripts/chip-to-vcf.sh).
+    Array,
+    /// A `--vcf` whose header could not be read to its `#CHROM` line.
+    Unknown,
+    /// A `--pharmcat-html` with no readable record that is this report's.
+    Unrecorded,
+}
+
+impl InputSource {
+    /// The `Call_source` value and the note on `call`; none when unmarked.
+    /// Only a call PharmCAT made from the VCF (`callSource` `MATCHER`) has
+    /// the VCF's source. Of a call with no `callSource`, or one this reader
+    /// does not know, nothing says that the VCF gave it.
+    fn label(self, call: &GeneCall) -> Option<(&'static str, &'static str)> {
+        match (self, call.source) {
+            (InputSource::Unmarked, _) => None,
+            _ if call.outside => Some((OUTSIDE_CALL_SOURCE, "")),
+            (InputSource::Array, CallSource::Matcher) => Some((ARRAY_CALL_SOURCE, ARRAY_REVIEW)),
+            _ => Some((UNKNOWN_CALL_SOURCE, UNKNOWN_SOURCE_REVIEW)),
+        }
+    }
+
+    /// The name of the source in PharmCAT's HTML report ([`RECORD`]).
+    fn record(self) -> &'static str {
+        match self {
+            InputSource::Unmarked => "unmarked",
+            InputSource::Array => "array",
+            InputSource::Unknown | InputSource::Unrecorded => "unknown",
+        }
+    }
+
+    /// The source `html_warning` recorded in the HTML report of the run that
+    /// made `report`. The page must be the one that step 07's record
+    /// (`S.report.pair.tsv`) pairs with the report: a page of another run says
+    /// nothing of this one.
+    fn recorded(html: &str, report: &[u8]) -> InputSource {
+        let source = || {
+            let page = std::fs::read(html).ok()?;
+            let pair = std::fs::read(format!("{}.pair.tsv", html.strip_suffix(".html")?)).ok()?;
+            verify_pharmcat_pair(&pair, report, &page)?;
+            let page = String::from_utf8(page).ok()?;
+            let (_, rest) = page.split_once(RECORD)?;
+            [
+                InputSource::Unmarked,
+                InputSource::Array,
+                InputSource::Unknown,
+            ]
+            .into_iter()
+            .find(|s| rest.starts_with(&format!("{} -->", s.record())))
+        };
+        source().unwrap_or(InputSource::Unrecorded)
+    }
+}
+
+/// Whether the header of PharmCAT's input VCF says its genotypes come from
+/// a genotyping array, as step 06 reads it. `None` when the file ends
+/// before the `#CHROM` line, so the whole header was not read.
+fn array_input(path: &str) -> io::Result<Option<bool>> {
+    let mut array = false;
+    for line in og_io::open(path)?.lines() {
+        let line = line?;
+        if !line.starts_with("##") {
+            return Ok(line.starts_with("#CHROM").then_some(array));
+        }
+        array |= array_source(&line);
+    }
+    Ok(None)
+}
+
+/// The report's header line for array input. A `WARNING:` line, so the
+/// summary and the reports carry it.
+const ARRAY_WARNING: &str = "WARNING: The input VCF holds genotyping array (chip) calls. Every VCF-derived gene result and its drug guidance below is a genotyping array call (outside calls from a BAM, marked [outside call], come from their own callers): an array can miss the rare variants that define many alleles, and a rare variant it reports is often not there. Confirm with clinical testing before acting on any of them.";
+
+/// The report's header line when the input VCF's header could not be read.
+const UNKNOWN_SOURCE_WARNING: &str = "WARNING: The header of the input VCF could not be read, so this report cannot tell whether its calls come from a genotyping array (chip). Outside calls from a BAM (marked [outside call]) come from their own callers; if the VCF may come from a chip, confirm every VCF-derived gene result and drug line below with clinical testing before acting on any of them.";
+
+/// The report's header line when PharmCAT's HTML report has no record of the
+/// source.
+const UNRECORDED_SOURCE_WARNING: &str = "WARNING: Nothing records whether the calls of this PharmCAT report come from a genotyping array (chip): the PharmCAT HTML report beside it has no call-source record that belongs to it. Outside calls from a BAM (marked [outside call]) come from their own callers; if the calls may come from a chip, confirm every VCF-derived gene result and drug line below with clinical testing before acting on any of them.";
+
+/// The array warning as PharmCAT's own HTML report shows it. That page has no
+/// `[outside call]` mark, so the genes are named.
+const ARRAY_HTML_WARNING: &str = "WARNING: The input VCF holds genotyping array (chip) calls. Every gene result on this page that comes from the VCF, and its drug guidance, is a genotyping array call (calls made from a BAM, such as CYP2D6, HLA-A, HLA-B and MT-RNR1, come from their own callers): an array can miss the rare variants that define many alleles, and a rare variant it reports is often not there. Confirm with clinical testing before acting on any of them.";
+
+/// The unknown-source warning as PharmCAT's own HTML report shows it.
+const UNKNOWN_SOURCE_HTML_WARNING: &str = "WARNING: The header of the input VCF could not be read, so this report cannot tell whether its calls come from a genotyping array (chip). Calls made from a BAM, such as CYP2D6, HLA-A, HLA-B and MT-RNR1, come from their own callers. If the VCF may come from a chip, confirm every gene result and drug recommendation on this page that comes from the VCF with clinical testing before acting on any of them.";
+
+/// The id of the warning `html-warning` puts in PharmCAT's HTML report.
+const HTML_WARNING_ID: &str = "og-call-source-warning";
+
+/// How the comment starts that `html-warning` writes in PharmCAT's HTML
+/// report: then the source ([`InputSource::record`]) and ` -->`.
+const RECORD: &str = "<!-- og-call-source: ";
+
+/// `og pgx html-warning`: PharmCAT's own HTML report shows the same
+/// diplotypes and drug recommendations as step 27, so it gets the same
+/// warning at its top (after the `<body>` tag) when PharmCAT's input VCF is
+/// marked as genotyping array data or its header cannot be read. An
+/// unmarked header leaves what the page shows as it is. In every case a
+/// comment records the source (`RECORD`), which step 27 reads when the VCF
+/// beside a report can be another one. A report that already has the record
+/// is not changed again. Exit 1 when the report cannot be
+/// read or written. The messages name no file: the names carry the sample.
+pub fn html_warning(vcf: &str, html: &str) -> u8 {
+    let (source, warning) = match array_input(vcf) {
+        Ok(Some(false)) => (InputSource::Unmarked, None),
+        Ok(Some(true)) => (InputSource::Array, Some(ARRAY_HTML_WARNING)),
+        Ok(None) | Err(_) => {
+            eprintln!(
+                "WARNING: the header of PharmCAT's input VCF could not be read; its HTML report is marked as of unknown call source"
+            );
+            (InputSource::Unknown, Some(UNKNOWN_SOURCE_HTML_WARNING))
+        }
+    };
+    let page = match std::fs::read_to_string(html) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("og pgx html-warning: cannot read PharmCAT's HTML report ({e})");
+            return 1;
+        }
+    };
+    if page.contains(RECORD) {
+        return 0;
+    }
+    let banner = warning.map_or_else(String::new, |warning| {
+        let text = warning
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        format!(
+            "<div id=\"{HTML_WARNING_ID}\" role=\"alert\" style=\"border:3px solid #b00020;background:#fdecea;color:#5f0010;padding:1em 1.25em;margin:1em;font:bold 1.05em/1.4 sans-serif\">{text}</div>"
+        )
+    });
+    let banner = format!("{banner}{RECORD}{} -->", source.record());
+    // After the `<body ...>` tag; at the start when there is none.
+    let at = page
+        .to_ascii_lowercase()
+        .find("<body")
+        .and_then(|b| page[b..].find('>').map(|e| b + e + 1))
+        .unwrap_or(0);
+    let out = format!("{}{banner}{}", &page[..at], &page[at..]);
+    match write_atomic(Path::new(html), out.as_bytes()) {
+        Ok(()) => {
+            if warning.is_some() {
+                println!("PharmCAT's HTML report: marked with the call-source warning");
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("og pgx html-warning: cannot write PharmCAT's HTML report ({e})");
+            1
+        }
+    }
+}
+
 /// `og pgx cpic-report`: `DIR/S_phenotypes.tsv`, `DIR/S_cpic_recommendations.txt`
 /// and, with `--pypgx` and `--comparison`, the PharmCAT/pypgx comparison.
 /// Exit 1 when the report cannot be read or yields no gene, after writing a
@@ -575,8 +772,45 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             return 1;
         }
     };
+    // The review hold on CYP2C19 stands in for a call PharmCAT read from the
+    // VCF, so it keeps that call's source.
+    if held_comparison_call
+        .as_ref()
+        .is_some_and(|held| held.source == CallSource::Matcher)
+        && let Some(held) = calls
+            .iter_mut()
+            .find(|c| c.gene == "CYP2C19" && c.source == CallSource::Unknown)
+    {
+        held.source = CallSource::Matcher;
+    }
     let mut guidance = drug_guidance(&data);
     let related = related_drugs(&data);
+    let input_source = if let Some(html) = &a.pharmcat_html {
+        let source = InputSource::recorded(html, &report_bytes);
+        if source == InputSource::Unrecorded {
+            eprintln!(
+                "WARNING: --pharmcat-html has no call-source record of this PharmCAT report; every VCF-derived call is marked as of unknown source"
+            );
+        }
+        source
+    } else {
+        match a.vcf.as_deref().map(array_input) {
+            None | Some(Ok(Some(false))) => InputSource::Unmarked,
+            Some(Ok(Some(true))) => InputSource::Array,
+            Some(Ok(None)) => {
+                eprintln!(
+                    "WARNING: --vcf ends before its #CHROM line; every VCF-derived call is marked as of unknown source"
+                );
+                InputSource::Unknown
+            }
+            Some(Err(_)) => {
+                eprintln!(
+                    "WARNING: could not read the header of --vcf; every VCF-derived call is marked as of unknown source"
+                );
+                InputSource::Unknown
+            }
+        }
+    };
 
     let mut consensus = Vec::new();
     let mut consensus_error = None;
@@ -662,6 +896,10 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 let was_undoc = call.undocumented;
                 let undoc_sites = call.undocumented_sites.clone();
                 let source = std::mem::replace(call, cyp2c19_review_call());
+                // The held call is still the one PharmCAT read from the VCF.
+                if source.source == CallSource::Matcher {
+                    call.source = source.source;
+                }
                 if was_undoc {
                     call.diplotype = "Unknown/Unknown".to_owned();
                     call.labels = vec!["Unknown/Unknown".to_owned()];
@@ -687,19 +925,41 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
 
     // The phenotypes table: the converted phenotype beside the genotype
     // one, never in its place.
+    // Array or unknown-source input adds a last column, Call_source, so the
+    // table itself says where every call came from.
+    let with_source = |mut head: Vec<String>, rows: Vec<Vec<String>>| {
+        if input_source != InputSource::Unmarked {
+            head.push("Call_source".to_owned());
+            tsv(
+                std::iter::once(head).chain(rows.into_iter().zip(&calls).map(|(mut row, c)| {
+                    let source = input_source.label(c).map_or("", |(value, _)| value);
+                    row.push(source.to_owned());
+                    row
+                })),
+            )
+        } else {
+            tsv(std::iter::once(head).chain(rows))
+        }
+    };
     let table = if meds.meds.is_empty() {
         let head = vec!["Gene", "Diplotype", "Phenotype", "Status"]
             .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        tsv(std::iter::once(head).chain(calls.iter().map(|c| {
-            vec![
-                c.gene.clone(),
-                c.diplotype.clone(),
-                c.shown(),
-                c.status().to_string(),
-            ]
-        })))
+        with_source(
+            head,
+            calls
+                .iter()
+                .map(|c| {
+                    vec![
+                        c.gene.clone(),
+                        c.diplotype.clone(),
+                        c.shown(),
+                        c.status().to_string(),
+                    ]
+                })
+                .collect(),
+        )
     } else {
         let head = [
             "Gene",
@@ -710,20 +970,26 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         ]
         .map(str::to_owned)
         .to_vec();
-        tsv(std::iter::once(head).chain(calls.iter().map(|c| {
-            let conv = meds
-                .conversion
-                .column
-                .get(c.gene.as_str())
-                .map_or(NO_CONVERSION, String::as_str);
-            vec![
-                c.gene.clone(),
-                c.diplotype.clone(),
-                c.shown(),
-                c.status().to_string(),
-                conv.to_owned(),
-            ]
-        })))
+        with_source(
+            head,
+            calls
+                .iter()
+                .map(|c| {
+                    let conv = meds
+                        .conversion
+                        .column
+                        .get(c.gene.as_str())
+                        .map_or(NO_CONVERSION, String::as_str);
+                    vec![
+                        c.gene.clone(),
+                        c.diplotype.clone(),
+                        c.shown(),
+                        c.status().to_string(),
+                        conv.to_owned(),
+                    ]
+                })
+                .collect(),
+        )
     };
 
     let version = match crate::report::field(&data, "pharmcatVersion") {
@@ -740,15 +1006,27 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         format!("Sample: {}", a.sample),
         format!("Date: {date}"),
         pycompat::text::rstrip(&source, None).to_owned(),
+    ];
+    match input_source {
+        InputSource::Unmarked => {}
+        InputSource::Array => lines.push(ARRAY_WARNING.to_owned()),
+        InputSource::Unknown => lines.push(UNKNOWN_SOURCE_WARNING.to_owned()),
+        InputSource::Unrecorded => lines.push(UNRECORDED_SOURCE_WARNING.to_owned()),
+    }
+    lines.extend([
         String::new(),
         "Gene Results:".to_owned(),
         rule(),
         format!("{:<12} {:<30} Phenotype", "Gene", "Diplotype"),
-    ];
+    ]);
     for c in &calls {
         let outside = if c.outside { "  [outside call]" } else { "" };
+        let src = match input_source.label(c) {
+            Some((_, review)) if !review.is_empty() => format!("  [{review}]"),
+            _ => String::new(),
+        };
         lines.push(format!(
-            "{:<12} {:<30} {}{outside}",
+            "{:<12} {:<30} {}{outside}{src}",
             c.gene,
             c.diplotype,
             c.shown()
@@ -812,6 +1090,42 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
+        let source = input_source.label(c).map(|(value, _)| value);
+        if source == Some(ARRAY_CALL_SOURCE) {
+            lines.push(
+                "    Unverified: a genotyping array call. Confirm with clinical testing before acting on the guidance below."
+                    .to_owned(),
+            );
+        } else if source == Some(UNKNOWN_CALL_SOURCE) {
+            lines.push(
+                "    Unverified: the call source is not known. Confirm with clinical testing before acting on the guidance below."
+                    .to_owned(),
+            );
+        }
+        // A joint recommendation also rests on the co-gene's call, whose
+        // source can be a weaker one than this gene's.
+        if source.is_some_and(|s| s != UNKNOWN_CALL_SOURCE) {
+            let shown = shown_co_genes(c, &calls, &guidance);
+            for (value, from) in [
+                (ARRAY_CALL_SOURCE, "VCF-derived genotyping array call(s)"),
+                (UNKNOWN_CALL_SOURCE, "call(s) of unknown source"),
+            ] {
+                let names: Vec<&str> = shown
+                    .iter()
+                    .filter(|other| {
+                        source != Some(value)
+                            && input_source.label(other).is_some_and(|(v, _)| v == value)
+                    })
+                    .map(|other| other.gene.as_str())
+                    .collect();
+                if !names.is_empty() {
+                    lines.push(format!(
+                        "    Unverified: joint drug guidance below also rests on {from} ({}). Confirm with clinical testing before acting on it.",
+                        names.join(", ")
+                    ));
+                }
+            }
+        }
         lines.extend(drug_lines(c, &calls, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),
