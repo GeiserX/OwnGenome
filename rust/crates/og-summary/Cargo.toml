@@ -23,6 +23,7 @@ og-pedigree.workspace = true
 og-pgx.workspace = true
 og-runlog.workspace = true
 og-vcf.workspace = true
+og-identity.workspace = true
 indexmap.workspace = true
 memchr.workspace = true
 libm = "0.2"
