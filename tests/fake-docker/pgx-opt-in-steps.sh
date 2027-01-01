@@ -8,7 +8,9 @@
 #                       install, not from PyPI)
 #   step 36             writes the outside calls with og pgx outside-calls
 #   step 07             gives PharmCAT -po with a non-empty outside-call file,
-#                       and no -po with an empty one
+#                       and no -po with an empty one; puts the array warning
+#                       at the top of PharmCAT's HTML report when the VCF's
+#                       header is chip-to-vcf.sh's, and only then
 #   step 35             refuses to run before its data is installed, and says
 #                       how to install it
 #   steps 21 and 32     run the CYP2D6 depth check with og (og pgx cyp2d6-bed,
@@ -30,6 +32,8 @@
 #                       outside calls step 36 no longer confirms get no
 #                       drug guidance; it leaves out step 06's ClinVar hits
 #                       when they are older than the VCF
+#                       and reads the source from the paired HTML for
+#                       both standalone and pipeline reports
 # Files in CASE_WORK steer the hook: depth-status (the depth check's verdict,
 # ok by default), interrupt (the caller writes its result, then fails),
 # long-read (the BAM's header names long reads), no-depth (mosdepth and
@@ -95,6 +99,25 @@ case "$args" in
       exit 1
     fi
     put "${@: -1}${@: -2:1}.tsv" 'Sample\tGenotype\tFilter\nsample1\tNone\tNot_assigned_to_haplotypes\n' ;;
+  *"/pharmcat/pharmcat.jar "*"-reporterHtml"*)
+    # Each invocation produces a fresh report, including the outside-call controls.
+    if [ -e "${CASE_WORK}/real-cpic" ]; then
+      put "$(opt -o)$(opt -bf).report.json" \
+        '{"genes":{"DPYD":{"geneSymbol":"DPYD","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}},"drugs":{}}'
+    fi
+    put "$(opt -o)$(opt -bf).report.html" '<html><body>\n<h1>DPYD</h1>\n</body></html>\n' ;;
+  *"/pgp-bin/og pgx html-warning "*)
+    # The real marker, on the host's copies of the VCF and the HTML report.
+    exec "${OG:-${REPO_ROOT}/bin/og}" pgx html-warning --vcf "$(host_path "$(opt --vcf)")" \
+      --html "$(host_path "$(opt --html)")" ;;
+  *"/pgp-bin/og pgx origin "*|*"/pgp-bin/og pgx cpic-report "*)
+    if [ -e "${CASE_WORK}/real-cpic" ]; then
+      mapped=()
+      for w in "${@:5}"; do
+        case "$w" in /genome/*|/pgp-assets/*) mapped+=("$(host_path "$w")") ;; *) mapped+=("$w") ;; esac
+      done
+      exec "${OG:-${REPO_ROOT}/bin/og}" pgx "$4" "${mapped[@]}"
+    fi ;;
   *"og pgx step36-outside"*)
     # The lister on the report: the real one, OG or the host's bin/og (the
     # Guard fake-docker job builds it into bin/.og).
@@ -193,6 +216,70 @@ printf 'HLA-A\t*02:01/*24:02\n' > "$OUT"
 run_expect 0 pharmcat-po "${SCRIPTS}/07-pharmacogenomics.sh" sample1
 grep 'pharmcat.jar' "$FAKE_DOCKER_LOG" | grep -- "-v ${OUT}:/outside_calls.tsv:ro .*-po /outside_calls.tsv" > /dev/null \
   || fail "PharmCAT did not get the outside calls: $(grep pharmcat.jar "$FAKE_DOCKER_LOG")"
+
+# PharmCAT's own HTML report gets step 27's array warning when the VCF's
+# header is chip-to-vcf.sh's; a sequencing header leaves it as PharmCAT wrote it.
+V="${G}/sample1/vcf/sample1.vcf.gz"
+HTML="${G}/sample1/vcf/sample1.report.html"
+VCF_HEAD='#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
+for src in OwnGenome-chip-to-vcf DeepVariant; do
+  printf "##fileformat=VCFv4.2\n##source=%s\n${VCF_HEAD}" "$src" > "$V"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 0 "pharmcat-html-${src}" "${SCRIPTS}/07-pharmacogenomics.sh" sample1
+  grep -q -- '/pgp-bin/og pgx html-warning --vcf /data/sample1\.vcf\.gz --html /data/sample1\.report\.html' \
+    "$FAKE_DOCKER_LOG" || fail "step 07 did not run og pgx html-warning on the sample's VCF and HTML report"
+  case "$src" in
+    OwnGenome-chip-to-vcf)
+      grep -q '<body><div id="og-call-source-warning" role="alert"[^>]*>WARNING: The input VCF holds genotyping array (chip) calls\.' "$HTML" \
+        || fail "a chip-to-vcf.sh VCF left PharmCAT's HTML report without the array warning: $(cat "$HTML")" ;;
+    *)
+      if grep -q 'og-call-source-warning' "$HTML"; then fail "a sequencing VCF marked PharmCAT's HTML report as array data"; fi ;;
+  esac
+done
+# With a companion gVCF, PharmCAT reads that file in place of the VCF, so its
+# header decides, also when the VCF's says the other thing.
+GV="${G}/sample1/vcf/sample1.g.vcf.gz"
+GV_BEFORE=false
+if [ -e "$GV" ]; then GV_BEFORE=true; cp -p "$GV" "${CASE_WORK}/gvcf-before"; fi
+: > "${CASE_WORK}/real-cpic"
+printf 'synthetic pair record\n' > "${GV}.pair.tsv"
+for src in OwnGenome-chip-to-vcf DeepVariant; do
+  : > "${GV}.tbi"
+  other=DeepVariant
+  [ "$src" != DeepVariant ] || other=OwnGenome-chip-to-vcf
+  printf "##fileformat=VCFv4.2\n##source=%s\n${VCF_HEAD}" "$other" > "$V"
+  printf "##fileformat=VCFv4.2\n##source=%s\n${VCF_HEAD}" "$src" > "$GV"
+  run_expect 0 "pharmcat-html-gvcf-${src}" "${SCRIPTS}/07-pharmacogenomics.sh" sample1
+  marked=false
+  if grep -q 'og-call-source-warning' "$HTML"; then marked=true; fi
+  case "${src}:${marked}" in
+    OwnGenome-chip-to-vcf:true|DeepVariant:false) ;;
+    *) fail "step 07 did not read the call source from the gVCF (${src}) PharmCAT read: $(cat "$HTML")" ;;
+  esac
+  # Changing companion selection after step 07 cannot change the published source.
+  table="${G}/sample1/cpic/sample1_phenotypes.tsv"
+  for change in disabled unindexed; do
+    if [ "$change" = disabled ]; then
+      COMPANION_GVCF=none run_expect 0 "cpic-${src}-$change" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+    else
+      rm -f "${GV}.tbi"
+      run_expect 0 "cpic-${src}-$change" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+    fi
+    if $marked; then
+      grep -q $'^DPYD\t.*\tgenotyping array$' "$table" || fail "$change: step 27 lost the companion's array label"
+    else
+      grep -q $'^Gene\tDiplotype\tPhenotype\tStatus$' "$table" || fail "$change: step 27 relabelled a sequencing report"
+    fi
+  done
+  rm -f "${HTML%.html}.pair.tsv"
+  run_expect 0 "cpic-${src}-missing-pair" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+  grep -q $'^DPYD\t.*\tunknown$' "$table" || fail "step 27 guessed the source without the pair"
+done
+rm -f "${CASE_WORK}/real-cpic" "${HTML%.html}.json" "${G}/sample1/vcf/sample1.pharmcat_run.tsv"
+rm -f "$GV" "${GV}.tbi" "${GV}.pair.tsv"
+if $GV_BEFORE; then mv "${CASE_WORK}/gvcf-before" "$GV"; fi
+printf 'placeholder\n' > "$V"
+rm -f "$HTML"
 
 # --- opt-in data not installed ---------------------------------------------------
 run_expect 1 paralogs "${SCRIPTS}/35-paralogs.sh" sample1
@@ -359,6 +446,8 @@ run_expect 0 cpic-bash-newer "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has cpic-bash-newer 'Input: .*vcf/sample1\.report\.json$'
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 dropped a PyPGx summary made from unchanged inputs before the PharmCAT report"
+docker_log_has 'og pgx cpic-report .*--pharmcat-html /genome/sample1/vcf/sample1\.report\.html' \
+  "step 27 did not use the HTML report beside the local JSON"
 # A BAM or VCF newer than the summary makes it stale. Step 27 stops before
 # the parser and removes its earlier CYP2C19 result (here a normal one),
 # so no result is left without the summary's review hold.
@@ -498,6 +587,8 @@ touch -t 202601011100 "${GVCF}.csi"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-fresh-pharmcat-csi "${SCRIPTS}/27-cpic-lookup.sh" sample1
 docker_log_has 'og pgx cpic-report' "step 27 rejected a report newer than ${GVCF}.csi"
+docker_log_has 'og pgx cpic-report .*--pharmcat-html /genome/sample1/vcf/sample1\.report\.html' \
+  "step 27 did not use the HTML report beside the local JSON"
 # Step 07 ignores a companion gVCF that lacks an index or a non-empty .pair.tsv
 # provenance file, reading the VCF instead. Those ignored companions must not
 # invalidate a current PharmCAT report.
@@ -545,8 +636,16 @@ collect_pgx
 jq -e '.sections.pharmcat.source == "pharmcat/sample1.report.json"
        and .sections.cpic.state == "unreadable"' "$PGX_SUMMARY" > /dev/null \
   || fail "summary did not select the newer Nextflow report after switching back"
+: > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-nextflow-newer "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has cpic-nextflow-newer 'Input: .*pharmcat/sample1\.report\.json$'
+# The pipeline can have read another VCF than the one in vcf/: the call source
+# is the one recorded in its HTML report.
+docker_log_has 'og pgx cpic-report .*--pharmcat-html /genome/sample1/pharmcat/sample1\.report\.html' \
+  "step 27 did not pass the HTML report beside the pipeline's PharmCAT report"
+if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -- ' --vcf ' > /dev/null; then
+  fail "step 27 read vcf/sample1.vcf.gz as the input of the pipeline's PharmCAT report"
+fi
 
 touch -r "$REPORT_JSON" "$BASH_JSON"
 printf 'Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n' > "$PHENO"
@@ -556,5 +655,13 @@ jq -e '.sections.pharmcat.state == "unreadable" and .sections.cpic.state == "unr
 run_expect 1 cpic-tied-reports "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has cpic-tied-reports 'Conflicting PharmCAT reports have the same newest modification time'
 [ ! -e "$PHENO" ] || fail "step 27 left an old phenotype table after refusing the tied reports"
+
+
+# The record still decides when the input VCF is absent.
+rm -f "$VCF"
+touch -t 202601011206 "$BASH_JSON"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-missing-vcf "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report.*--pharmcat-html ' "step 27 omitted --pharmcat-html when the input VCF was absent"
 
 echo "Cyrius installs hash-locked with network and runs without; step 07 passes only non-empty outside calls."

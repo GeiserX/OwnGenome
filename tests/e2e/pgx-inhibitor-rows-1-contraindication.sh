@@ -18,7 +18,12 @@
 #     hits and gives the valproic acid WARNING;
 #   - control: a copy of the pipeline whose main.nf passes [] for the
 #     contraindication table gives no such line, so the check above depends
-#     on main.nf's ch_contraindications line.
+#     on main.nf's ch_contraindications line;
+#   - The standalone parser reads PharmCAT's input VCF (--vcf): a chip-to-vcf.sh
+#     header in vcf/<sample>.vcf.gz marks every call as a genotyping array
+#     call in the report and table, a corrupt one marks them as of
+#     unknown source, and CPIC_LOOKUP gets the sample's VCF from the PGx
+#     workflow, whose sequencing header gives neither mark.
 . "$(dirname "$0")/lib.sh"
 
 G="$GENOME_DIR"
@@ -33,6 +38,7 @@ cat > "${G}/${S2}/pharmcat/${S2}.report.json" <<'JSON'
                                    "phenotypes": ["Normal Metabolizer"]}]}},
  "drugs": {}}
 JSON
+pair_unmarked_pharmcat "${G}/${S2}/pharmcat/${S2}.report.json"
 HITS="${G}/${S2}/clinvar/${S2}_clinvar_hits.vcf"
 {
   printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n'
@@ -61,6 +67,9 @@ check "step 27: the step's log names the hits VCF" grep -q 'ClinVar hits (step 0
 check "step 27: fluconazole gives CYP2C9 a note in the fifth column" \
   grep -q $'^CYP2C9\t\\*1/\\*1\tNormal Metabolizer\tnormal\tnot computed: fluconazole inhibits CYP2C9' "$PHENO"
 
+check "step 27 verifies the pipeline pair and keeps five columns" \
+  grep -q $'^Gene\tDiplotype\tPhenotype\tStatus\tPhenoconverted_phenotype$' "$PHENO"
+
 # A VCF newer than the hits table (re-called after step 06): the table is
 # not used, the log says to run step 06 again, and the genes read as not
 # checked. The PharmCAT report stays newer than the VCF, as step 07 leaves it.
@@ -87,6 +96,46 @@ OUT=$(cat "$REC" 2>/dev/null)
 check "control, step 27 without the hits table: the genes are listed as not checked" \
   has 'Not checked: no current ClinVar hits table' "$OUT"
 check "control, step 27 without the hits table: no valproic acid line" lacks 'WARNING: valproic acid' "$OUT"
+
+# A pipeline page without its pair cannot establish provenance.
+rm -f "${G}/${S2}/pharmcat/${S2}.report.pair.tsv"
+run_step 27-cpic-lookup.sh "$S2"
+check_step_exit 27-cpic-lookup.sh
+check "step 27 without a pair warns about missing provenance" \
+  grep -q '^WARNING: Nothing records whether' "$REC"
+check "step 27 without a pair records an unknown source" \
+  grep -q $'^CYP2C9\t.*\tunknown$' "$PHENO"
+
+# Exercise --vcf directly on a standalone report. Step 27 uses the recorded
+# source in both layouts, even when a different header is available now.
+S2_VCF="${G}/${S2}/vcf/${S2}.vcf.gz"
+mkdir -p "${S2_VCF%/*}"
+LOCAL_JSON="${G}/${S2}/vcf/${S2}.report.json"
+cp "${G}/${S2}/pharmcat/${S2}.report.json" "$LOCAL_JSON"
+# shellcheck disable=SC2329  # passed to check
+read_header() {
+  rm -f "$PHENO" "$REC"
+  "${OG:-${REPO}/bin/og}" pgx cpic-report --sample "$S2" --report "$LOCAL_JSON" \
+    --outdir "${G}/${S2}/cpic" --vcf "$S2_VCF"
+}
+printf '##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$S2" > "$S2_VCF"
+check "standalone cpic-report reads the report" read_header
+OUT=$(cat "$REC" 2>/dev/null)
+check "standalone, chip VCF: the report opens with the array WARNING" \
+  has '^WARNING: The input VCF holds genotyping array \(chip\) calls\.' "$OUT"
+check "standalone, chip VCF: the CYP2C9 result is labelled an array call" \
+  has '^CYP2C9 .*\[Genotyping array call\. Confirm with clinical testing\]$' "$OUT"
+check "standalone, chip VCF: the phenotypes table records the source" \
+  grep -q $'^CYP2C9\t\\*1/\\*1\tNormal Metabolizer\tnormal\tgenotyping array$' "$PHENO"
+printf '\037\213\010\000not a gzip stream\n' > "$S2_VCF"
+check "standalone cpic-report reads the report" read_header
+OUT=$(cat "$REC" 2>/dev/null)
+check "unreadable control, standalone: the report says the call source is not known" \
+  has '^WARNING: The header of the input VCF could not be read' "$OUT"
+check "unreadable control, standalone: the phenotypes table records an unknown source" \
+  grep -q $'^CYP2C9\t\\*1/\\*1\tNormal Metabolizer\tnormal\tunknown$' "$PHENO"
+check "unreadable control, standalone: no array WARNING" lacks 'genotyping array \(chip\) calls\.' "$OUT"
+rm -f "$S2_VCF"
 
 # --- Nextflow: CLINVAR_SCREEN's hits reach CPIC_LOOKUP -----------------------------
 if ! command -v nextflow >/dev/null; then
@@ -138,6 +187,14 @@ check_ge "CLINVAR_SCREEN: the POLG record is a hit" \
 NF_REC=$(cat "${NF_OUT}/${SAMPLE}/cpic/${SAMPLE}_cpic_recommendations.txt" 2>/dev/null)
 check "CPIC_LOOKUP: the POLG hit gives the valproic acid WARNING" \
   has "WARNING: valproic acid -- POLG ${PC}:${PP} ${PR}>${PA}, genotype [^,]+, ClinVar Pathogenic\." "$NF_REC"
+# The PGx workflow hands CPIC_LOOKUP the sample's VCF; its sequencing header
+# is read to #CHROM, so the report has neither the array nor the unknown mark.
+CPIC_CMD=$(grep -l 'og pgx cpic-report' "${E2E_WORK}"/nf-work-contra/*/*/.command.sh 2>/dev/null | head -1)
+check "CPIC_LOOKUP: the task gets PharmCAT's input VCF (--vcf)" \
+  grep -Eq -- '--vcf [^ ]+\.vcf(\.gz)?' "${CPIC_CMD:-/dev/null}"
+check "CPIC_LOOKUP: a sequencing VCF gives no array WARNING" lacks 'genotyping array' "$NF_REC"
+check "CPIC_LOOKUP: the VCF's header was read (no unknown-source WARNING)" \
+  lacks 'header of the input VCF could not be read' "$NF_REC"
 
 # Control: the same run from a copy of the pipeline whose main.nf passes []
 # for the contraindication table.

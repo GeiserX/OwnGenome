@@ -1164,6 +1164,36 @@ fn message_lines<'g>(
         .collect()
 }
 
+/// The co-genes whose calls back a CPIC recommendation that [`drug_lines`]
+/// actually shows for `call` (not withheld for an unresolved co-gene or
+/// unscoped conflict or an undocumented variation, and empty for partial calls).
+pub fn shown_co_genes<'a>(
+    call: &GeneCall,
+    calls: &'a [GeneCall],
+    guidance: &GuidanceMap,
+) -> Vec<&'a GeneCall> {
+    if call.partial() {
+        return Vec::new();
+    }
+    let all = guidance.get(&call.gene).map_or(&[][..], Vec::as_slice);
+    let filtered = filter_undocumented(all, guidance, calls);
+    let matched = matching(call, &filtered.surviving);
+    let mut out: Vec<&'a GeneCall> = Vec::new();
+    for (e, unresolved) in matched.common_rows(calls, &HashMap::new()) {
+        if e.source != Source::Cpic || matched.unscoped_conflict(e) || !unresolved.is_empty() {
+            continue;
+        }
+        for co in &e.co_genes {
+            if let Some(other) = calls.iter().find(|c| c.gene == co.gene)
+                && !out.iter().any(|seen| seen.gene == other.gene)
+            {
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
 /// The lines that list a gene's medications, best source first: CPIC's
 /// matched recommendations with their populations, then drugs other sources name.
 pub fn drug_lines(

@@ -11,10 +11,10 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 # A fix changed what this step writes before receipts existed, so its
-# CACHE_RECIPE starts at 2: a reader takes an output of it from before
-# receipts as older code's (docs/design/cache-keys.md, "Recorded instances").
+# CACHE_RECIPE started at 2 (docs/design/cache-keys.md, "Recorded instances");
+# bumped to 3 when og pgx html-warning began stamping PharmCAT's HTML report.
 # shellcheck disable=SC2034  # listed in assets/cache_recipes.tsv (og dev reuse check)
-CACHE_RECIPE=2
+CACHE_RECIPE=3
 # shellcheck source=lib/companion-input.sh
 . "$(dirname "$0")/lib/companion-input.sh"
 trap cleanup_input_validation EXIT
@@ -192,6 +192,17 @@ run_in \
     -bf "$SAMPLE" \
     -reporterJson \
     -reporterHtml
+
+# PharmCAT's own HTML report shows the same diplotypes and drug
+# recommendations as step 27. When the file PharmCAT read (the companion gVCF
+# when there is one, whose header can differ from the VCF's) holds genotyping
+# array calls (chip-to-vcf.sh), or its header cannot be read, og pgx
+# html-warning puts step 27's warning at the top of the report.
+SOURCE_VCF=$VCF
+if [ -n "$CHECKED_GVCF" ]; then SOURCE_VCF=$GVCF; fi
+run_in --cpus 1 --memory 1g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
+  "${PHARMCAT_IMAGE}" \
+  /pgp-bin/og pgx html-warning --vcf "/data/${SOURCE_VCF##*/}" --html "/data/${SAMPLE}.report.html"
 
 rm -f "${OUTPUT_DIR}/${SAMPLE}.pharmcat_input.vcf" "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz" \
   "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz.tbi" "$MERGED"
