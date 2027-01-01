@@ -1,0 +1,1 @@
+- `setup.sh` now tells each download server that OwnGenome is asking, with `curl` and with `wget`. The Internet Archive refuses `curl` under its default name with HTTP 429, so a file that comes from there could not be downloaded.
