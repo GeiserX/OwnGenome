@@ -606,11 +606,15 @@ while (( _pa_i < ${#NFO[@]} )); do
   esac
 done
 unset _pa_i _pa_arg _pa_next
-EXT_CONFIG_FLAG=""
+EXT_CONFIG_FLAG="" EXT_CONFIG_FIX="Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead."
 for a in ${NFO[@]+"${NFO[@]}"}; do
   case "$a" in
     -params-file|-params-file=*|-c|-c=*|-config|-config=*|-C|-C=*)
       EXT_CONFIG_FLAG=${a%%=*}
+      break ;;
+    # Nextflow would read this file, but the checks and the proof here read REF_FASTA.
+    --reference|--reference=*)
+      EXT_CONFIG_FLAG=--reference EXT_CONFIG_FIX="Set REF_FASTA to the reference FASTA instead."
       break ;;
   esac
 done
@@ -698,7 +702,7 @@ call_binding() (
 )
 if [[ $input_mode == auto && -n $alignment && -n $fv && ( -e $CALL_PROOF || -L $CALL_PROOF ) ]]; then
   if [ -n "$EXT_CONFIG_FLAG" ]; then
-    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery or recovery proof reuse. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery or recovery proof reuse. ${EXT_CONFIG_FIX}" >&2
     exit 2
   fi
   if [[ ! -f $CALL_PROOF || -L $CALL_PROOF ]] ||
@@ -852,7 +856,7 @@ publish_mode() {
 }
 # External Nextflow config or parameter files can override calling inputs (such as model_type or capture_bed) without the launcher seeing them.
 if [[ ( $decision == recover || -n $proven_recovery_calls ) && -n $EXT_CONFIG_FLAG ]]; then
-  echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+  echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. ${EXT_CONFIG_FIX}" >&2
   exit 2
 fi
 # The proof ties a recovered alignment to call files, and a symbolic link into work/ is none. Say so before the hours of work.
@@ -1197,7 +1201,7 @@ if [ -z "$proven_recovery_calls" ] && [ "$decision" = deferred ] && [ -n "$align
    recovery_calls_proven "$NF_OUTDIR/$SAMPLE"; then
   proven_recovery_calls=1
   if [ -n "$EXT_CONFIG_FLAG" ]; then
-    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+    echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. ${EXT_CONFIG_FIX}" >&2
     exit 2
   fi
 fi
@@ -1789,12 +1793,13 @@ import_pair() {
   [ ! -L "$S" ] && plain_path "$S" "$base" && mkdir -p "$S/$base" || return 1
   dir=$(mktemp -d "$S/$base/g.XXXXXXXX") || return 1
   dest=$dir/${SAMPLE}_sorted.bam
-  if ! ln "$path" "$dest" 2>/dev/null; then
-    copy_pair "$path" "$dir" || return 1
-  else
-    ln "$path.bai" "$dest.bai" || return 1
+  if ! {
+    if ln "$path" "$dest" 2>/dev/null; then ln "$path.bai" "$dest.bai"; else copy_pair "$path" "$dir"; fi &&
+      same_bytes "$dest" "$bh" && same_bytes "$dest.bai" "$ih"
+  }; then
+    rm -rf "$dir"
+    return 1
   fi
-  same_bytes "$dest" "$bh" && same_bytes "$dest.bai" "$ih" || return 1
   handoff=${dir#"$S"/}
 }
 if [ -n "$alignment" ]; then
@@ -1898,7 +1903,7 @@ if [ -n "$alignment" ] && { [ -n "$alignment_route" ] || ! "$route_ok"; }; then
   if [ "$rc" -eq 0 ] && [ -z "${MADE[ALIGNMENT_PRECHECK]:-}" ]; then route_ok=false; fi
   if [ "$rc" -eq 0 ] && "$route_ok" && [ "$alignment_route" != bam ]; then
     if [[ ( $alignment_route == hit || $alignment_route == miss ) && -n $EXT_CONFIG_FLAG ]]; then
-      echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+      echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. ${EXT_CONFIG_FIX}" >&2
       if [ "$G" -ef "$NF_OUTDIR" ]; then rm -f "$CALL_PROOF"; fi
       OPEN[alignment]=1 failed=1 OPTIN=()
       ext_config_refused=true
@@ -1925,6 +1930,7 @@ made() {
   [ "$n" -gt 0 ] || return 2
   [ "$n" -eq "$want" ]
 }
+step02=""
 for n in "${RUNS[@]}"; do
   t=${TOOL_OF[$n]:-indexcov}; [ "$t" != ancestry ] || t="prs"  # step 26 is computed inside the PRS run
   r="not finished" part=0; made "$n" || part=$?
@@ -1937,12 +1943,17 @@ for n in "${RUNS[@]}"; do
   [ -z "${BAD[$t]:-}" ] || r=failed
   if [ "$r" = "not finished" ] && [ "$rc" -eq 0 ] && "$TABLE"; then
     failed=1
-    echo "ERROR: the pipeline ended well, but ${PT} shows a part of step ${n} that did not finish. The step counts as not finished. ${AGAIN}" >&2
+    # A refused flag has its own error, and the same command would be refused again.
+    [ "$n" = 02 ] && "$ext_config_refused" ||
+      echo "ERROR: the pipeline ended well, but ${PT} shows a part of step ${n} that did not finish. The step counts as not finished. ${AGAIN}" >&2
   fi
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"
+  [ "$n" != 02 ] || step02=$r
 done
-if [ -n "$alignment" ] && [ "$failed" -ne 0 ] && [ -n "${TOOL_OF[02]:-}" ]; then OPTIN=(); fi
+# The follow-up scripts read the alignment, and an earlier run's BAM can still be there. So they wait for a whole step 02,
+# from reads too. Another step that failed does not stop them.
+if [ -n "${TOOL_OF[02]:-}" ] && [ "$step02" != ok ]; then OPTIN=(); fi
 # An incomplete mark goes only now, when each step's processes are known: a step that failed, or has only a part of its
 # result, can still have half of an earlier run's file in place.
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
@@ -1966,7 +1977,7 @@ fi
 if [[ $rc == 0 && $route_ok == true && -z $fv && $G -ef $NF_OUTDIR ]]; then
   if [[ $alignment_route == hit || $alignment_route == miss ]]; then
     if [ -n "$EXT_CONFIG_FLAG" ]; then
-      "$ext_config_refused" || echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. Pass explicit CLI flags (--model_type, --capture_bed, etc.) instead." >&2
+      "$ext_config_refused" || echo "ERROR: ${EXT_CONFIG_FLAG} cannot be used with automatic alignment recovery. ${EXT_CONFIG_FIX}" >&2
       rm -f "$CALL_PROOF"
       failed=1 OPTIN=()
     elif [ "$RUN_MODEL" = WES ] && [ -z "$PROOF_CAPTURE_BED" ]; then

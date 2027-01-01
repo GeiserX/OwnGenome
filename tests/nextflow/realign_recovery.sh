@@ -391,6 +391,26 @@ s2_cram=$(find case_cram_recovery/out/S2 -name 'S2_sorted.cram' 2>/dev/null | he
 [ -z "$s2_cram" ] || fail "cram_recovery: matching CRAM should not have been archived ($s2_cram)"
 pass "cram_recovery: recovered CRAM archived against target ref and matching CRAM skipped"
 
+# Control: a compressed FASTA is refused before any task, from the column and from --cram_ref.
+gzip -c refs/vendor.fa > refs/vendor.fa.gz
+cp refs/vendor.fa.fai refs/vendor.fa.gz.fai
+for from in column option; do
+  dir=case_cram_ref_gz_$from
+  mkdir -p "$dir"
+  decode=() column=$WORK_BASE/refs/vendor.fa.gz
+  if [ "$from" = option ]; then decode=(--cram_ref "$column") column=""; fi
+  cat > "$dir/input.csv" <<CSV
+sample,sex,cram,crai,cram_ref
+S1,male,${WORK_BASE}/inputs/vendor.cram,${WORK_BASE}/inputs/vendor.cram.crai,${column}
+CSV
+  if nf_run "$WORK_BASE/$dir" "$WORK_BASE/$dir/work" --input "$WORK_BASE/$dir/input.csv" --outdir "$WORK_BASE/$dir/out" \
+      --tools cram_archive ${decode[@]+"${decode[@]}"} > "$dir/run.log" 2>&1; then
+    fail "cram_ref control ($from): accepted a compressed FASTA"
+  fi
+  grep -q 'vendor.fa.gz is compressed' "$dir/run.log" "$dir/.nextflow.log" || fail "cram_ref control ($from): wrong error"
+done
+pass "cram_ref control: compressed FASTA refused from the column and from --cram_ref"
+
 # ---------- 5. --publish_dir_mode symlink and rellink with cram_archive ----------
 for pmode in symlink rellink; do
   rm -rf "case_publish_mode_${pmode}" fail-flags/*

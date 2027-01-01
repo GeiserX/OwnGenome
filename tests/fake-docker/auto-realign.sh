@@ -281,3 +281,23 @@ space_check() ( realign_space 1000000000000; )
 reject 1 space_check
 grep -q 'KiB available' "$CASE_WORK/err"
 echo "ok: insufficient space stops recovery"
+
+printf 'vendor\n' > "$sample/aligned/s1_sorted.cram"
+cp "$ref" "$CASE_WORK/vendor.fa"
+gzip -nc "$ref" > "$CASE_WORK/vendor.fa.gz"
+cp "$ref.fai" "$CASE_WORK/vendor.fa.fai"
+cp "$ref.fai" "$CASE_WORK/vendor.fa.gz.fai"
+INPUT=cram CRAM_REF="$CASE_WORK/vendor.fa.gz" reject 1 step
+grep -q 'vendor.fa.gz is compressed' "$CASE_WORK/err" || die "did not name the compressed CRAM_REF"
+cp "$CASE_WORK/vendor.fa.gz" "$CASE_WORK/packed.fa"
+INPUT=cram CRAM_REF="$CASE_WORK/packed.fa" reject 1 step
+grep -q 'packed.fa is compressed' "$CASE_WORK/err" || die "did not name a compressed CRAM_REF without its .fai"
+for missing in "$CASE_WORK/none.fa" "$CASE_WORK/noindex.fa"; do
+  [ "$missing" = "$CASE_WORK/none.fa" ] || cp "$ref" "$missing"
+  INPUT=cram CRAM_REF="$missing" reject 1 step
+  grep -q 'Supply CRAM_REF and its FAI' "$CASE_WORK/err" || die "did not ask for $missing and its .fai"
+done
+if grep -q 's1_sorted.cram:/source/reads.cram' "$FAKE_DOCKER_LOG"; then die "decoded with a refused CRAM_REF"; fi
+INPUT=cram CRAM_REF="$CASE_WORK/vendor.fa" reject 23 step
+grep -q 's1_sorted.cram:/source/reads.cram' "$FAKE_DOCKER_LOG" || die "did not decode with a plain CRAM_REF"
+echo "ok: a compressed CRAM reference is refused before decoding"

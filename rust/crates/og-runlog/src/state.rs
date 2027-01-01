@@ -315,13 +315,11 @@ fn starts_past(p: &str, ps: &IndexMap<String, ProcessCounts>) -> bool {
         "MINIMAP2_INDEX" => ran("ALIGN_MINIMAP2") || ran("ALIGNMENT_PRECHECK"),
         // With VERIFY_REALIGN in the table, check_alignment_route has compared the
         // recorded route with the tasks, so no later step has to show that the
-        // alignment was used: an exome has no INDEXCOV, and its calling can fail.
+        // alignment was used: an exome has no INDEXCOV, and its calling can fail. An
+        // older table has no such row: there, an index with no alignment is the sign.
         "ALIGN_MINIMAP2" => {
             ran("ALIGNMENT_PRECHECK")
-                && (ps.contains_key("VERIFY_REALIGN")
-                    || ran("INDEXCOV")
-                    || ran("VCF_PRECHECK")
-                    || ran("CRAM_TO_BAM"))
+                && (ps.contains_key("VERIFY_REALIGN") || !ran("MINIMAP2_INDEX"))
         }
         "DEEPVARIANT" => ran("VCF_PRECHECK"),
         _ => false,
@@ -1706,6 +1704,40 @@ mod tests {
             assert_eq!(of("03"), StepState::Failed);
         }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The same exome in a table written before the recovery processes existed. It has
+    /// no route, and step 02 stays done unless an index was built with no alignment.
+    #[test]
+    fn a_table_without_recovery_rows_excuses_the_aligner_of_an_exome_bam() {
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        let step = steps.iter().find(|s| s.step == "02").unwrap();
+        let count = |succeeded| ProcessCounts {
+            succeeded,
+            ..ProcessCounts::default()
+        };
+        for (indexed, want) in [(0, StepState::Done), (1, StepState::NotFinished)] {
+            let mut all: IndexMap<String, ProcessCounts> = steps
+                .iter()
+                .flat_map(|s| &s.processes)
+                .filter(|p| !RECOVERY.contains(&p.as_str()))
+                .map(|p| (p.clone(), count(0)))
+                .collect();
+            all.insert("ALIGNMENT_PRECHECK".to_owned(), count(1));
+            all.insert("MINIMAP2_INDEX".to_owned(), count(indexed));
+            all.get_mut("DEEPVARIANT").unwrap().failed = 1;
+            let rows: Vec<(&str, &ProcessCounts)> = step
+                .processes
+                .iter()
+                .filter_map(|p| all.get(p).map(|r| (p.as_str(), r)))
+                .collect();
+            let got = state_from_process_status(step, &rows, &all);
+            assert_eq!(got, want, "index tasks: {indexed}");
+        }
     }
 
     /// A direct run from the samples of `process_input.tsv`: a step is not planned

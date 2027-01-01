@@ -115,7 +115,7 @@ The original files stay in place. Each verified result has its own folder under 
 
 With `cram_archive`, the generation also holds an `archive/` folder. Each later archive run checks the recovered BAM, CRAM, index, flagstat and checksum against `archive.sha256`. If the receipt is missing or a digest differs, use a fresh results directory.
 
-CRAM decoding runs offline. For external bases, supply the original FASTA and its `.fai`. Only `--cram_refget` permits requests to EBI. The fetch task receives only missing sequence digests. It checks each response before the decoder uses it.
+CRAM decoding runs offline. For external bases, supply the original uncompressed FASTA and its `.fai`. Only `--cram_refget` permits requests to EBI. The fetch task receives only missing sequence digests. It checks each response before the decoder uses it.
 
 ### From reads
 

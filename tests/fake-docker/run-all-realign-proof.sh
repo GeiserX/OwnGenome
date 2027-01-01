@@ -31,15 +31,15 @@ set -eu
 if [ -n "${FAKE_SAMTOOLS_H_FAIL:-}" ]; then printf '@HD\tVN:1.6\n@RG\tID:1\tSM:partial\n'; exit 1; fi
 cat "$(host_path /source/input.cram)"
 SH
-# A pipeline that ended well, though it ignored a failure of Delly.
+# A pipeline that ended well, though it ignored a failure of Delly (or of IGNORED).
 mkdir "$CASE_WORK/optional"
 cat > "$CASE_WORK/optional/nextflow" <<SH
 #!/usr/bin/env bash
 "$(command -v nextflow)" "\$@" || exit
 [ "\${1:-}" = run ] || exit 0
-awk -F'\t' -v OFS='\t' '\$1 == "DELLY" {\$2 = 0; \$5 = 1} {print}' process_status.tsv > status.new
+awk -F'\t' -v OFS='\t' -v p="\${IGNORED:-DELLY}" '\$1 == p {\$2 = 0; \$5 = 1} {print}' process_status.tsv > status.new
 mv status.new process_status.tsv
-printf 'process\tstatus\nDELLY\tignored\n' > failed_tasks.tsv
+printf 'process\tstatus\n%s\tignored\n' "\${IGNORED:-DELLY}" > failed_tasks.tsv
 SH
 chmod +x "$CASE_WORK/samtools" "$CASE_WORK/optional/nextflow"
 export FAKE_DOCKER_RUN_HOOK="$CASE_WORK/samtools"
@@ -139,6 +139,34 @@ output_has retry-two-root 'unverified alignment'
 printf '>chr1\nA\n' > "$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 
 # --- an optional step that failed --------------------------------------------------------
+# The follow-up scripts read the alignment, so only a failure of step 02 stops them.
+vendor followup
+run_expect 1 followup env "PATH=$CASE_WORK/optional:$PATH" TIDDIT=true FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
+grep -qx $'step\t02\tok' "$sample/logs/run_status.tsv" || fail "step 02 did not finish"
+output_has followup '^\[04a-tiddit\] log: '
+# With another --outdir no proof is issued here, so the result of step 02 alone stops them.
+vendor nofollowup
+run_expect 1 nofollowup env TIDDIT=true FAKE_ALIGNMENT_ROUTE=miss FAKE_ROUTE_ERROR=VERIFY_REALIGN "$launch" "$id" male --outdir "$CASE_WORK/nofollowup-results"
+grep -qx $'step\t02\tnot finished' "$sample/logs/run_status.tsv" || fail "step 02 counts as finished without its check"
+compgen -G "$sample/aligned/realigned/*/*/${id}_sorted.bam.bai" >/dev/null || fail "the recovered pair was not imported"
+output_lacks nofollowup 'alignment route|cannot bind|private alignment'
+output_lacks nofollowup '^\[04a-tiddit\] log: '
+# From reads: an alignment that failed, or that no table shows, leaves the BAM of an earlier run.
+vendor reads
+mkdir -p "$sample/fastq"
+for r in R1 R2; do printf 'placeholder\n' > "$sample/fastq/${id}_$r.fastq.gz"; done
+from_reads=(env INPUT=fastq TIDDIT=true "PATH=$CASE_WORK/optional:$PATH")
+run_expect 1 reads-delly "${from_reads[@]}" "$launch" "$id" male --outdir "$CASE_WORK/reads-results"
+grep -qx $'step\t02\tok' "$sample/logs/run_status.tsv" || fail "step 02 from reads did not finish"
+output_has reads-delly '^\[04a-tiddit\] log: '
+run_expect 1 reads-align "${from_reads[@]}" IGNORED=ALIGN_MINIMAP2 "$launch" "$id" male --outdir "$CASE_WORK/reads-results"
+grep -qx $'step\t02\tfailed' "$sample/logs/run_status.tsv" || fail "the failure of step 02 is not reported"
+output_lacks reads-align '^\[04a-tiddit\] log: '
+run_expect 1 reads-no-table env INPUT=fastq TIDDIT=true FAKE_NEXTFLOW_NO_TABLE=1 "$launch" "$id" male --outdir "$CASE_WORK/reads-results"
+grep -qx $'step\t02\tnot finished' "$sample/logs/run_status.tsv" || fail "step 02 counts as finished without a table"
+output_lacks reads-no-table '^\[04a-tiddit\] log: '
+[ -s "$bam" ] || fail "the BAM of the earlier run is gone"
+
 vendor optional
 run_expect 1 optional env "PATH=$CASE_WORK/optional:$PATH" FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" male
 grep -qx $'step\t19\tfailed' "$sample/logs/run_status.tsv" || fail "the failure of step 19 is not reported"
@@ -581,6 +609,18 @@ done
 run_expect 0 extreuse-ok-after env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
 output_has extreuse-ok-after 'Using verified calls from'
 
+# Nextflow would read another reference, whose bytes the proof does not hold.
+other_ref=$CASE_WORK/other.fasta
+cp "$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta" "$other_ref"
+for form in "--reference $other_ref" "--reference=$other_ref"; do
+  read -ra ref_args <<< "$form"
+  n=$(calls)
+  run_expect 2 extreuse-ref env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male "${ref_args[@]}"
+  output_has extreuse-ref '--reference cannot be used with automatic alignment recovery or recovery proof reuse'
+  output_has extreuse-ref 'Set REF_FASTA'
+  [ "$(calls)" = "$n" ] || fail "launched recovery reuse with $form"
+done
+
 # Known deferred recovery retry (INPUT=bam + SKIP_VALIDATION=true + proven recovery calls) must refuse -c before launch.
 vendor extretry
 seed_proven_recovery_calls "$sample"
@@ -603,6 +643,13 @@ run_expect 1 extdef-pf-both env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female
 output_has extdef-pf-both '-params-file cannot be used with automatic alignment recovery'
 output_has extdef-pf-both 'explicit CLI flags'
 [ ! -e "$proof" ] || fail "issued deferred recovery proof with -params-file"
+# The refusal names the fix. The same command again would be refused again.
+vendor extdef-ref
+run_expect 1 extdef-ref env FAKE_ALIGNMENT_ROUTE=miss "$launch" "$id" female --reference "$other_ref"
+output_has extdef-ref '--reference cannot be used with automatic alignment recovery. Set REF_FASTA'
+output_lacks extdef-ref 'Run the same command again|a part of step 02'
+grep -qx $'step\t02\tnot finished' "$sample/logs/run_status.tsv" || fail "a refused recovery counts as finished"
+[ ! -e "$proof" ] || fail "issued deferred recovery proof with --reference"
 
 seed_reference "$GENOME_DIR"
 vendor extrec
@@ -637,10 +684,24 @@ for spec in \
   [ ! -e "$proof" ] || fail "issued proof for refused ${ext_args[*]} recovery"
 done
 
+for form in "--reference $other_ref" "--reference=$other_ref"; do
+  read -ra ref_args <<< "$form"
+  n=$(calls)
+  run_expect 2 extrec-ref env -u SKIP_VALIDATION FAKE_CLASSIFY=recover "$launch" "$id" female "${ref_args[@]}"
+  output_has extrec-ref '--reference cannot be used with automatic alignment recovery'
+  output_has extrec-ref 'Set REF_FASTA'
+  [ "$(calls)" = "$n" ] || fail "launched automatic recovery with $form"
+  [ ! -e "$proof" ] || fail "issued proof for refused $form recovery"
+done
+
 # Normal non-recovery run (matching GRCh38 BAM) with -params-file and -c remains completely unaffected.
 vendor extnorm
 n=$(calls)
 run_expect 0 extnorm-ok env -u SKIP_VALIDATION FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male -params-file "$pf_both" -c "$ext_cfg"
 [ "$(calls)" = "$((n + 1))" ] || fail "blocked normal non-recovery run with -params-file and -c"
+vendor refnorm
+n=$(calls)
+run_expect 0 refnorm env -u SKIP_VALIDATION FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --reference "$other_ref"
+[ "$(calls)" = "$((n + 1))" ] || fail "blocked normal non-recovery run with --reference"
 
 echo "Recovered calls: links, optional failures, a restart, aligner binding and a change of format passed"

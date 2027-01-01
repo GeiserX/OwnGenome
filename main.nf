@@ -178,6 +178,16 @@ def file_sha256(path) {
     md.digest().encodeHex().toString()
 }
 
+// samtools needs a .gzi to read a compressed FASTA, and only the .fai is staged.
+def check_cram_ref(ref) {
+    def path = file(ref)
+    if (!java.nio.file.Files.isRegularFile(path)) { return }
+    def head = java.nio.file.Files.newInputStream(path).withCloseable { stream -> [stream.read(), stream.read()] }
+    if (head == [0x1f, 0x8b]) {
+        error "The CRAM reference ${ref} is compressed. Decompress it (gunzip, or bgzip -d) and run 'samtools faidx' on the result."
+    }
+}
+
 def delete_private_tree(path) {
     if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { return }
     if (java.nio.file.Files.isSymbolicLink(path)) { throw new IllegalStateException("Linked recovery path: ${path}") }
@@ -882,6 +892,7 @@ workflow {
         }
         if (row.bam && row.bam.endsWith('.cram')) { error 'A CRAM belongs in the cram column' }
         if (row.cram_ref && !row.cram) { error 'Only a CRAM row can specify cram_ref' }
+        if (row.cram && (row.cram_ref || params.cram_ref)) { check_cram_ref(row.cram_ref ?: params.cram_ref) }
         if (row.bam && row.cram) {
             error "Sample '${row.sample}': the row has both a BAM and a CRAM. Keep one of them."
         }

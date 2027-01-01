@@ -958,7 +958,15 @@ impl Check {
             self.align_dir(),
             kind.to_ascii_lowercase()
         );
+        // SAMPLE can be a link to a folder outside GENOME_DIR, so it has a mount of
+        // its own, as in the other runs. Here it is read-only.
         let args = [
+            "-v".to_owned(),
+            format!(
+                "{}/{1}:/genome/{1}:ro",
+                place.genome.trim_end_matches('/'),
+                self.sample
+            ),
             "-v".to_owned(),
             format!(
                 "{}/scripts/lib/input-validation.sh:/pgp/input-validation.sh:ro",
@@ -4026,6 +4034,37 @@ printf '%s' '{reply}'
             assert_eq!(out.contains("unverified alignment"), companion, "{out}");
             std::fs::remove_file(&verdict).unwrap();
         }
+    }
+
+    /// A sample folder that links outside GENOME_DIR is readable only through a
+    /// mount of its own. Classification must not be able to write to it.
+    #[test]
+    fn a_linked_sample_has_a_read_only_mount_while_it_is_classified() {
+        let d = scratch("linked-sample");
+        let g = d.0.join("genome");
+        put(&d.0.join("elsewhere/aligned/s1_sorted.bam"), b"bam");
+        std::fs::create_dir_all(&g).unwrap();
+        std::os::unix::fs::symlink(d.0.join("elsewhere"), g.join("s1")).unwrap();
+        let engine = fake_engine(&d.0);
+        let log = d.0.join("args");
+        let quoted = crate::install::shell_quote(log.to_str().unwrap());
+        std::fs::write(
+            &engine,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {quoted}\necho match\n"),
+        )
+        .unwrap();
+        let c = check(&g, "s1", &[("CONTAINER_ENGINE", &engine)]);
+        let reference = ReferenceIndex {
+            fai: b"chr1\t1\t6\t1\t2\n".to_vec(),
+            dictionary: None,
+            generation: None,
+        };
+        let mut out = Vec::new();
+        let mut r = Report::new(&mut out, Colors::default());
+        assert!(c.classify(&mut r, "samtools", "BAM", false, &reference));
+        let args = std::fs::read_to_string(&log).unwrap();
+        let mounts: Vec<&str> = args.lines().filter(|l| l.contains(":/genome/s1")).collect();
+        assert_eq!(mounts, [format!("{}/s1:/genome/s1:ro", g.display())]);
     }
 
     #[test]

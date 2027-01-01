@@ -496,6 +496,10 @@ realign_start() {
   if [[ $BAM != *.cram ]]; then CRAM_REF=""; CRAM_REFGET=false; fi
   if [ -n "$CRAM_REF" ]; then
     [[ $CRAM_REF == /* ]] || CRAM_REF="$PWD/$CRAM_REF"
+    # samtools needs a .gzi to read a compressed FASTA, and only the .fai is mounted.
+    # This comes before the .fai, which a compressed FASTA may not have either.
+    [ ! -f "$CRAM_REF" ] || [ "$(od -An -N2 -tx1 "$CRAM_REF" | tr -d ' \n')" != 1f8b ] ||
+      realign_fail "CRAM_REF $CRAM_REF is compressed. Decompress it (gunzip, or bgzip -d) and run 'samtools faidx' on the result."
     [ -f "$CRAM_REF" ] && [ -f "$CRAM_REF.fai" ] || realign_fail "Supply CRAM_REF and its FAI."
   fi
   RA_KEY=$(realign_key)

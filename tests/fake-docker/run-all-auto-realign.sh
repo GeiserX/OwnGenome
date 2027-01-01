@@ -95,6 +95,35 @@ vendor full
 run_expect 1 full "${cross[@]}" FREE_KB=0 "$launch" "$id" male --outdir "$CASE_WORK/results"
 output_has full 'private alignment needs'
 [ ! -d "$GENOME_DIR/.realign-space.lock" ] || fail "left space locked"
+no_partial() {
+  ! compgen -G "$sample/aligned/realigned/*/g.*" >/dev/null || fail "$id left a partial pair"
+  compgen -G "$CASE_WORK/results/$id/aligned/realigned/*/*/${id}_sorted.bam.bai" >/dev/null || fail "$id removed its source pair"
+}
+no_partial
+# The BAM links and its index does not. Then a copy whose bytes changed.
+mkdir "$CASE_WORK/noindex"
+cat > "$CASE_WORK/noindex/ln" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *'/aligned/realigned/'*_sorted.bam.bai) exit 1 ;; esac
+exec /bin/ln "$@"
+SH
+cat > "$CASE_WORK/badcopy" <<'SH'
+#!/usr/bin/env bash
+set -eu
+"$CASE_WORK/copy" "$@"
+[[ ${2:-} == bash && ${3:-} == -euc && ${5:-} == copy && ${6:-} == /private/*.bam ]] || exit 0
+. "$CASE_WORK/host-path.sh"
+echo changed >> "$(host_path "$6")"
+SH
+chmod +x "$CASE_WORK/noindex/ln" "$CASE_WORK/badcopy"
+vendor noindex
+run_expect 1 noindex env "PATH=$CASE_WORK/noindex:$PATH" FAKE_ALIGNMENT_ROUTE=hit "$launch" "$id" male --outdir "$CASE_WORK/results"
+output_has noindex 'incomplete alignment route'
+no_partial
+vendor badcopy
+run_expect 1 badcopy "${cross[@]}" "FAKE_DOCKER_RUN_HOOK=$CASE_WORK/badcopy" "$launch" "$id" male --outdir "$CASE_WORK/results"
+output_has badcopy 'incomplete alignment route'
+no_partial
 vendor copy
 run_expect 0 copy "${cross[@]}" "$launch" "$id" male --outdir "$CASE_WORK/results"
 grep -q -- '--network none .*:/source/input.bam:ro' "$FAKE_DOCKER_LOG" || fail "copy used the network"

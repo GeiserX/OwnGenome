@@ -18,7 +18,7 @@ Step 03 checks the sequence names, order and lengths against the installed targe
 
 If the references differ, use an empty folder for calls. The original alignment, indexes and earlier calls stay in place. Recovery requires complete short-read pairs with qualities. For long reads, supply an alignment on the target reference. If a file is incomplete, ask the provider for the original paired FASTQs.
 
-For a CRAM that needs external bases, set `CRAM_REF` to the original FASTA with its `.fai` beside it. Decoding runs offline. With `CRAM_REFGET=true`, a missing reference can trigger a download from ENA. The downloader receives only sequence MD5 values. Step 03 checks the downloaded bytes before decoding again.
+For a CRAM that needs external bases, set `CRAM_REF` to the original uncompressed FASTA with its `.fai` beside it. Decoding runs offline. With `CRAM_REFGET=true`, a missing reference can trigger a download from ENA. The downloader receives only sequence MD5 values. Step 03 checks the downloaded bytes before decoding again.
 
 The [alignment options](02-alignment.md#recovered-reads) apply only when the references differ. Step 03 saves verified results under `aligned/realigned/<key>/<generation>/`. The folder contains the BAM, BAI, read counts and `manifest.json`. Keep that folder intact for reuse. Private read pairs under `aligned/.work/` let an interrupted alignment resume after extraction.
 

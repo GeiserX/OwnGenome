@@ -200,7 +200,7 @@ INPUT=cram ./scripts/validate-setup.sh "$SAMPLE"
 INPUT=cram CRAM_REF=/data/vendor.fa ./scripts/run-all.sh "$SAMPLE" female
 ```
 
-Use the sample's declared sex. Omit `CRAM_REF` if the CRAM contains its own reference or matches the installed target. Otherwise, supply the original FASTA and its adjacent `.fai`. Two GRCh38 files can differ at masked bases. The decoder checks the sequence digests.
+Use the sample's declared sex. Omit `CRAM_REF` if the CRAM contains its own reference or matches the installed target. Otherwise, supply the original uncompressed FASTA and its adjacent `.fai`. Two GRCh38 files can differ at masked bases. The decoder checks the sequence digests.
 
 Decoding stays offline by default. `CRAM_REFGET=true` permits downloads from EBI using missing sequence digests. The downloader receives only the digests. `REALIGN_TRIM=true` runs fastp on recovered pairs. Leave it off for reads that already went through trimming.
 
