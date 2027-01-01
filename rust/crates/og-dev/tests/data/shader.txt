@@ -1,0 +1,8 @@
+const shader = `#version 300 es
+  out vec2 uv;
+  void main() {
+    uv = vec2(0., 1.);
+    float x = uv.x + length(uv);
+  }
+`;
+exec("uv run task");

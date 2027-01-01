@@ -1,0 +1,1 @@
+- Show the full structural interval on the map and 3D ruler. An annotation outside its named gene now shows the gap when known, and a missing gene match stays explicit.

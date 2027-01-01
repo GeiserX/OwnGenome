@@ -1,0 +1,1 @@
+- Follow guided paths through visible findings, carrier results and medicines. The medicine panel separates general gene–drug examples from the personal step 27 report and keeps warnings with the finding.

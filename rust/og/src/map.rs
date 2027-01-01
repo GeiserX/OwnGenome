@@ -17,6 +17,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table] < facts.json > map.json.gz
        og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names) > genes.json.gz
+       og map proteome --models DIR --peptides FASTA --out DIR
 ";
 
 fn usage(msg: &str) -> ExitCode {
@@ -149,6 +150,23 @@ pub fn run(args: &[String], tree_hash: &str) -> ExitCode {
         }
         Some("build") => build(&args[1..], tree_hash),
         Some("genes") => genes(&args[1..], tree_hash),
+        Some("proteome") => {
+            let (values, _) = match options(&args[1..], &["--models", "--peptides", "--out"], &[]) {
+                Ok(parsed) => parsed,
+                Err(e) => return usage(&e),
+            };
+            let paths: Vec<_> = values.iter().flatten().map(Path::new).collect();
+            match og_map::proteome::prepare(paths[0], paths[1], paths[2]) {
+                Ok(n) => {
+                    println!("Prepared {n} versioned protein traces");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("og map proteome: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(other) => usage(&format!("unknown verb '{other}'")),
         None => usage("the following arguments are required: verb"),
     }
