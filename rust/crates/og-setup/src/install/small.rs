@@ -830,7 +830,7 @@ out="" url=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2 ;;
-    -C|--connect-timeout|--speed-limit|--speed-time|--retry|--max-time) shift 2 ;;
+    -C|--user-agent|--connect-timeout|--speed-limit|--speed-time|--retry|--max-time) shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
