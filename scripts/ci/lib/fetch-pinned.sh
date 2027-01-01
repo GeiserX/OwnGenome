@@ -15,6 +15,8 @@
 #     connection for minutes at a time on 2026-11-06 (curl exit 7). A
 #     connection that does not open in 30 s, or a transfer under 1 KB/s for
 #     60 s, counts as a failure, so a stalled server cannot hold the build.
+#     curl names us: the Internet Archive answers 429 to curl's own name.
+#     og setup fetch (rust/crates/og-setup/src/fetch.rs) sends the same one.
 #     Returns 1 with an ERROR line when the file cannot be had.
 #
 #   pinned_sha256 FILE
@@ -42,7 +44,8 @@ fetch_pinned() {
   part=$(mktemp "${file}.part.XXXXXX") || return 1
   echo "Downloading ${url}" >&2
   # download-retry: this loop tries seven times, for at most 5 minutes
-  while ! code=$(curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+  while ! code=$(curl -fsSL --user-agent "OwnGenome/1.0 (+https://github.com/GeiserX/OwnGenome)" \
+      --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
       -w '%{http_code}' -o "$part" "$url"); do
     case $code in
       403 | 404)
