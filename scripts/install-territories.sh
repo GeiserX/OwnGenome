@@ -20,7 +20,9 @@ check_digest() {
 }
 tmp=$(mktemp -d "$out/.cell.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+curl -4 --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  --user-agent "OwnGenome/1.0 (+https://github.com/GeiserX/OwnGenome)" \
+  --retry 3 --retry-all-errors --retry-max-time 300 --connect-timeout 30 \
   --max-time 300 --max-filesize 24000000 "$url" -o "$tmp/cell.tar.gz"
 check_digest "$tmp/cell.tar.gz" "$archive"
 tar -xOzf "$tmp/cell.tar.gz" gm12878_05.3dg.gz | gzip -dc | node "$here/territories.cjs" > "$tmp/cell.json"
