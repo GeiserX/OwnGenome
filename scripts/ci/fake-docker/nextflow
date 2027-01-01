@@ -80,6 +80,19 @@ if [[ ${1:-} == run && -n ${FAKE_ALIGNMENT_ROUTE:-} ]]; then
     printf 'index\n' > "$root/$bai"
     bh=$(shasum -a 256 "$root/$bam" | cut -d' ' -f1)
     ih=$(shasum -a 256 "$root/$bai" | cut -d' ' -f1)
+    if [[ $route == hit || $route == miss ]]; then
+      src_align=$(awk -F, 'NR==1 { for (i=1; i<=NF; i++) c[$i]=i; next } NR==2 { print (c["bam"] && $(c["bam"]) != "" ? $(c["bam"]) : (c["cram"] ? $(c["cram"]) : "")) }' samplesheet.csv)
+      src_sha=$([ -n "$src_align" ] && [ -f "$src_align" ] && shasum -a 256 "$src_align" | cut -d' ' -f1 || printf '%064d' 0)
+      {
+        printf 'v1\t%s\t%s\t%s\t%s\t%s\n' "$key" "$gen" "$bh" "$ih" "$src_sha"
+        for cf in "${sample}.vcf.gz" "${sample}.vcf.gz.tbi" "${sample}.g.vcf.gz" "${sample}.g.vcf.gz.tbi" "${sample}.g.vcf.gz.pair.tsv"; do
+          printf '%s\t%s\n' "$cf" "$(shasum -a 256 "$root/vcf/$cf" | cut -d' ' -f1)"
+        done
+      } > "$root/aligned/realigned/$key/.calls-$gen.tsv"
+      if [ -n "${FAKE_MUTATE_SOURCE_MIDRUN:-}" ] && [ -n "$src_align" ] && [ -f "$src_align" ]; then
+        printf 'X' | dd of="$src_align" bs=1 seek=1100000 count=1 conv=notrunc status=none
+      fi
+    fi
   fi
   case "${FAKE_ROUTE_ERROR:-}" in
     stale) run=old ;;

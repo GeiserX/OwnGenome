@@ -33,7 +33,8 @@ workflow UPSTREAM {
 
     take:
     ch_fastq          // channel: [meta, fastq_1, fastq_2]  rows to align and call
-    ch_bam_call       // channel: [meta, bam, bai]          BAM rows without a VCF: call them
+    ch_bam_call       // channel: [meta, bam, bai]          direct BAM rows without a VCF: call them
+    ch_bam_recovered  // channel: [meta, bam, bai]          recovered BAM rows without a VCF: call them
     ch_bam_given      // channel: [meta, bam, bai]          the BAM of a VCF+BAM row
     ch_recovery_counts // one aggregate per verified recovery
     ch_reference      // channel: val(path) — reference FASTA
@@ -73,8 +74,8 @@ workflow UPSTREAM {
     ALIGN_MINIMAP2(ch_reads, ch_index)
     ch_versions = ch_versions.mix(ALIGN_MINIMAP2.out.versions)
 
-    ch_to_call = ALIGN_MINIMAP2.out.bam.mix(ch_bam_call)
-    ch_all_bam = ch_to_call.mix(ch_bam_given)
+    ch_direct_to_call = ALIGN_MINIMAP2.out.bam.mix(ch_bam_call)
+    ch_all_bam = ch_direct_to_call.mix(ch_bam_recovered, ch_bam_given)
 
     //
     // Sex check: every BAM of a whole genome waits for it
@@ -122,13 +123,15 @@ workflow UPSTREAM {
     // Small variant calling, on the checked BAMs of the rows that need it;
     // an exome on its capture regions ([] for a whole genome)
     //
-    ch_recovered_ids = ch_recovery_counts.map { meta, _counts -> [meta.id, true] }
-    ch_call = ch_bam
+    ch_direct_call = ch_bam
         .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
-        .join(ch_to_call.map { meta, _bam, _bai -> [meta.id, true] })
-        .join(ch_recovered_ids, remainder: true)
-        .filter { row -> row.size() >= 5 && row[1] != null }
-        .map { row -> [row.size() > 5 && row[5] ? row[1] + [realigned: true] : row[1], row[2], row[3]] }
+        .join(ch_direct_to_call.map { meta, _bam, _bai -> [meta.id, true] })
+        .map { _id, meta, bam, bai, _call -> [meta, bam, bai] }
+    ch_recovered_call = ch_bam
+        .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
+        .join(ch_bam_recovered.map { meta, _bam, _bai -> [meta.id, true] })
+        .map { _id, meta, bam, bai, _call -> [meta + [realigned: true], bam, bai] }
+    ch_call = ch_direct_call.mix(ch_recovered_call)
     ch_capture_bed = Channel.value(params.capture_bed ? file(params.capture_bed, checkIfExists: true) : [])
 
     ch_input_validator = Channel.value(file("${projectDir}/scripts/lib/input-validation.sh", checkIfExists: true))

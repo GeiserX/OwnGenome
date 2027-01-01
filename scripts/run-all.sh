@@ -582,22 +582,51 @@ whole_record() {
 CALLED_FROM=$S/nextflow/called_from.tsv
 # The partial stamps in called_from.tsv cannot establish ancestry; CALL_PROOF does.
 effective_dir=""
-proof_args=("$@")
+# Keep only non-execution arguments in proof_args: resource/runtime flags (--max_cpus,
+# --max_memory, --max_time, -w, -resume, report/trace flags, --tools, publish modes)
+# and already-normalized --model_type / --capture_bed must not invalidate a valid proof.
+proof_args=()
+_pa_i=1
+while (( _pa_i <= $# )); do
+  _pa_arg=${!_pa_i}
+  case "$_pa_arg" in
+    --max_cpus|--max_memory|--max_time|--publish_dir_mode|--publish_bam_mode|--tools|--outdir|--model_type|--capture_bed|-w|-work-dir|-ansi-log|-qs|-queue-size|-poll-interval|-name|-N|-log)
+      _pa_i=$((_pa_i + 2)) ;;
+    --max_cpus=*|--max_memory=*|--max_time=*|--publish_dir_mode=*|--publish_bam_mode=*|--tools=*|--outdir=*|--model_type=*|--capture_bed=*|-w=*|-work-dir=*|-ansi-log=*|-qs=*|-queue-size=*|-poll-interval=*|-name=*|-log=*|-with-report=*|-with-trace=*|-with-timeline=*|-with-dag=*|-with-weblog=*)
+      _pa_i=$((_pa_i + 1)) ;;
+    -resume|-with-report|-with-trace|-with-timeline|-with-dag|-with-weblog)
+      _pa_next=$((_pa_i + 1))
+      if (( _pa_next <= $# )) && [[ ${!_pa_next} != -* ]]; then _pa_i=$((_pa_i + 2))
+      else _pa_i=$((_pa_i + 1)); fi ;;
+    -q|-quiet|-dump-hashes|-dump-channels)
+      _pa_i=$((_pa_i + 1)) ;;
+    *)
+      proof_args+=("$_pa_arg")
+      _pa_i=$((_pa_i + 1)) ;;
+  esac
+done
+unset _pa_i _pa_arg _pa_next
 call_binding() (
   set -o pipefail
   local key=$1 gen=$2 pair=$S/aligned/realigned/$1/$2/${SAMPLE}_sorted.bam file digest decode
+  local receipt=$S/aligned/realigned/$1/.calls-$2.tsv r_ver r_key r_gen r_bam_sha r_bai_sha r_src_sha r_extra
   local links=true
   local gv=${V%.vcf.gz}.g.vcf.gz
   [[ $key =~ ^[0-9a-f]{64}$ && $gen =~ ^g\.[a-zA-Z0-9]{8}$ ]] || exit 1
   [ -d "$S" ] && [ ! -L "$S" ] && plain_path "$G" "$SAMPLE" || exit 1
   plain_path "$S" "aligned/realigned/$key/$gen" || exit 1
   plain_path "$S" "vcf" || exit 1
+  [ -f "$receipt" ] && [ ! -L "$receipt" ] || exit 1
+  IFS=$'\t' read -r r_ver r_key r_gen r_bam_sha r_bai_sha r_src_sha r_extra < "$receipt" || exit 1
+  [[ $r_ver == v1 && $r_key == "$key" && $r_gen == "$gen" &&
+     $r_bam_sha =~ ^[0-9a-f]{64}$ && $r_bai_sha =~ ^[0-9a-f]{64}$ &&
+     $r_src_sha =~ ^[0-9a-f]{64}$ && -z ${r_extra:-} ]] || exit 1
   whole_record "$CALLED_FROM" && ! grep -qx unchecked "$CALLED_FROM" &&
     grep -q "^${kind,,}"$'\t' "$CALLED_FROM" || exit 1
   decode=${alignment_options[cram_ref]:-}
   if [[ -n $decode && $decode != /* ]]; then decode=$S/nextflow/$decode; fi
   {
-    printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$alignment" "$RUN_MODEL" "$REGIONS" "$RUN_CAPTURE" \
+    printf '%s\0' v1 "$key" "$gen" "$SAMPLE" "$alignment" "$r_src_sha" "$RUN_MODEL" "$REGIONS" "$RUN_CAPTURE" \
       "${DV_GPU:-}" "$effective_aligner" "${alignment_options[cram_refget]:-false}" "${alignment_options[realign_trim]:-false}" "${proof_args[@]}"
     # An input can be a link: the digest is of the file behind it. What the run made cannot.
     for file in "$alignment" "$fbi" "$fci" "$REF_FASTA" "$REF_FASTA.fai" "$decode" "${decode:+$decode.fai}" -- \
@@ -609,6 +638,9 @@ call_binding() (
       [[ -s $file && -f $file ]] && { "$links" || [ ! -L "$file" ]; } || exit 1
       digest=$(_digest sha256 "$file") || exit 1
       [[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 1
+      if [ "$file" = "$alignment" ] && [ "$digest" != "$r_src_sha" ]; then exit 1; fi
+      if [ "$file" = "$pair" ] && [ "$digest" != "$r_bam_sha" ]; then exit 1; fi
+      if [ "$file" = "$pair.bai" ] && [ "$digest" != "$r_bai_sha" ]; then exit 1; fi
       printf '%s\0%s\0' "$file" "$digest"
     done
   } | _digest sha256 -

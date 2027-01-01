@@ -9,6 +9,8 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=../../versions.env
+. "${REPO}/versions.env"
 WORK_BASE=$(mktemp -d)
 trap 'rm -rf "$WORK_BASE"' EXIT
 cd "$WORK_BASE"
@@ -137,7 +139,7 @@ process {
     cpus = 1
     memory = '2 GB'
     withName: 'DEEPVARIANT' {
-        container = 'staphb/bcftools:1.25@sha256:45d072bc4dc375d7905cefae9572643d98151661be38f82ee6d93d842f9e4c02'
+        container = '${BCFTOOLS_IMAGE}'
         containerOptions = '-v ${WORK_BASE}/wrappers/run_deepvariant:/opt/deepvariant/bin/run_deepvariant:ro -v ${WORK_BASE}/fail-flags:/fail-flags:ro'
     }
     withName: 'VCF_PRECHECK' {

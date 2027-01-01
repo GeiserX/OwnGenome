@@ -1522,7 +1522,7 @@ workflow {
     PUBLISH_REALIGN.out.bundle.subscribe { meta, bam, bai, counts, manifest -> plans[meta.id].published = true }
     ch_recovered = ch_verified.map { row -> [row[0], row[3], row[4]] }
     ch_recovery_counts = ch_verified.map { row -> [row[0], row[5]] }
-    ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }.mix(ch_recovered)
+    ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }
     ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -1531,6 +1531,7 @@ workflow {
     UPSTREAM(
         ch_fastq,
         ch_bam_call,
+        ch_recovered,
         ch_bam_given,
         ch_recovery_counts,
         ch_reference,

@@ -201,7 +201,7 @@ Step 02 builds its own minimap2 index for it the first time, `GRCh38_no_alt_anal
 
 Both references have the same `@SQ` names and lengths. To distinguish them, `validate-setup.sh` checks the reference argument in each aligner's `@PG` command. Minimap2 names its index (`..._maskedGRC.sr.mmi`). BWA-MEM2 names the FASTA (`..._maskedGRC.fasta`). A name like `x_maskedGRC` in a read group, option or input filename has no effect.
 
-If the reference argument indicates the opposite mask, setup warns and names the difference. If the header lacks the aligner's command, setup warns for a masked target and skips this check for a default target. `run-all.sh`, Nextflow and standalone step 03 then recover the paired short reads and align them to the selected reference. Calls from another alignment stop the run.
+If the reference argument indicates the opposite mask, setup warns and names the difference; `run-all.sh`, Nextflow and standalone step 03 then recover the paired short reads and align them to the selected reference. Calls from another alignment stop the run. If the header lacks the aligner's command, setup warns for a masked target and skips this check for a default target; when sequence names and lengths match and neither `M5` digests nor a usable aligner command establish a mismatch, that warning is inconclusive and an indexed BAM can still be used directly.
 
 Keep `_maskedGRC` in the filenames that setup and step 02 assign. [Reference setup](00-reference-setup.md#grch38-reference-genome) rejects a masked FASTA without that marker or a default FASTA with it.
 

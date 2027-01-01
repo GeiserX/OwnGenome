@@ -206,6 +206,14 @@ mv "$CASE_WORK/store/sample_dir" "$sample"
 # Aligner binding: explicit minimap2 matches unset default, switching to bwamem2 refuses.
 run_expect 0 linked-explicit-minimap2 env REALIGN_ALIGNER=minimap2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
 output_has linked-explicit-minimap2 'Using verified calls from'
+# Execution-only resource options must not invalidate a completed recovery proof.
+run_expect 0 linked-max-cpus env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --max_cpus 4 --max_memory 8.GB --max_time 12.h
+output_has linked-max-cpus 'Using verified calls from'
+# Changing calling/recovery policy options must still invalidate the proof.
+n=$(calls)
+run_expect 1 linked-change-model env FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male --model_type WES
+output_has linked-change-model 'unverified alignment'
+[ "$(calls)" = "$n" ] || fail "reused WGS recovery calls with --model_type WES"
 n=$(calls)
 run_expect 1 linked-switch-bwamem2 env REALIGN_ALIGNER=bwamem2 FAKE_ALIGNMENT_ROUTE=bam "$launch" "$id" male
 output_has linked-switch-bwamem2 'unverified alignment'
@@ -356,5 +364,50 @@ n=$(calls)
 run_expect 2 bigbam-boundary env SAME_PERSON=true "$launch" "$id" male
 output_has bigbam-boundary "sample name in the BAM is now 'A2'; it was 'A'"
 [ "$(calls)" = "$n" ] || fail "truncated 4 MiB BAM header SM:A2 to A"
+
+# Truncated binary BAM header (declared l_text larger than decompressed bytes) must yield unknown SM (-), not partial SM.
+vendor truncbam
+seed_sample "$GENOME_DIR" "$id"
+rm "$bam" "$bam.bai"
+header A vendor > "$cram"
+echo index > "$cram.crai"
+run_expect 0 truncbam-init env FAKE_ALIGNMENT_ROUTE=cram "$launch" "$id" male
+rm "$cram" "$cram.crai"
+trunc_hdr=$(printf '@HD\tVN:1.6\n@RG\tID:1\tSM:A')
+trunc_decl=$(( ${#trunc_hdr} + 32 ))
+tb0=$((trunc_decl & 255))
+tb1=$(((trunc_decl >> 8) & 255))
+tb2=$(((trunc_decl >> 16) & 255))
+tb3=$(((trunc_decl >> 24) & 255))
+tlen_esc=$(printf '\%03o\%03o\%03o\%03o' "$tb0" "$tb1" "$tb2" "$tb3")
+{
+  printf 'BAM\001%b' "$tlen_esc"
+  printf '%s' "$trunc_hdr"
+} | gzip -nc > "$bam"
+echo index > "$bam.bai"
+n=$(calls)
+run_expect 2 truncbam-reject env SAME_PERSON=true "$launch" "$id" male
+output_has truncbam-reject 'known, matching sample name'
+[ "$(calls)" = "$n" ] || fail "accepted truncated binary BAM header under SAME_PERSON=true"
+
+# Middle-only source mutation during a run (preserving size, first/last 1 MiB, and header) must refuse proof issuance.
+vendor midmut
+# Build a >3 MiB valid binary BAM + incompressible gzip payload so input_stamp
+# (first 1 MiB + last 1 MiB + size) is unchanged when byte 1100000 is modified mid-run.
+mid_hdr=$(header "$id" vendor)
+mid_len=${#mid_hdr}
+mb0=$((mid_len & 255)); mb1=$(((mid_len >> 8) & 255))
+mb2=$(((mid_len >> 16) & 255)); mb3=$(((mid_len >> 24) & 255))
+mlen_esc=$(printf '\%03o\%03o\%03o\%03o' "$mb0" "$mb1" "$mb2" "$mb3")
+{
+  printf 'BAM%b' "$mlen_esc"
+  printf '%s' "$mid_hdr"
+  printf '    '
+} | gzip -nc > "$bam"
+dd if=/dev/urandom bs=1048576 count=3 2>/dev/null | gzip -1 -nc >> "$bam"
+echo index > "$bam.bai"
+run_expect 1 midmut-run env FAKE_ALIGNMENT_ROUTE=miss FAKE_MUTATE_SOURCE_MIDRUN=1 "$launch" "$id" male
+output_has midmut-run 'cannot bind the recovered alignment'
+[ ! -e "$proof" ] || fail "issued recovery proof after mid-run middle-byte source mutation"
 
 echo "Recovered calls: links, optional failures, a restart, aligner binding and a change of format passed"
