@@ -77,6 +77,10 @@ pub const COLUMNS: [&str; 11] = [
     "installed",
 ];
 
+/// How curl and wget name themselves: the Internet Archive answers 429 to
+/// curl's own name. `scripts/ci/lib/fetch-pinned.sh` sends the same one.
+pub const USER_AGENT: &str = "OwnGenome/1.0 (+https://github.com/GeiserX/OwnGenome)";
+
 /// The largest stamp an `installed` entry reads.
 const STAMP_MAX: u64 = 64 * 1024;
 
@@ -497,6 +501,8 @@ fn transfer(
     let stall = knobs.stall.to_string();
     if on_path("curl").is_some() {
         let bound = [
+            "--user-agent",
+            USER_AGENT,
             "--connect-timeout",
             "30",
             "--speed-limit",
@@ -541,6 +547,7 @@ fn transfer(
         }
     } else if on_path("wget").is_some() {
         let bound = [
+            format!("--user-agent={USER_AGENT}"),
             "--connect-timeout=30".to_owned(),
             format!("--read-timeout={stall}"),
             "--tries=1".to_owned(),
@@ -2134,6 +2141,58 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
         assert_eq!(ran.unwrap(), "wget\ncurl\ncurl\n");
+    }
+
+    /// Every request says who asks, to stdout and to a file, also curl's fresh
+    /// download after a server that cannot resume. The programs are fakes on the
+    /// PATH of a copy of this test, as above.
+    #[cfg(unix)]
+    #[test]
+    fn curl_and_wget_send_our_user_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "OG_TEST_FETCH_USER_AGENT";
+        const AGENT: &str = "OwnGenome/1.0 (+https://github.com/GeiserX/OwnGenome)";
+        if let Some(d) = std::env::var_os(CHILD) {
+            let knobs = Knobs {
+                tries: 1,
+                wait: None,
+                stall: 5,
+                cache: None,
+            };
+            let part = Path::new(&d).join("x.part");
+            for out in [Out::Stdout, Out::File(&part)] {
+                assert!(get("http://127.0.0.1:9/x", out, &knobs).unwrap().0);
+            }
+            return;
+        }
+        // One line for each run, its arguments split by tabs.
+        let log = r#"for a; do printf '%s\t' "$a"; done >> "${0%/*}/ran"; echo >> "${0%/*}/ran""#;
+        let no_resume = r#"case " $* " in *" -C - "*) exit 33 ;; esac"#;
+        for (tool, then, runs, option) in [
+            ("curl", no_resume, 3, format!("--user-agent\t{AGENT}\t")),
+            ("wget", "", 2, format!("--user-agent={AGENT}\t")),
+        ] {
+            let d =
+                std::env::temp_dir().join(format!("og-fetch-agent-{tool}-{}", std::process::id()));
+            fs::create_dir(&d).unwrap();
+            let p = d.join(tool);
+            fs::write(&p, format!("#!/bin/sh\n{log}\n{then}\nexit 0\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+            let o = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "fetch::tests::curl_and_wget_send_our_user_agent"])
+                .env(CHILD, &d)
+                .env("PATH", &d)
+                .output()
+                .unwrap();
+            let ran = fs::read_to_string(d.join("ran"));
+            fs::remove_dir_all(&d).unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+            let ran = ran.unwrap();
+            assert_eq!(ran.lines().count(), runs, "{ran}");
+            for line in ran.lines() {
+                assert!(line.contains(&option), "{tool}: {line}");
+            }
+        }
     }
 
     #[test]
