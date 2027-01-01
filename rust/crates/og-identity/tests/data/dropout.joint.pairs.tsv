@@ -1,0 +1,2 @@
+#sample_a	sample_b	relatedness	ibs0	ibs2	concordance	hets_a	hets_b	hets_ab	shared_hets	hom_alts_a	hom_alts_b	shared_hom_alts	n	x_ibs0	x_ibs2	expected_relatedness
+new	anchor	0.990	0	1386	0.990	700	700	1400	700	700	700	686	1400	0	0	-1
