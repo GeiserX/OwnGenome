@@ -54,6 +54,11 @@
 #      PGSC_CALC_DIR   pgsc_calc's code (default tools/pgsc_calc-${PGSC_CALC_VERSION},
 #                      which setup.sh or this step installs)
 set -euo pipefail
+# A fix changed what this step writes before receipts existed, so its
+# CACHE_RECIPE starts at 2: a reader takes an output of it from before
+# receipts as older code's (docs/design/cache-keys.md, "Recorded instances").
+# shellcheck disable=SC2034  # listed in assets/cache_recipes.tsv (og dev reuse check)
+CACHE_RECIPE=2
 
 SAMPLE=${1:?Usage: $0 <sample_name> [sex: male|female]}
 SEX=${2:-}

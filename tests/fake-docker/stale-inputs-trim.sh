@@ -101,6 +101,15 @@ run_expect 0 trim-same "${SCRIPTS}/01b-fastp-qc.sh" s1
 output_has trim-same 'Trimmed FASTQs of these raw reads already exist'
 if fastp_ran; then fail "step 01b trimmed again although the raw reads did not change"; fi
 
+# A restored read can have identical bytes and a different modification time.
+# Step 01b must refresh the stamp that step 02 checks before alignment.
+touch -t 200001010000 "${RAW}/s1_R1.fastq.gz"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 trim-touched "${SCRIPTS}/01b-fastp-qc.sh" s1
+fastp_ran || fail "step 01b left a stale stamp after the time of R1 changed"
+run_expect 0 align-touched env FAKE_PRIMARY=6 "${SCRIPTS}/02-alignment.sh" s1
+output_has align-touched 'Using trimmed FASTQs from fastp'
+
 # --- the raw pair is replaced (5 records each): 02 refuses the old trimmed pair ------
 for r in R1 R2; do fastq 5 ACGT | gzip -c > "${RAW}/s1_${r}.fastq.gz"; done
 bam_before=$(cat "$BAM")
