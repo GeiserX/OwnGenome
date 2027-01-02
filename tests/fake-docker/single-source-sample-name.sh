@@ -17,7 +17,7 @@ checked=0
 for s in "${SCRIPTS}"/*.sh; do
   name=$(basename "$s")
   # These commands take a directory path.
-  case "$name" in setup.sh|publish-run.sh) continue ;; esac
+  case "$name" in setup.sh|publish-run.sh|install-territories.sh) continue ;; esac
   for bad in '../x' '..' '.' 'a b' 'x;id' 'x$(id)' '-x' ''; do
     [ -n "$bad" ] || [ "$name" != validate-setup.sh ] || continue   # no sample is valid there
     rc=0
