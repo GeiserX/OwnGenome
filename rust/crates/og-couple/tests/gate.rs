@@ -167,10 +167,33 @@ fn a3_only_supported_calls_enable_the_genotype_chart() {
         "PGP_JOINED_FROM=chr7:117500000:A:G|chr7:117500003:T:C;GENEINFO=",
         1,
     );
+    // A called variant one base away in CFTR, phase unknown (step 06's
+    // PGP_NEIGHBOUR): the record may not describe the allele.
+    let near = good.replacen(
+        "GENEINFO=",
+        "PGP_NEIGHBOUR=chr7:117500001:C:T:1:unknown:same_gene;GENEINFO=",
+        1,
+    );
+    let (rc, log) = run(&t, &vcf("A", &near), &vcf("B", &good), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(
+        cell(&rows, "CFTR", "findings_a").contains(
+            "a called variant chr7:117500001 C>T sits 1 bp away (phase unknown, in the hit's gene)"
+        ),
+        "{}",
+        cell(&rows, "CFTR", "findings_a")
+    );
+    assert!(
+        read(&t.path("out/couple_A_B.md"))
+            .contains("may affect how the ClinVar result is interpreted"),
+        "the Markdown report carries the note too"
+    );
     for (variants, model) in [
         (good.clone(), "ar_het_cross"),
         (weak, "."),
         (joined, "."),
+        (near, "."),
         (good.clone() + &good, "."),
     ] {
         let (rc, log) = run(&t, &vcf("A", &variants), &vcf("B", &good), &[]);
@@ -198,6 +221,108 @@ fn a3_only_supported_calls_enable_the_genotype_chart() {
     let rows = by_gene(&t.path("out/couple_A_B.tsv"));
     assert_eq!(cell(&rows, "GALT", "genotype_model"), ".");
     assert!(cell(&rows, "GALT", "explanation").contains("low-function allele"));
+
+    // GALT hypomorph with PGP_NEIGHBOUR keeps the note in shared row findings_a.
+    let hyp_near = hypomorph.replacen(
+        "GENEINFO=",
+        "PGP_NEIGHBOUR=chr9:34649446:C:T:1:unknown:same_gene;GENEINFO=",
+        1,
+    );
+    let (rc, log) = run(&t, &vcf("A", &hyp_near), &vcf("B", &galt), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "GALT", "genotype_model"), ".");
+    assert!(
+        cell(&rows, "GALT", "findings_a").contains("chr9:34649446 C>T"),
+        "hypomorph finding lost neighbour: {}",
+        cell(&rows, "GALT", "findings_a")
+    );
+    // No GALT hit in the partner: the set-aside line alone carries the note.
+    let (rc, log) = run(&t, &vcf("A", &hyp_near), &vcf("B", &good), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let md = read(&t.path("out/couple_A_B.md"));
+    assert!(
+        md.contains("chr9:34649446 C>T") && md.contains("it may affect how the ClinVar result"),
+        "a lone hypomorph lost its neighbour: {md}"
+    );
+    // GT-only CFTR hit (call_evidence hold) and CYP21A2 Q318X keep the note in set-aside text.
+    let gt_only_cftr = "chr7\t117500000\t.\tA\tG\t50\tPASS\tPGP_NEIGHBOUR=chr7:117500001:C:T:1:unknown:same_gene;GENEINFO=CFTR:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN=Cystic_fibrosis\tGT\t0/1\n";
+    let q318x_near = hit(
+        "chr6	32040421	.	C	T",
+        "CYP21A2",
+        "Congenital_adrenal_hyperplasia",
+        "0/1:60:30",
+    )
+    .replacen(
+        "GENEINFO=",
+        "PGP_NEIGHBOUR=chr6:32040422:G:A:1:unknown:same_gene;GENEINFO=",
+        1,
+    );
+    let (rc, log) = run(
+        &t,
+        &vcf("A", &format!("{gt_only_cftr}{q318x_near}")),
+        &vcf("B", &good),
+        &[],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let md = read(&t.path("out/couple_A_B.md"));
+    assert!(
+        md.contains("chr7:117500001 C>T"),
+        "held CFTR set-aside lost neighbour:
+{md}"
+    );
+    assert!(
+        md.contains("chr6:32040422 G>A"),
+        "CYP21A2 Q318X set-aside lost neighbour:
+{md}"
+    );
+    // Multi-gene CFTR|OTHERB scopes neighbour per gene (in+OTHERB leaves CFTR clean; in+CFTR marks CFTR).
+    let cftr_other_near = good
+        .replacen("GENEINFO=CFTR:1", "GENEINFO=CFTR:1|OTHERB:2", 1)
+        .replacen(
+            "GENEINFO=",
+            "PGP_NEIGHBOUR=chr7:117500001:C:T:1:unknown:in+OTHERB;GENEINFO=",
+            1,
+        );
+    let (rc, log) = run(&t, &vcf("A", &cftr_other_near), &vcf("B", &good), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(
+        !cell(&rows, "CFTR", "findings_a").contains("chr7:117500001"),
+        "CFTR must not inherit OTHERB neighbour: {}",
+        cell(&rows, "CFTR", "findings_a")
+    );
+    let cftr_in_self = cftr_other_near.replace("in+OTHERB", "in+CFTR");
+    let (rc, log) = run(&t, &vcf("A", &cftr_in_self), &vcf("B", &good), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(
+        cell(&rows, "CFTR", "findings_a").contains("in CFTR"),
+        "CFTR must keep its own in+CFTR neighbour: {}",
+        cell(&rows, "CFTR", "findings_a")
+    );
+    // PTH1R overlaps MYL3, a gene a sample can have closed: a neighbour there
+    // is not named, whatever gene the hit is in, and still holds the chart.
+    let pth1r = hit(
+        "chr3\t46882182\t.\tC\tT",
+        "PTH1R",
+        "Eiken_syndrome",
+        "0/1:60:30",
+    );
+    let pth1r_near = pth1r.replacen(
+        "GENEINFO=",
+        "PGP_NEIGHBOUR=chr3:46882175:G:A:7:unknown:same_gene|chr3:46882188:G:A:6:unknown:same_gene;GENEINFO=",
+        1,
+    );
+    let (rc, log) = run(&t, &vcf("A", &pth1r_near), &vcf("B", &pth1r), &[]);
+    assert_eq!(rc, 0, "{log}");
+    for file in ["out/couple_A_B.tsv", "out/couple_A_B.md"] {
+        let text = read(&t.path(file));
+        assert!(!text.contains("46882175"), "{file}: {text}");
+        assert!(text.contains("chr3:46882188 G>A"), "{file}: {text}");
+    }
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "PTH1R", "genotype_model"), ".");
 
     // The live consumer must not infer the chart from an older numeric risk string.
     let js = read(&repo("assets/live/family-page.js"));
@@ -1758,4 +1883,89 @@ fn a_declared_sex_of_nobody_in_the_family_is_a_warning() {
     assert!(log.ends_with(warning), "{log}");
     assert_eq!(log.matches("WARNING").count(), 1, "{log}");
     assert_eq!(read(&table), family_only, "the run goes on unchanged");
+}
+
+/// ALG11 overlaps ATP7B, a gene that a sample can have withheld. What was called
+/// there changes nothing that the couple reads of an ALG11 hit beside it.
+#[test]
+fn a_call_in_a_withheld_gene_changes_no_estimate() {
+    let t = Dir::new("gate-withheld-neighbour");
+    let alg11 = |pos: u64| {
+        hit(
+            &format!("chr13\t{pos}\t.\tC\tT"),
+            "ALG11",
+            "ALG11-CDG",
+            "0/1:60:30",
+        )
+    };
+    let tagged = |row: &str, tag: &str| row.replacen("GENEINFO=", &format!("{tag};GENEINFO="), 1);
+    let screen = |a: &str, b: &str| {
+        let (rc, log) = run(&t, &vcf("A", a), &vcf("B", b), &[]);
+        assert_eq!(rc, 0, "{log}");
+        ["out/couple_A_B.tsv", "out/couple_A_B.md"].map(|file| read(&t.path(file)))
+    };
+    // The control: far from the withheld gene the same pair gets its estimate.
+    let far = alg11(52_020_000);
+    screen(&far, &far);
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "ALG11", "genotype_model"), "ar_het_cross");
+
+    let near = alg11(52_012_202);
+    let plain = screen(&near, &near);
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "ALG11", "genotype_model"), ".");
+    assert!(cell(&rows, "ALG11", "findings_a").contains("no genotype estimate"));
+    for tag in [
+        "PGP_NEIGHBOUR=chr13:52012195:G:A:7:unknown:same_gene",
+        "PGP_ONE_ALLELE=chr13:52012195:G:A",
+        "PGP_PART_OF=chr13:52012195:GTTTTTTC:ATTTTTTT",
+    ] {
+        let with = screen(&tagged(&near, tag), &near);
+        assert_eq!(with, plain, "{tag}");
+    }
+
+    // A deletion longer than that margin starts in the withheld gene and ends
+    // beside a hit that gets its estimate: the hit reads as without it.
+    let clear = alg11(52_015_000);
+    let plain = screen(&clear, &clear);
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "ALG11", "genotype_model"), "ar_het_cross");
+    let long = format!("chr13:52012100:{}:G", "G".repeat(2_896));
+    for tag in [
+        format!("PGP_NEIGHBOUR={long}:5:unknown:same_gene"),
+        format!("PGP_ONE_ALLELE={long}"),
+        format!("PGP_PART_OF={long}"),
+    ] {
+        let with = screen(&tagged(&clear, &tag), &clear);
+        assert_eq!(with, plain, "{}", &tag[..40]);
+    }
+    // The control: one that stays clear of the gene still takes the estimate.
+    for tag in [
+        "PGP_NEIGHBOUR=chr13:52014995:G:A:5:unknown:same_gene",
+        "PGP_ONE_ALLELE=chr13:52014995:G:A",
+        "PGP_PART_OF=chr13:52014995:GTTTTC:ATTTTT",
+    ] {
+        screen(&tagged(&clear, tag), &clear);
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(cell(&rows, "ALG11", "genotype_model"), ".", "{tag}");
+    }
+
+    // A hit of the withheld gene itself: its neighbour there gets no place.
+    let own = hit(
+        "chr13\t51950000\t.\tC\tT",
+        "ATP7B",
+        "Wilson_disease",
+        "0/1:60:30",
+    );
+    let beside = tagged(&own, "PGP_NEIGHBOUR=chr13:51950003:G:A:3:unknown:same_gene");
+    for text in screen(&beside, &own) {
+        assert!(text.contains("51950000"), "{text}");
+        assert!(!text.contains("51950003"), "{text}");
+        assert!(
+            text.contains("another called variant lies nearby"),
+            "{text}"
+        );
+    }
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "ATP7B", "genotype_model"), ".");
 }

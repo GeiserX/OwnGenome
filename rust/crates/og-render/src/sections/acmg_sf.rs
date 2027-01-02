@@ -400,8 +400,9 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "ClinVar {}{low}{}{}{}{}",
+                "ClinVar {}{low}{}{}{}{}{}",
                 x.at("significance")?.string()?,
+                super::carrier::neighbour(&x)?,
                 unchecked_mark(&x)?,
                 condition(&x, listed().as_deref())?,
                 extra(&x, true, counted)?,
@@ -516,6 +517,7 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
             } else {
                 reason
             };
+            let reason = format!("{reason}{}", super::carrier::neighbour(&x)?);
             let evidence = super::two_hits::evidence_notes(&x)?;
             let evidence = if evidence.is_empty() {
                 String::new()

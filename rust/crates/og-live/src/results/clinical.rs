@@ -337,6 +337,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 format!("{result}; {why}")
                             };
                         }
+                        let neighbour = str_val(val(c, "neighbour"));
+                        if !neighbour.is_empty() {
+                            result = if result == "." {
+                                neighbour.to_owned()
+                            } else {
+                                format!("{result} ({neighbour})")
+                            };
+                        }
                         let unchecked = cdna::unchecked_mark(&D::new(c, "carrier"))?;
                         if !unchecked.is_empty() {
                             result = if result == "." {
@@ -637,17 +645,26 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let gene = val(row, "gene");
             let g = text_or_null(gene);
             let variant = text_or_null(val(row, "variant"));
+            let neighbour = val(row, "neighbour");
+            let mut text = format!("{g} {variant}. {reason}.");
+            if !str_val(neighbour).is_empty() {
+                text.push(' ');
+                text.push_str(og_summary::collect::clinvar::neighbour_plain_sentence(
+                    str_val(neighbour),
+                ));
+            }
             found.push(
                 Finding::new(
                     Level::Review,
                     "clinical-filter",
                     &["sf-apart", &g, &variant],
                     format!("Unconfirmed variant in {g}"),
-                    format!("{g} {variant}. {reason}."),
+                    text,
                 )
                 .gene(gene)
                 .variant(VariantKey::parse(&variant))
-                .evidence("Call", &s(reason)),
+                .evidence("Call", &s(reason))
+                .evidence("Nearby call", neighbour),
             );
             continue;
         } else {
@@ -657,12 +674,19 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let gene = val(row, "gene");
             let g = text_or_null(gene);
             let variant = text_or_null(val(row, "variant"));
+            let neighbour = val(row, "neighbour");
             let mut text = format!("{g} {variant}: {}.", meaning.trim_end_matches('.'));
             // Keep the confirmation hold beside a distinct gene-rule reason.
             if let Some(held) =
                 held.filter(|held| held.trim_end_matches('.') != meaning.trim_end_matches('.'))
             {
                 text.push_str(&format!(" {}.", held.trim_end_matches('.')));
+            }
+            if !str_val(neighbour).is_empty() {
+                text.push(' ');
+                text.push_str(og_summary::collect::clinvar::neighbour_plain_sentence(
+                    str_val(neighbour),
+                ));
             }
             let mut finding = Finding::new(
                 Level::Review,
@@ -680,6 +704,7 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             .evidence("Reporting list", &s(&sf_list))
             .evidence("Not reported", &s(meaning.trim_end_matches('.')))
             .evidence("Evidence gaps", val(row, "evidence_notes"))
+            .evidence("Nearby call", neighbour)
             .elsewhere(val(row, "gene_elsewhere"));
             if let Some(held) = held {
                 finding = finding.evidence("Call", &s(held));
@@ -1282,6 +1307,15 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 Value::Str(note) => format!("{lede} {note}."),
                 _ => lede,
             };
+            let neighbour = val(c, "neighbour");
+            let lede = if str_val(neighbour).is_empty() {
+                lede
+            } else {
+                format!(
+                    "{lede} {}",
+                    og_summary::collect::clinvar::neighbour_plain_sentence(str_val(neighbour))
+                )
+            };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
                 .evidence("Genotype", &s(&gt));
@@ -1338,6 +1372,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                     .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
+                    .evidence("Nearby call", neighbour)
                     .evidence("Supporting variants", &witness),
             ))
         });

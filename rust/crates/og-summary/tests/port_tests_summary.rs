@@ -1320,6 +1320,276 @@ fn clinvar_combined_allele_notes_are_exact_and_keep_star_order() {
 }
 
 #[test]
+fn a_called_neighbour_qualifies_a_lone_clinvar_hit_in_the_summary() {
+    let d = Sample::new("clinvar-neighbour", "S");
+    let rows = format!(
+        "{VCF}chr22\t30000210\t4\tC\tT\t50\tPASS\tGENEINFO=SYNTH2:2;CLNSIG=Pathogenic;\
+         CLNREVSTAT=criteria_provided,_single_submitter;PGP_NEIGHBOUR=chr22:30000211:C:G:1:unknown:same_gene\tGT\t0/1\n"
+    );
+    d.put(CLINVAR, &rows);
+    // The note the og-render, og-facts and og-live regressions carry.
+    let want = "a called variant chr22:30000211 C>G sits 1 bp away (phase unknown, in the hit's gene); the screen matched the individual change; it is not known whether the nearby change sits on the same copy of the gene, and if it does, it may affect how the ClinVar result is interpreted";
+    let summary = d.collect();
+    let hits = array(data(&summary, "clinvar"), "hits");
+    assert_eq!(string(&hits[0], "combined_allele"), ".");
+    assert_eq!(string(&hits[0], "neighbour"), want);
+    let mut tsv = Vec::new();
+    og_clinvar::hits::write_table(rows.as_bytes(), &mut tsv).unwrap();
+    let cols: Vec<_> = String::from_utf8(tsv)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(cols[10], ".");
+    assert_eq!(cols[17], want);
+}
+
+/// ALG11 overlaps ATP7B, a gene that the preference closes: a hit in ALG11
+/// past the end of ATP7B can have a called neighbour inside it.
+#[test]
+fn a_neighbour_inside_a_hidden_gene_gives_no_position() {
+    assert!(og_summary::secondary_findings::hides("ATP7B"));
+    let d = Sample::new("clinvar-neighbour-hidden", "S");
+    let rows = |near: &str| {
+        format!(
+            "{VCF}chr13\t52012202\t4\tC\tT\t50\tPASS\tGENEINFO=ALG11:440138;CLNSIG=Pathogenic;\
+             CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=ALG11-CDG;\
+             PGP_NEIGHBOUR={near}\tGT:GQ:DP:AD\t0/1:60:40:20,20\n"
+        )
+    };
+    let inside = "chr13:52012195:G:A:7:unknown:same_gene";
+    let outside = "chr13:52012208:G:A:6:unknown:same_gene";
+    // Its first base is the last one of the span.
+    let reaching = "chr13:52012198:GTT:G:1:unknown:same_gene";
+    for (near, kept) in [
+        (inside.to_owned(), false),
+        (reaching.to_owned(), false),
+        (format!("{inside}|{outside}"), true),
+    ] {
+        d.put(CLINVAR, rows(&near));
+        d.put(og_summary::secondary_findings::PREFERENCE, "true\n");
+        let all = dumps(&d.collect(), &Dump::default()).unwrap();
+        assert!(all.contains("chr13:5201219"), "{all}");
+        d.put(og_summary::secondary_findings::PREFERENCE, "false\n");
+        let summary = d.collect();
+        let hit = &array(data(&summary, "clinvar"), "hits")[0];
+        assert_eq!(string(hit, "gene"), "ALG11");
+        let carrier = &array(data(&summary, "carrier"), "carriers")[0];
+        for row in [hit, carrier] {
+            let Value::Object(row) = row else {
+                panic!("{row:?}")
+            };
+            assert_eq!(row.contains_key("neighbour"), kept, "{near}: {row:?}");
+        }
+        let json = dumps(&summary, &Dump::default()).unwrap();
+        assert!(!json.contains("5201219"), "{near}: {json}");
+        assert_eq!(json.contains("chr13:52012208 G>A"), kept, "{near}: {json}");
+    }
+}
+
+/// The hits of ALG11 read the same whether the sample has a hit in ATP7B, which
+/// the preference closes, or not: no position, and no word that tells of it.
+#[test]
+fn a_linked_hit_inside_a_hidden_gene_changes_nothing() {
+    let d = Sample::new("clinvar-linked-hidden", "S");
+    let cv = "CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=ALG11-CDG";
+    let row = |pos: u64, change: &str, info: &str, gt: &str| {
+        format!("chr13\t{pos}\t4\t{change}\t50\tPASS\t{info};{cv}\tGT:GQ:DP:AD\t{gt}:60:40:20,20\n")
+    };
+    let (alg11, both) = ("GENEINFO=ALG11:440138", "GENEINFO=ALG11:440138|ATP7B:540");
+    // Step 06's own tags: every call of these samples is a hit.
+    let tagged = |rows: &str| {
+        let text = format!("{VCF}{rows}");
+        let mut out = Vec::new();
+        og_clinvar::join::tag_near(text.as_bytes(), 10, Some(text.as_bytes()), None, &mut out)
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let read = |rows: &str, choice: &str| {
+        d.put(CLINVAR, tagged(rows));
+        d.put(og_summary::secondary_findings::PREFERENCE, choice);
+        let summary = d.collect();
+        let text = |key: &str| dumps(data(&summary, key), &Dump::default()).unwrap();
+        (text("clinvar"), text("carrier"))
+    };
+    let open = |gt: &str| row(52_012_202, "C\tT", alg11, gt);
+    let third = |gt: &str| row(52_012_208, "G\tA", alg11, gt);
+    let closed = |gt: &str| row(52_012_195, "G\tA", both, gt);
+    let whole = row(
+        52_012_195,
+        "GTTTTTTC\tATTTTTTT",
+        &format!("PGP_JOINED_FROM=chr13:52012195:G:A|chr13:52012202:C:T;{both}"),
+        "0/1",
+    );
+    for (name, with, without) in [
+        ("two hits", closed("0/1") + &open("0/1"), open("0/1")),
+        ("a hom hit", closed("1/1") + &open("0/1"), open("0/1")),
+        // The open pair shares a copy, and the closed one does not.
+        (
+            "three hits",
+            closed("0/1") + &open("0/1") + &third("1/1"),
+            open("0/1") + &third("1/1"),
+        ),
+        // The open hit is a part, so no other hit may be one allele with it.
+        (
+            "a part",
+            closed("0/1") + &whole + &open("0/1") + &third("0/1"),
+            open("0/1") + &third("0/1"),
+        ),
+    ] {
+        let all = read(&with, "true\n");
+        assert!(all.0.contains("chr13:52012195"), "{name}: {all:?}");
+        let (shown, plain) = (read(&with, "false\n"), read(&without, "false\n"));
+        assert!(!shown.0.contains("52012195"), "{name}: {shown:?}");
+        assert!(shown.1.contains("52012202"), "{name}: {shown:?}");
+        assert_eq!(shown, plain, "{name}");
+    }
+
+    // A combined record that starts past the closed gene stays. Its first part
+    // has its anchor on the last base of that gene.
+    let part = "chr13:52012198:GTT:G";
+    let whole = row(
+        52_012_199,
+        "TTAAC\tAAT",
+        &format!(
+            "PGP_JOINED_FROM={part}|chr13:52012202:C:T;\
+             PGP_PART_DOUBT=chr13:52012198_GTT>G:_few_reads;{alg11}"
+        ),
+        "0/1",
+    );
+    for choice in ["true\n", "false\n"] {
+        let hidden = choice == "false\n";
+        let (hits, _) = read(&whole, choice);
+        assert_eq!(hits.contains("52012198"), !hidden, "{hits}");
+        assert!(
+            hits.contains("chr13:52012202 C>T; unphased, so the parts"),
+            "{hits}"
+        );
+        assert!(hits.contains("few reads"), "{hits}");
+    }
+
+    // A hit that goes by its gene alone: it lies just past the span.
+    let only = "GENEINFO=ATP7B:540";
+    for genes in [only, both] {
+        let past = row(52_012_199, "G\tA", genes, "0/1");
+        let pair = past.clone() + &open("0/1");
+        // The open hit names it as a neighbour, as the one-allele link, or,
+        // when its records disagree, as both.
+        for tags in [
+            "PGP_NEIGHBOUR=chr13:52012199:G:A:3:unknown:same_gene",
+            "PGP_ONE_ALLELE=chr13:52012199:G:A",
+            "PGP_ONE_ALLELE=chr13:52012199:G:A;PGP_NEIGHBOUR=chr13:52012199:G:A:3:unknown:same_gene",
+        ] {
+            let with = pair.replacen(
+                "GENEINFO=ALG11:440138;",
+                &format!("{tags};GENEINFO=ALG11:440138;"),
+                1,
+            );
+            assert!(with.contains(tags));
+            // The tags as they are: step 06's pass would write its own.
+            let put = |rows: &str, choice: &str| {
+                d.put(CLINVAR, format!("{VCF}{rows}"));
+                d.put(og_summary::secondary_findings::PREFERENCE, choice);
+                let summary = d.collect();
+                let text = |key: &str| dumps(data(&summary, key), &Dump::default()).unwrap();
+                (text("clinvar"), text("carrier"))
+            };
+            let all = put(&with, "true\n");
+            assert!(all.0.contains("chr13:52012199 G>A"), "{genes} {tags}");
+            let (shown, plain) = (put(&with, "false\n"), put(&open("0/1"), "false\n"));
+            assert!(shown.1.contains("52012202"), "{genes} {tags}: {shown:?}");
+            assert!(!shown.0.contains("52012199"), "{genes} {tags}: {shown:?}");
+            assert_eq!(shown, plain, "{genes} {tags}");
+        }
+        // A combined record of an open gene stays, without the name of that part.
+        let whole = row(
+            52_012_199,
+            "GTTC\tATTT",
+            &format!(
+                "PGP_JOINED_FROM=chr13:52012199:G:A|chr13:52012202:C:T;\
+                 PGP_PART_DOUBT=chr13:52012199_G>A:_few_reads;{alg11}"
+            ),
+            "0/1",
+        );
+        for (rows, named) in [
+            (past.clone() + &whole, "chr13:52012202 C>T"),
+            (
+                past.clone() + &whole + &row(52_012_202, "C\tT", genes, "0/1"),
+                "nearby calls",
+            ),
+        ] {
+            let (hits, _) = read(&rows, "false\n");
+            assert!(!hits.contains("chr13:52012199 G>A"), "{genes}: {hits}");
+            assert!(
+                hits.contains(&format!("{named}; unphased, so the parts")),
+                "{genes}: {hits}"
+            );
+            assert!(
+                hits.contains("a part of the combined allele: few reads"),
+                "{genes}: {hits}"
+            );
+        }
+    }
+
+    // A summary that an earlier version filtered keeps the text it saved.
+    let saved = pycompat::json::loads(
+        r#"{"hits":[{"gene":"ALG11","chrom":"chr13","pos":52012202,"ref":"C","alt":"T",
+            "combined_allele":"unphased: may be one allele with chr13:52012195 G>A (check ClinVar for a combined record), or on the other copy of the gene (both copies hit); phasing from reads or parents settles it"}]}"#,
+    )
+    .unwrap();
+    let shown = og_summary::secondary_findings::shown_data(true, "clinvar", &saved);
+    assert_eq!(string(&array(&shown, "hits")[0], "combined_allele"), ".");
+}
+
+#[test]
+fn multi_gene_neighbour_scopes_carrier_row_per_gene() {
+    let d = Sample::new("clinvar-neighbour-multigene", "S");
+    // Multi-gene hit CFTR|PAH (both autosomal-recessive carrier genes) where the
+    // nearby call lies only in PAH.
+    let rows = format!(
+        "{VCF}chr7\t117559590\t4\tATCT\tA\t50\tPASS\tGENEINFO=CFTR:1080|PAH:5053;CLNSIG=Pathogenic;\
+         CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=Cystic_fibrosis|Phenylketonuria;PGP_NEIGHBOUR=chr7:117559594:G:T:1:unknown:in+PAH\tGT:GQ:DP:AD\t0/1:60:40:20,20\n"
+    );
+    d.put(CLINVAR, &rows);
+    let summary = d.collect();
+    let hits = array(data(&summary, "clinvar"), "hits");
+    assert!(string(&hits[0], "neighbour").contains("in PAH"), "{hits:?}");
+    let carriers = array(data(&summary, "carrier"), "carriers");
+    let cftr = carriers
+        .iter()
+        .find(|r| string(r, "gene") == "CFTR")
+        .expect("CFTR carrier row");
+    let pah = carriers
+        .iter()
+        .find(|r| string(r, "gene") == "PAH")
+        .expect("PAH carrier row");
+    assert!(
+        matches!(cftr, Value::Object(m) if !m.contains_key("neighbour")),
+        "CFTR carrier row must not inherit a neighbour that only touched PAH: {cftr:?}"
+    );
+    assert!(
+        string(pah, "neighbour").contains("in PAH"),
+        "PAH carrier row must carry its own neighbour: {pah:?}"
+    );
+    // When the tag marks PAH matched and CFTR unchecked, CFTR gets the unchecked wording.
+    let d2 = Sample::new("clinvar-neighbour-multigene-unk", "S");
+    d2.put(CLINVAR, rows.replace("in+PAH", "in+PAH/unchecked+CFTR"));
+    let summary2 = d2.collect();
+    let carriers2 = array(data(&summary2, "carrier"), "carriers");
+    let cftr2 = carriers2
+        .iter()
+        .find(|r| string(r, "gene") == "CFTR")
+        .expect("CFTR carrier row");
+    assert!(
+        string(cftr2, "neighbour").contains("whether it lies in CFTR was not checked"),
+        "{cftr2:?}"
+    );
+}
+
+#[test]
 fn hla_concordance_and_kir_keep_the_comparison_and_no_read_reasons() {
     let bash = Sample::new("hla-qc", "S");
     put_hla_qc(&bash, false);

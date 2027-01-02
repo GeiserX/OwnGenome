@@ -908,6 +908,24 @@ mod tests {
         assert!(
             clinvar_hit_caveats(&hit, &Context::default()).contains_id("clinvar.unphased_combined")
         );
+        // A third nearby call lives in `neighbour`, leaving `combined_allele`
+        // pure so `clinvar.unphased_combined` still fires.
+        let with_neighbour = pycompat::json::loads(
+            r#"{
+                "combined_allele": "combined allele of chr1:100 A>G and chr1:101 C>T; unphased, so the parts may sit on different haplotypes",
+                "neighbour": "a called variant chr1:105 G>A sits 4 bp away (phase unknown, in the hit's gene); the screen matched the individual change; it is not known whether the nearby change sits on the same copy of the gene, and if it does, it may affect how the ClinVar result is interpreted",
+                "joined": true,
+                "low_confidence": false,
+                "cdna": {"check": "clear", "note": "", "construct": null}
+            }"#,
+        )
+        .unwrap();
+        let hit_n = ClinvarHit::from_summary_row(&with_neighbour);
+        assert!(hit_n.unphased_combined);
+        assert!(
+            clinvar_hit_caveats(&hit_n, &Context::default())
+                .contains_id("clinvar.unphased_combined")
+        );
 
         let phase_unresolved_row = pycompat::json::loads(
             r#"{

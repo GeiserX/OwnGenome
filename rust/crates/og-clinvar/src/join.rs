@@ -49,7 +49,14 @@
 //!   thing around `bcftools +fill-from-fasta -- -c INFO/PGP_JOIN_SEQ`.
 //! - [`tag`] marks the hits: each part of a matched combined allele gets
 //!   `PGP_PART_OF`, and two hits in one gene that can be one allele but
-//!   matched no combined record get `PGP_ONE_ALLELE`.
+//!   matched no combined record get `PGP_ONE_ALLELE`. Given the sample's
+//!   calls ([`tag_near`]), any hit (including a matched combined allele or
+//!   one of its parts, for a third nearby call) also gets `PGP_NEIGHBOUR`:
+//!   the called sequence variants at most `window` bases away whose genotypes
+//!   allow both ALTs on one haplotype. When every record places them on the
+//!   same copy (`cis`), both changes sit on that haplotype; when phase is not
+//!   known (`unknown`), they may sit on the same copy, and if they do, that
+//!   may affect how the matched single-record classification is interpreted.
 //!
 //! Next to an unphased het part, a hom alt part gives a combined record whose
 //! own GT is an unphased het, as two unphased hets do, though its ALTs do
@@ -66,7 +73,7 @@ use std::io::{self, BufRead, Write};
 
 use og_intervals::fasta::{FastaError, Indexed};
 
-use crate::hap::{Declared, Hap, gt_of, metric, unphased_by_psl, weakest};
+use crate::hap::{Declared, Hap, gt_of, metric, note_gt, unphased_by_psl, weakest};
 use crate::text::{
     info_add, info_flag, info_get, info_without, nth, same, set_column, split, upper, whole,
 };
@@ -86,6 +93,26 @@ const HEADER_LINES: [&[u8]; 5] = [
     b"##INFO=<ID=PGP_PART_DOUBT,Number=1,Type=String,Description=\"Step 06: why the call of a part of this combined allele is in doubt, a failed FORMAT/FT or a FORMAT/AD that does not fit its genotype; a space is written _ and a reserved character percent-encoded\">",
 ];
 const PASS_LINE: &[u8] = b"##FILTER=<ID=PASS,Description=\"All filters passed\">";
+/// The INFO header line [`tag_near`] adds when it reads the sample's calls.
+///
+/// Format of `INFO/PGP_NEIGHBOUR`: one or more entries separated by `|`, each
+/// with seven `:`-separated fields `CHROM:POS:REF:ALT:DISTANCE:PHASE:GENE`.
+///
+/// - `PHASE` is `cis` only when every call record for that neighbour agrees
+///   that both ALTs sit on the same copy (compatible unphased duplicates with
+///   the same unphased genotype yield to a phased `cis` call; conflicting
+///   records or mismatched unphased genotypes give `unknown`).
+/// - `GENE` avoids `|`, `:`, `,`, `;` and `=`:
+///   - single-gene hit: `same_gene` when the neighbour lies inside the gene's
+///     GTF span, or `gene_unchecked` when no GTF or no span for that gene was
+///     available;
+///   - multi-gene hit (`GENEINFO=A:1|B:2`): `in+G1+G2`, `unchecked+G3`, or
+///     `in+A/unchecked+B` when one gene matched and another lacked GTF spans
+///     (`+` separates gene names within a half; `/` separates the `in+` and
+///     `unchecked+` halves).
+/// - Legacy tags carrying `same_gene`, `gene_unchecked`, or no 7th field still
+///   parse through [`crate::neighbour_note_for_gene`].
+const NEIGHBOUR_LINE: &[u8] = b"##INFO=<ID=PGP_NEIGHBOUR,Number=1,Type=String,Description=\"Step 06: called sequence variants at most the join window away from this hit whose genotypes allow both ALTs on one haplotype, CHROM:POS:REF:ALT:DISTANCE:PHASE:GENE joined by |, PHASE cis (every record puts them on the same copy) or unknown, GENE same_gene, gene_unchecked, or per-gene in+G1+G2/unchecked+G3\">";
 
 /// Why a join could not finish.
 #[derive(Debug)]
@@ -145,6 +172,7 @@ struct Part {
     ref_: Vec<u8>,
     alt: Vec<u8>,
     hap: Hap,
+    call: CallPhase,
     gt: Vec<u8>,
     gq: Option<Vec<u8>>,
     dp: Option<Vec<u8>>,
@@ -880,6 +908,7 @@ pub fn join(
         let Some(hap) = Hap::of(f[8], f[9]) else {
             continue;
         };
+        let call = CallPhase::of(f[7], f[8], f[9]);
         let gt = gt_of(f[8], f[9]).to_vec();
         let gq = metric(f[8], f[9], b"GQ");
         let dp = metric(f[8], f[9], b"DP");
@@ -902,6 +931,9 @@ pub fn join(
             let Some(pair) = b.hap.joins(&hap) else {
                 continue;
             };
+            if on_other_haplotypes(&b.call, &call) {
+                continue;
+            }
             let shared = b.hap.shares_a_copy(&hap);
             if d < 1 && !joinable_overlap(&pair, shared, (b.pos, &b.ref_, &b.alt), (pos, ref_, alt))
             {
@@ -986,6 +1018,7 @@ pub fn join(
             ref_: ref_.to_vec(),
             alt: alt.to_vec(),
             hap,
+            call,
             gt,
             gq: gq.map(<[u8]>::to_vec),
             dp: dp.map(<[u8]>::to_vec),
@@ -1077,9 +1110,685 @@ struct Hit {
     key: Vec<u8>,
     chrom: Vec<u8>,
     span: Option<(i64, i64)>,
+    /// Trimmed `(start, ref, alt)` of this hit, `None` if POS is invalid or alleles are non-plain.
+    trimmed: Option<(i64, Vec<u8>, Vec<u8>)>,
     genes: Vec<Vec<u8>>,
     hap: Option<Hap>,
     combined: bool,
+    /// Part keys from `PGP_JOINED_FROM` when `combined` is true.
+    joined_from: Vec<Vec<u8>>,
+    call: CallPhase,
+    /// Parsed `INFO/PGP_SPLIT_FROM` `(origin_record, used_alt_idx)` when split
+    /// from a multiallelic record.
+    split_origin: Option<(String, String)>,
+}
+
+/// The alleles of a GT, `Some(true)` for an ALT, `Some(false)` for the REF
+/// and `None` for a missing one (`.`), and whether every separator is `|`;
+/// `None` for a GT with no ALT or that is not a GT.
+fn alt_alleles(gt: &[u8]) -> Option<(Vec<Option<bool>>, bool)> {
+    let parsed = og_vcf::Gt::parse(gt)?;
+    let alleles: Vec<Option<bool>> = parsed
+        .alleles
+        .into_iter()
+        .map(|a| a.map(|idx| idx > 0))
+        .collect();
+    alleles
+        .contains(&Some(true))
+        .then_some((alleles, parsed.phased))
+}
+
+/// Unphased genotype signature (sorted allele flags), so `0/1`, `1/0`, `0|1`
+/// and `1|0` match while `1/1` differs from `0/1`.
+fn unphased_gt_sig(alleles: &[Option<bool>]) -> Vec<Option<bool>> {
+    let mut v = alleles.to_vec();
+    v.sort_unstable();
+    v
+}
+
+/// What a call says of its phase.
+#[derive(Default)]
+struct CallPhase {
+    /// The GT, its `|` written `/` when FORMAT/PSL gives the phase.
+    gt: Vec<u8>,
+    /// The phase set (`.` without one). Calls are in one set when it is equal.
+    set: Vec<u8>,
+    /// The phase set of each allele (FORMAT/PSL), `None` without the list.
+    alleles: Option<Vec<Option<Vec<u8>>>>,
+    /// The call names a phase that `gt` no longer shows: its GT had a `|`
+    /// beside FORMAT/PSL.
+    phased_by_list: bool,
+}
+
+impl CallPhase {
+    fn of(info: &[u8], fmt: &[u8], smp: &[u8]) -> CallPhase {
+        let gt = gt_of(fmt, smp);
+        let value = |key: &[u8]| {
+            let i = split(fmt, b':').iter().position(|k| *k == key)?;
+            let v = *split(smp, b':').get(i)?;
+            (!v.is_empty() && v != b".").then_some(v)
+        };
+        if unphased_by_psl(fmt, smp) {
+            return CallPhase {
+                gt: note_gt(fmt, smp),
+                set: b".".to_vec(),
+                alleles: value(b"PSL").and_then(|v| allele_sets(gt, v)),
+                phased_by_list: gt.contains(&b'|'),
+            };
+        }
+        // GATK gives the phase of a call in PGT and the name of its set in
+        // PID, beside an unphased GT. bcftools does not renumber the PGT of a
+        // split record, and PGT can say het of a hom alt call: both are left.
+        if !gt.contains(&b'|')
+            && info_get(info, b"PGP_SPLIT_FROM").is_empty()
+            && let (Some(pgt), Some(pid)) = (value(b"PGT"), value(b"PID"))
+            && let (Some((called, _)), Some((phased, true))) = (alt_alleles(gt), alt_alleles(pgt))
+            && unphased_gt_sig(&called) == unphased_gt_sig(&phased)
+        {
+            return CallPhase {
+                gt: pgt.to_vec(),
+                // No PS can be equal to it: PS is a number.
+                set: [b"PID ", pid].concat(),
+                alleles: None,
+                phased_by_list: false,
+            };
+        }
+        CallPhase {
+            gt: gt.to_vec(),
+            set: phase_set(fmt, smp).to_vec(),
+            alleles: None,
+            phased_by_list: false,
+        }
+    }
+}
+
+/// The phase set FORMAT/PSL gives each allele of `gt`, `None` for an allele
+/// without one or written as unphased. `None` for the whole when the list
+/// does not have one value for each allele.
+fn allele_sets(gt: &[u8], psl: &[u8]) -> Option<Vec<Option<Vec<u8>>>> {
+    let count = gt
+        .split(|c| matches!(c, b'/' | b'|'))
+        .filter(|a| !a.is_empty())
+        .count();
+    let mut marks: Vec<u8> = gt
+        .iter()
+        .copied()
+        .filter(|c| matches!(c, b'/' | b'|'))
+        .collect();
+    if marks.len() < count {
+        // The first allele's sign may be left out: `/` when any is, else `|`.
+        marks.insert(0, if marks.contains(&b'/') { b'/' } else { b'|' });
+    }
+    let sets = split(psl, b',');
+    (sets.len() == count && marks.len() == count).then(|| {
+        sets.iter()
+            .zip(&marks)
+            .map(|(s, mark)| (*mark == b'|' && !s.is_empty() && *s != b".").then(|| s.to_vec()))
+            .collect()
+    })
+}
+
+/// The phase of two calls with FORMAT/PSL. A set of it names one haplotype
+/// (VCF 4.4), so two ALTs in one set are on one, whatever the order of their
+/// GTs, and an ALT in the set that holds the other call's REF is on another.
+/// A caller that gives one set to several alleles of a call uses it as PS:
+/// then only the same place in both GTs is one haplotype, and nothing is trans.
+fn phase_by_allele_sets(
+    (h, hs): (&[Option<bool>], &[Option<Vec<u8>>]),
+    (c, cs): (&[Option<bool>], &[Option<Vec<u8>>]),
+) -> Phase {
+    let once = |sets: &[Option<Vec<u8>>], s| sets.iter().filter(|x| *x == s).count() == 1;
+    let mut trans = false;
+    for (i, (ha, set)) in h.iter().zip(hs).enumerate() {
+        for (j, (ca, other)) in c.iter().zip(cs).enumerate() {
+            if set.is_none() || set != other {
+                continue;
+            }
+            let one_haplotype = once(hs, set) && once(cs, set);
+            match (ha, ca) {
+                (Some(true), Some(true)) if one_haplotype || i == j => return Phase::Cis,
+                (Some(true), Some(false)) | (Some(false), Some(true)) => trans |= one_haplotype,
+                _ => {}
+            }
+        }
+    }
+    let one_alt = |v: &[Option<bool>]| v.iter().filter(|a| **a != Some(false)).count() == 1;
+    if trans && one_alt(h) && one_alt(c) {
+        Phase::Trans
+    } else {
+        Phase::Unknown
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Cis,
+    Trans,
+    /// Cannot tell, and a phased duplicate of the same call may settle it.
+    Unknown,
+    /// Cannot tell, and no duplicate settles it: the records of one call
+    /// disagree, or a phased call cannot be compared with the hit.
+    Conflict,
+}
+
+impl Phase {
+    fn as_bytes(self) -> &'static [u8] {
+        match self {
+            Phase::Cis => b"cis",
+            Phase::Unknown | Phase::Conflict => b"unknown",
+            Phase::Trans => b"trans",
+        }
+    }
+
+    /// The phase two records of one call give together. An unphased record
+    /// yields to a `cis` one; every record must be `trans` for the call to be
+    /// left out; a conflict stays one, so the order of the records, and how
+    /// often one is repeated, never changes the answer.
+    fn join(self, other: Phase) -> Phase {
+        match (self, other) {
+            (a, b) if a == b => a,
+            (Phase::Cis, Phase::Unknown) | (Phase::Unknown, Phase::Cis) => Phase::Cis,
+            _ => Phase::Conflict,
+        }
+    }
+}
+
+/// How a called neighbour sits against a hit, from the two calls:
+/// - `Cis` when the genotypes put both ALTs on one haplotype (same ploidy with
+///   one all-ALT, unequal ploidy with the higher-ploidy call all-ALT, or same
+///   ploidy phased in one phase set with an ALT on the same haplotype);
+/// - `Trans` when one phase set puts them on different haplotypes with every
+///   allele known. With FORMAT/PSL on both calls, its sets give both answers
+///   ([`phase_by_allele_sets`]); with it on one only, nothing compares them;
+/// - `Unknown` otherwise for an unphased call, and `Conflict` for a phased one
+///   (another phase set, unequal ploidy with a het diploid call, or a missing
+///   allele that may be the other ALT).
+///
+/// Returns `None` only when either GT has no ALT or cannot be parsed.
+fn neighbour_phase(hit: &CallPhase, call: &CallPhase) -> Option<(Phase, Vec<Option<bool>>)> {
+    let (h, hp) = alt_alleles(&hit.gt)?;
+    let (c, cp) = alt_alleles(&call.gt)?;
+    let sig = unphased_gt_sig(&c);
+    let all_alt = |v: &[Option<bool>]| v.iter().all(|a| *a == Some(true));
+    let phase = if h.len() == c.len() {
+        if all_alt(&h) || all_alt(&c) {
+            Phase::Cis
+        } else if let (Some(hs), Some(cs)) = (&hit.alleles, &call.alleles) {
+            phase_by_allele_sets((&h, hs), (&c, cs))
+        } else if hp && cp && hit.set == call.set {
+            let pairs = || h.iter().zip(&c);
+            if pairs().any(|(a, b)| *a == Some(true) && *b == Some(true)) {
+                Phase::Cis
+            } else if pairs().any(|(a, b)| *a != Some(false) && *b != Some(false)) {
+                // A `.` is not a REF: with it the two ALTs may share a haplotype.
+                Phase::Unknown
+            } else {
+                Phase::Trans
+            }
+        } else {
+            Phase::Unknown
+        }
+    } else {
+        let higher = if h.len() > c.len() { &h } else { &c };
+        if all_alt(higher) {
+            Phase::Cis
+        } else {
+            Phase::Unknown
+        }
+    };
+    let phased = cp || call.phased_by_list;
+    let phase = if phase == Phase::Unknown && phased && c.len() > 1 {
+        Phase::Conflict
+    } else {
+        phase
+    };
+    Some((phase, sig))
+}
+
+/// Whether the two calls name one phase set and put their ALTs on different
+/// haplotypes. Two unphased GTs can be equal ([`Hap::joins`]) while GATK's
+/// `PGT` or FORMAT/PSL says so: such a pair is never one allele.
+fn on_other_haplotypes(a: &CallPhase, b: &CallPhase) -> bool {
+    neighbour_phase(a, b).is_some_and(|(phase, _)| phase == Phase::Trans)
+}
+
+/// Whether the changed bases of `(pos, ref_, alt)` overlap a 1-based inclusive
+/// gene span `(gs, ge)`. Trims shared anchor bases via [`crate::trimmed_change`]
+/// so an indel whose unchanged anchor touches a gene boundary is not counted
+/// inside the gene.
+fn changed_overlaps_span(pos: i64, ref_: &[u8], alt: &[u8], gs: i64, ge: i64) -> bool {
+    let (start, r, _) = crate::trimmed_change(pos, ref_, alt);
+    if !r.is_empty() {
+        let stop = start + r.len() as i64 - 1;
+        start <= ge && stop >= gs
+    } else {
+        // Pure insertion between `start - 1` and `start`.
+        gs < start && start <= ge
+    }
+}
+
+/// Distance in base pairs between two trimmed sequence changes, or `None` when
+/// they represent the exact same change or overlap after anchor trimming
+/// (including two pure insertions at the same insertion point).
+fn changed_distance(h: (i64, &[u8], &[u8]), c: (i64, &[u8], &[u8])) -> Option<i64> {
+    if h == c {
+        return None;
+    }
+    match (!h.1.is_empty(), !c.1.is_empty()) {
+        (true, true) => {
+            let (hs, he) = (h.0, h.0 + h.1.len() as i64 - 1);
+            let (cs, ce) = (c.0, c.0 + c.1.len() as i64 - 1);
+            if cs > he {
+                Some(cs - he)
+            } else if hs > ce {
+                Some(hs - ce)
+            } else {
+                None
+            }
+        }
+        (false, false) => (h.0 != c.0).then(|| (h.0 - c.0).abs()),
+        (true, false) => {
+            let (s, e, ins) = (h.0, h.0 + h.1.len() as i64 - 1, c.0);
+            if ins > e {
+                Some(ins - e)
+            } else if ins <= s {
+                Some(s - ins + 1)
+            } else {
+                None
+            }
+        }
+        (false, true) => {
+            let (s, e, ins) = (c.0, c.0 + c.1.len() as i64 - 1, h.0);
+            if ins > e {
+                Some(ins - e)
+            } else if ins <= s {
+                Some(s - ins + 1)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// One gene span: chrom, start, end (1-based, inclusive).
+type Span = (Vec<u8>, i64, i64);
+
+/// GENCODE's gene spans by gene name, from the `gene` lines of a GTF.
+/// The keys are upper case: GENEINFO and the GTF can spell one name in two ways.
+pub struct Genes(HashMap<Vec<u8>, Vec<Span>>);
+
+impl Genes {
+    /// The `gene` lines of `gtf` (GENCODE's basic annotation, gene lines
+    /// only, as setup.sh installs it): each `gene_name` with its span.
+    /// Comment lines and other features are skipped.
+    pub fn read(gtf: impl BufRead) -> io::Result<Genes> {
+        let mut by_name: HashMap<Vec<u8>, Vec<Span>> = HashMap::new();
+        for line in gtf.split(b'\n') {
+            let line = line?;
+            if line.starts_with(b"#") {
+                continue;
+            }
+            let f = split(&line, b'\t');
+            if f.len() < 9 || f[2] != b"gene" {
+                continue;
+            }
+            let (Some(start), Some(end), Some(name)) =
+                (whole(f[3]), whole(f[4]), gtf_attr(f[8], b"gene_name"))
+            else {
+                continue;
+            };
+            by_name.entry(name.to_ascii_uppercase()).or_default().push((
+                f[0].to_vec(),
+                start as i64,
+                end as i64,
+            ));
+        }
+        Ok(Genes(by_name))
+    }
+
+    /// Per-gene spans on `chrom` for each named gene in order, deduplicated:
+    /// `Some(spans)` when the gene has at least one span on `chrom`, `None`
+    /// when the gene is missing from the annotation on `chrom`.
+    fn per_gene_spans(&self, chrom: &[u8], names: &[Vec<u8>]) -> Vec<GeneSpans> {
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for name in names {
+            if seen.contains(name) {
+                continue;
+            }
+            seen.push(name.clone());
+            let v: Vec<(i64, i64)> = self
+                .0
+                .get(&name.to_ascii_uppercase())
+                .into_iter()
+                .flatten()
+                .filter(|(c, _, _)| c == chrom)
+                .map(|(_, s, e)| (*s, *e))
+                .collect();
+            out.push((name.clone(), (!v.is_empty()).then_some(v)));
+        }
+        out
+    }
+}
+
+/// Encodes the per-gene overlap check into the 7th (`GENE`) field of
+/// `PGP_NEIGHBOUR`, or returns `None` when every hit gene was annotated and
+/// the call lay outside every one of them.
+/// One gene from `GENEINFO` and its inclusive GTF spans on the hit's
+/// chromosome (`None` when the GTF has no span for that gene).
+type GeneSpans = (Vec<u8>, Option<Vec<(i64, i64)>>);
+
+fn gene_tag_for_call(
+    per_gene: Option<&[GeneSpans]>,
+    pos: i64,
+    ref_: &[u8],
+    alt: &[u8],
+) -> Option<Vec<u8>> {
+    let Some(genes) = per_gene else {
+        return Some(b"gene_unchecked".to_vec());
+    };
+    if genes.is_empty() {
+        return Some(b"gene_unchecked".to_vec());
+    }
+    let mut matched: Vec<&[u8]> = Vec::new();
+    let mut unchecked: Vec<&[u8]> = Vec::new();
+    for (name, spans) in genes {
+        match spans {
+            None => unchecked.push(name.as_slice()),
+            Some(s)
+                if s.iter()
+                    .any(|(gs, ge)| changed_overlaps_span(pos, ref_, alt, *gs, *ge)) =>
+            {
+                matched.push(name.as_slice());
+            }
+            Some(_) => {}
+        }
+    }
+    if matched.is_empty() && unchecked.is_empty() {
+        return None;
+    }
+    if genes.len() == 1 {
+        return Some(if !matched.is_empty() {
+            b"same_gene".to_vec()
+        } else {
+            b"gene_unchecked".to_vec()
+        });
+    }
+    if matched.is_empty() && unchecked.len() == genes.len() {
+        return Some(b"gene_unchecked".to_vec());
+    }
+    let mut tag = Vec::new();
+    if !matched.is_empty() {
+        tag.extend_from_slice(b"in+");
+        tag.extend_from_slice(&matched.join(&b'+'));
+    }
+    if !unchecked.is_empty() {
+        if !tag.is_empty() {
+            tag.push(b'/');
+        }
+        tag.extend_from_slice(b"unchecked+");
+        tag.extend_from_slice(&unchecked.join(&b'+'));
+    }
+    Some(tag)
+}
+
+/// The value of attribute `key` in a GTF attribute column
+/// (`key "value"; ...`), quotes removed.
+fn gtf_attr<'a>(attrs: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    split(attrs, b';').into_iter().find_map(|a| {
+        let rest = a.trim_ascii().strip_prefix(key)?;
+        let v = rest.trim_ascii();
+        (rest.len() > v.len()).then(|| {
+            v.strip_prefix(b"\"")
+                .and_then(|v| v.strip_suffix(b"\""))
+                .unwrap_or(v)
+        })
+    })
+}
+
+/// What the sample's split calls say of the calls the tags name, by
+/// `CHROM:POS:REF:ALT`: a call can be there more than once.
+#[derive(Default)]
+struct Repeats(HashMap<Vec<u8>, Vec<CallPhase>>);
+
+impl Repeats {
+    /// An entry for each hit and for each part of a combined hit, the only
+    /// calls [`Repeats::add`] keeps.
+    fn of(hits: &[Hit]) -> Repeats {
+        let keys = hits
+            .iter()
+            .flat_map(|h| h.joined_from.iter().chain([&h.key]));
+        Repeats(keys.map(|k| (k.clone(), Vec::new())).collect())
+    }
+
+    fn add(&mut self, key: &[u8], call: impl FnOnce() -> CallPhase) {
+        if let Some(seen) = self.0.get_mut(key) {
+            seen.push(call());
+        }
+    }
+
+    fn records(&self, key: &[u8]) -> &[CallPhase] {
+        self.0.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// The records of the call give different genotypes.
+    fn disputed(&self, key: &[u8]) -> bool {
+        let mut genotypes = self
+            .records(key)
+            .iter()
+            .filter_map(|c| alt_alleles(&c.gt).map(|(alleles, _)| unphased_gt_sig(&alleles)));
+        let first = genotypes.next();
+        genotypes.any(|g| Some(&g) != first.as_ref())
+    }
+
+    /// The records of a combined allele's parts do not settle that one copy
+    /// holds it: those of one part give different genotypes, or some pair of
+    /// them is on two haplotypes or cannot be compared.
+    fn unsettled(&self, parts: &[Vec<u8>]) -> bool {
+        parts.iter().enumerate().any(|(i, a)| {
+            self.disputed(a)
+                || parts[i + 1..].iter().any(|b| {
+                    self.records(a)
+                        .iter()
+                        .flat_map(|x| self.records(b).iter().map(move |y| (x, y)))
+                        .filter_map(|(x, y)| neighbour_phase(x, y).map(|(phase, _)| phase))
+                        .reduce(Phase::join)
+                        .is_some_and(|p| matches!(p, Phase::Trans | Phase::Conflict))
+                })
+        })
+    }
+}
+
+/// `line` with every `|` of its GT written `/`: the combined record of parts
+/// whose records disagree has no phase.
+fn without_phase(line: &[u8]) -> Vec<u8> {
+    let f = split(line, b'\t');
+    let Some(at) = split(nth(&f, 9), b':').iter().position(|k| *k == b"GT") else {
+        return line.to_vec();
+    };
+    let sample: Vec<Vec<u8>> = split(nth(&f, 10), b':')
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let slash = |c: &u8| if i == at && *c == b'|' { b'/' } else { *c };
+            v.iter().map(slash).collect()
+        })
+        .collect();
+    set_column(line, 10, &sample.join(&b':'))
+}
+
+/// Each hit's called neighbours, by hit index, in the order of the calls.
+type Near = HashMap<usize, Vec<Neighbour>>;
+
+/// One called neighbour of a hit.
+struct Neighbour {
+    /// `CHROM:POS:REF:ALT`.
+    key: Vec<u8>,
+    /// `DISTANCE:PHASE:GENE`.
+    how: Vec<u8>,
+    /// The call is there more than once, and its records disagree.
+    disputed: bool,
+}
+
+/// For each hit (by index), the calls of `calls` at most `window` bases
+/// before or after it that do not overlap it and carry an ALT, with their
+/// distance, [`neighbour_phase`] and whether they lie in the hit's gene:
+/// `CHROM:POS:REF:ALT:DISTANCE:PHASE:GENE`. With `genes`, a call outside
+/// every span of the hit's genes is left out (it cannot change that gene's
+/// codon or frame) and the rest are `same_gene`; without them, or when the
+/// annotation has none of the hit's genes, a call is `gene_unchecked`.
+struct NearAccum {
+    key: Vec<u8>,
+    dist: i64,
+    gene: Vec<u8>,
+    phase: Phase,
+    gt_sig: Option<Vec<Option<bool>>>,
+    /// Records of the call that put it on the other haplotype, and that do
+    /// not.
+    trans: (bool, bool),
+}
+
+impl NearAccum {
+    /// The records of the call give different genotypes, or only some of them
+    /// put it on the other haplotype.
+    fn disputed(&self) -> bool {
+        self.gt_sig.is_none() || self.trans == (true, true)
+    }
+}
+
+fn neighbours(
+    hits: &[Hit],
+    calls: impl BufRead,
+    window: i64,
+    genes: Option<&Genes>,
+) -> io::Result<(Near, Repeats)> {
+    let mut repeats = Repeats::of(hits);
+    let per_gene: Vec<Option<Vec<GeneSpans>>> = hits
+        .iter()
+        .map(|h| genes.map(|g| g.per_gene_spans(&h.chrom, &h.genes)))
+        .collect();
+    let mut by_chrom: HashMap<&[u8], Vec<(i64, i64, usize)>> = HashMap::new();
+    for (i, h) in hits.iter().enumerate() {
+        if let Some((pos, end)) = h.span {
+            by_chrom.entry(&h.chrom).or_default().push((pos, end, i));
+        }
+    }
+    let mut longest: HashMap<&[u8], i64> = HashMap::new();
+    for (c, v) in by_chrom.iter_mut() {
+        v.sort();
+        longest.insert(c, v.iter().map(|(p, e, _)| e - p).max().unwrap_or(0));
+    }
+    let mut acc: HashMap<usize, Vec<NearAccum>> = HashMap::new();
+    for line in calls.split(b'\n') {
+        let line = line?;
+        if line.starts_with(b"#") {
+            continue;
+        }
+        let f = split(&line, b'\t');
+        let (c, ref_, alt) = (nth(&f, 1), nth(&f, 4), nth(&f, 5));
+        let Some(near) = by_chrom.get(c) else {
+            continue;
+        };
+        if f.len() < 10 || !plain(ref_) || !plain(alt) {
+            continue;
+        }
+        let key = [c, b":", f[1], b":", ref_, b":", alt].concat();
+        repeats.add(&key, || CallPhase::of(f[7], f[8], f[9]));
+        let Some(pos) = whole(f[1]).map(|p| p as i64) else {
+            continue;
+        };
+        let end = pos + ref_.len() as i64 - 1;
+        let call_trimmed = crate::trimmed_change(pos, ref_, alt);
+        let call = CallPhase::of(f[7], f[8], f[9]);
+        let call_origin = std::str::from_utf8(info_get(f[7], b"PGP_SPLIT_FROM"))
+            .ok()
+            .and_then(crate::parse_split_origin);
+        let lo = pos - window - 1 - longest.get(c).copied().unwrap_or(0);
+        let start = near.partition_point(|(p, _, _)| *p < lo);
+        for &(_, _, i) in near[start..]
+            .iter()
+            .take_while(|(p, _, _)| *p <= end + window + 1)
+        {
+            let h = &hits[i];
+            let Some((hs, hr, ha)) = &h.trimmed else {
+                continue;
+            };
+            let Some(d) = changed_distance((*hs, hr.as_slice(), ha.as_slice()), call_trimmed)
+            else {
+                continue;
+            };
+            if d > window {
+                continue;
+            }
+            if let (Some((h_rec, _)), Some((c_rec, _))) = (&h.split_origin, &call_origin)
+                && h_rec == c_rec
+            {
+                continue;
+            }
+            let Some((phase, gt_sig)) = neighbour_phase(&h.call, &call) else {
+                continue;
+            };
+            let Some(gene) = gene_tag_for_call(per_gene[i].as_deref(), pos, ref_, alt) else {
+                continue;
+            };
+            let list = acc.entry(i).or_default();
+            let trans = phase == Phase::Trans;
+            if let Some(prev) = list.iter_mut().find(|e| e.key == key) {
+                prev.trans.0 |= trans;
+                prev.trans.1 |= !trans;
+                if prev.gt_sig.as_ref() != Some(&gt_sig) {
+                    prev.gt_sig = None;
+                    prev.phase = Phase::Conflict;
+                } else {
+                    prev.phase = prev.phase.join(phase);
+                }
+            } else {
+                list.push(NearAccum {
+                    key: key.clone(),
+                    dist: d,
+                    gene,
+                    phase,
+                    gt_sig: Some(gt_sig),
+                    trans: (trans, !trans),
+                });
+            }
+        }
+    }
+    let mut found: Near = HashMap::new();
+    for (i, list) in acc {
+        let kept: Vec<Neighbour> = list
+            .into_iter()
+            .filter(|e| e.phase != Phase::Trans)
+            .map(|e| Neighbour {
+                disputed: e.disputed(),
+                how: [
+                    e.dist.to_string().as_bytes(),
+                    b":",
+                    e.phase.as_bytes(),
+                    b":",
+                    e.gene.as_slice(),
+                ]
+                .concat(),
+                key: e.key,
+            })
+            .collect();
+        if !kept.is_empty() {
+            found.insert(i, kept);
+        }
+    }
+    Ok((found, repeats))
+}
+
+/// FORMAT/PS of a sample column, `.` when it has none or is empty.
+fn phase_set<'a>(fmt: &[u8], smp: &'a [u8]) -> &'a [u8] {
+    let s = split(smp, b':');
+    split(fmt, b':')
+        .iter()
+        .position(|k| *k == b"PS")
+        .map_or(b".", |i| {
+            let v = nth(&s, i + 1);
+            if v.is_empty() { b"." } else { v }
+        })
 }
 
 /// The gene symbols of GENEINFO (`SYMBOL:ID|SYMBOL:ID`), empty ones left out.
@@ -1099,9 +1808,37 @@ fn genes(info: &[u8]) -> Vec<Vec<u8>> {
 /// those hits in file order). A tagged hit also gets the flag
 /// `PGP_SHARED_COPY` when, in every pair its tag names, one part is a hom alt.
 /// The marks of an earlier pass are replaced; a combined record keeps its own
-/// flag, which says how its two parts were joined.
+/// flag, which says how its two parts were joined. Two hits that one phase set
+/// puts on different haplotypes are never named as one allele.
 pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result<()> {
+    tag_near(input, window, None::<&[u8]>, None, out)
+}
+
+/// [`tag`], and with the sample's split calls (`calls`, the records the
+/// candidates were built from) `PGP_NEIGHBOUR` on each hit that is not a
+/// combined record or a part of one: the calls at most `window` bases away
+/// that carry an ALT and can sit on its haplotype (not the hit itself, nor a
+/// hit its `PGP_ONE_ALLELE` already names, unless the records of that call
+/// disagree, which the other tags do not say), each with its distance and its
+/// phase, `cis` when the genotypes show one haplotype and `unknown` when they
+/// cannot tell (a missing allele leaves it unknown). A call that one phase
+/// set puts on the other haplotype, with every allele called, is left out,
+/// and so is one outside the spans of the hit's genes when `gene_spans` has
+/// them; each call then ends `same_gene`, or `gene_unchecked` when there is
+/// no span to check. The tag adds its `##INFO` line before `#CHROM`.
+///
+/// A combined record whose parts have records in `calls` that disagree loses
+/// its `PGP_SHARED_COPY`, and its GT is written unphased: nothing settles that
+/// one copy holds it.
+pub fn tag_near(
+    input: impl BufRead,
+    window: u64,
+    calls: Option<impl BufRead>,
+    gene_spans: Option<&Genes>,
+    out: &mut impl Write,
+) -> io::Result<()> {
     let window = window as i64;
+    let with_calls = calls.is_some();
     let mut lines = Vec::new();
     for l in input.split(b'\n') {
         lines.push(l?);
@@ -1124,10 +1861,20 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
                 })
                 .or_insert_with(|| (key.clone(), shared));
         }
+        let trimmed = whole(p).filter(|_| plain(r) && plain(a)).map(|p| {
+            let (s, tr, ta) = crate::trimmed_change(p as i64, r, a);
+            (s, tr.to_vec(), ta.to_vec())
+        });
+        let joined_from: Vec<Vec<u8>> = if from.is_empty() {
+            Vec::new()
+        } else {
+            split(from, b'|').into_iter().map(|k| k.to_vec()).collect()
+        };
         hits.push(Hit {
             key,
             chrom: c.to_vec(),
             span: whole(p).map(|p| (p as i64, p as i64 + r.len() as i64 - 1)),
+            trimmed,
             genes: genes(nth(&f, 8)),
             hap: if f.len() >= 10 {
                 Hap::of(f[8], f[9])
@@ -1135,19 +1882,44 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
                 None
             },
             combined: !from.is_empty(),
+            joined_from,
+            call: if f.len() >= 10 {
+                CallPhase::of(nth(&f, 8), f[8], f[9])
+            } else {
+                CallPhase::default()
+            },
+            split_origin: std::str::from_utf8(info_get(nth(&f, 8), b"PGP_SPLIT_FROM"))
+                .ok()
+                .and_then(crate::parse_split_origin),
         });
     }
+    let (near, repeats) = match calls {
+        Some(c) => neighbours(&hits, c, window, gene_spans)?,
+        None => Default::default(),
+    };
+    let has_line = lines
+        .iter()
+        .any(|l| l.starts_with(b"##INFO=<ID=PGP_NEIGHBOUR,"));
     let mut r = 0;
     for line in &lines {
         if line.starts_with(b"#") {
+            if with_calls && !has_line && line.starts_with(b"#CHROM") {
+                put(out, NEIGHBOUR_LINE)?;
+            }
             put(out, line)?;
             continue;
         }
         let h = &hits[r];
         let old: &[&[u8]] = if h.combined {
-            &[b"PGP_PART_OF", b"PGP_ONE_ALLELE"]
+            &[b"PGP_PART_OF", b"PGP_ONE_ALLELE", b"PGP_NEIGHBOUR"]
         } else {
-            &[b"PGP_PART_OF", b"PGP_ONE_ALLELE", SHARED_COPY, PART_DOUBT]
+            &[
+                b"PGP_PART_OF",
+                b"PGP_ONE_ALLELE",
+                b"PGP_NEIGHBOUR",
+                SHARED_COPY,
+                PART_DOUBT,
+            ]
         };
         let info = nth(&split(line, b'\t'), 8).to_vec();
         let clean = info_without(&info, old);
@@ -1158,47 +1930,99 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
         };
         let f = split(line, b'\t');
         let info = nth(&f, 8);
-        let tagged = |tag: &[u8], names: &[u8], shared: bool| {
-            let mut info = info_add(info, &[tag, b"=", names].concat());
-            if shared {
-                info = info_add(&info, SHARED_COPY);
+        let near_here = || near.get(&r).into_iter().flatten();
+        let disputed =
+            |key: &[u8]| repeats.disputed(key) || near_here().any(|n| n.disputed && n.key == key);
+        let append_near = |mut info: Vec<u8>, exclude: &[Vec<u8>]| -> Vec<u8> {
+            let mut close = Vec::new();
+            for n in near_here() {
+                if n.key == h.key || (!n.disputed && exclude.contains(&n.key)) {
+                    continue;
+                }
+                if !close.is_empty() {
+                    close.push(b'|');
+                }
+                close.extend([&n.key[..], b":", &n.how].concat());
             }
-            set_column(line, 8, &info)
+            if !close.is_empty() {
+                info = info_add(&info, &[&b"PGP_NEIGHBOUR="[..], &close].concat());
+            }
+            info
         };
         if let Some((of, shared)) = part_of.get(&h.key) {
-            put(out, &tagged(b"PGP_PART_OF", of, *shared))?;
-        } else if let (false, Some(hap), Some((pos, end))) = (h.combined, &h.hap, h.span) {
-            let mut other = Vec::new();
-            let mut shared = true;
-            for (j, o) in hits.iter().enumerate() {
-                if j == r || o.combined || part_of.contains_key(&o.key) || !same(&o.chrom, &h.chrom)
-                {
-                    continue;
+            let mut exclude: Vec<Vec<u8>> =
+                split(of, b'|').into_iter().map(|k| k.to_vec()).collect();
+            for combined_key in split(of, b'|') {
+                for cand in &hits {
+                    if cand.combined && cand.key.as_slice() == combined_key {
+                        exclude.extend(cand.joined_from.iter().cloned());
+                    }
                 }
-                let Some(ohap) = o.hap.as_ref().filter(|x| x.joins(hap).is_some()) else {
-                    continue;
-                };
-                let Some((opos, oend)) = o.span else { continue };
-                let d = if opos > end {
-                    opos - end
-                } else if pos > oend {
-                    pos - oend
-                } else {
-                    continue;
-                };
-                if d > window || !h.genes.iter().any(|g| o.genes.contains(g)) {
-                    continue;
-                }
-                if !other.is_empty() {
-                    other.push(b'|');
-                }
-                other.extend_from_slice(&o.key);
-                shared &= ohap.shares_a_copy(hap);
             }
-            if other.is_empty() {
+            let mut info = info_add(info, &[b"PGP_PART_OF=", of.as_slice()].concat());
+            if *shared && !exclude.iter().any(|key| disputed(key)) {
+                info = info_add(&info, SHARED_COPY);
+            }
+            info = append_near(info, &exclude);
+            put(out, &set_column(line, 8, &info))?;
+        } else if h.combined {
+            let (info, line) = if repeats.unsettled(&h.joined_from) {
+                (info_without(info, &[SHARED_COPY]), &without_phase(line))
+            } else {
+                (info.to_vec(), line)
+            };
+            let info = append_near(info, &h.joined_from);
+            put(out, &set_column(line, 8, &info))?;
+        } else if let Some((pos, end)) = h.span {
+            let mut other = Vec::new();
+            let mut shared = !disputed(&h.key);
+            if let Some(hap) = &h.hap {
+                for (j, o) in hits.iter().enumerate() {
+                    if j == r
+                        || o.combined
+                        || part_of.contains_key(&o.key)
+                        || !same(&o.chrom, &h.chrom)
+                    {
+                        continue;
+                    }
+                    let Some(ohap) = o.hap.as_ref().filter(|x| x.joins(hap).is_some()) else {
+                        continue;
+                    };
+                    if on_other_haplotypes(&o.call, &h.call) {
+                        continue;
+                    }
+                    let Some((opos, oend)) = o.span else { continue };
+                    let d = if opos > end {
+                        opos - end
+                    } else if pos > oend {
+                        pos - oend
+                    } else {
+                        continue;
+                    };
+                    if d > window || !h.genes.iter().any(|g| o.genes.contains(g)) {
+                        continue;
+                    }
+                    if !other.is_empty() {
+                        other.push(b'|');
+                    }
+                    other.extend_from_slice(&o.key);
+                    shared &= ohap.shares_a_copy(hap) && !disputed(&o.key);
+                }
+            }
+            let named: Vec<Vec<u8>> = split(&other, b'|').iter().map(|k| k.to_vec()).collect();
+            let untagged = info.to_vec();
+            let mut info = info.to_vec();
+            if !other.is_empty() {
+                info = info_add(&info, &[&b"PGP_ONE_ALLELE="[..], &other].concat());
+                if shared {
+                    info = info_add(&info, SHARED_COPY);
+                }
+            }
+            info = append_near(info, &named);
+            if info == untagged {
                 put(out, line)?;
             } else {
-                put(out, &tagged(b"PGP_ONE_ALLELE", &other, shared))?;
+                put(out, &set_column(line, 8, &info))?;
             }
         } else {
             put(out, line)?;
@@ -1276,6 +2100,35 @@ mod tests {
         );
         assert!(out.contains("##FILTER=<ID=PASS,"), "{out}");
         assert!(!out.contains("PGP_JOIN_SEQ"), "{out}");
+    }
+
+    /// An unphased GT can stand beside GATK's or PSL's phase: two ALTs on two
+    /// haplotypes are no allele, in either order.
+    #[test]
+    fn calls_on_two_haplotypes_are_not_built_as_one_allele() {
+        for (format, a, b, built) in [
+            ("GT:PGT:PID", "0/1:0|1:4_T_A", "0/1:1|0:4_T_A", 0),
+            ("GT:PGT:PID", "0/1:1|0:4_T_A", "0/1:0|1:4_T_A", 0),
+            ("GT:PGT:PID", "0/1:0|1:4_T_A", "0/1:0|1:4_T_A", 1),
+            ("GT:PGT:PID", "0/1:0|1:4_T_A", "0/1:1|0:9_T_C", 1),
+            ("GT:PSL", "0|1:6,7", "1|0:6,7", 0),
+            ("GT:PSL", "1|0:6,7", "0|1:6,7", 0),
+            ("GT:PSL", "0|1:6,7", "1|0:7,6", 1),
+        ] {
+            let text = vcf(
+                "S",
+                &[
+                    &format!("t\t4\t.\tT\tA\t50\tPASS\t.\t{format}\t{a}"),
+                    &format!("t\t9\t.\tT\tC\t50\tPASS\t.\t{format}\t{b}"),
+                ],
+            );
+            let out = build("two-haplotypes", &text).unwrap();
+            assert_eq!(records(&out).len(), built, "{a} beside {b}: {out}");
+            let mut candidates = Vec::new();
+            join(Mode::Prepare, WINDOW, text.as_bytes(), &mut candidates).unwrap();
+            let candidates = String::from_utf8(candidates).unwrap();
+            assert_eq!(records(&candidates).len(), built, "{a} beside {b}");
+        }
     }
 
     #[test]

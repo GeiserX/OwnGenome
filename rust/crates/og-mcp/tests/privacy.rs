@@ -2182,6 +2182,73 @@ fn review_neighbour_query_is_identical_with_or_without_a_hidden_multi_gene_hit()
     }
 }
 
+/// APOE starts at chr19:44905791, and 2,000 bases beside it count as it. A call
+/// that a note names by its first base can reach in there: the answer is then the
+/// one of a sample without that call.
+#[test]
+fn a_long_call_beside_an_open_hit_tells_of_no_closed_place() {
+    let with = |key: &str, note: &str| {
+        let mut v = summary(&[], &[]);
+        let mut hit = synthetic_hit("TOMM40", "chr19", 44_903_787, ["A", "G"], "het");
+        if !key.is_empty() {
+            hit[key] = json!(note);
+        }
+        v["sections"]["clinvar"]["data"]["hits"] = json!([hit]);
+        v["sections"]["clinvar"]["data"]["count"] = json!(1);
+        v
+    };
+    let neighbour = |calls: &[(u64, usize)]| {
+        let entries: Vec<String> = calls
+            .iter()
+            .map(|(pos, length)| {
+                let reference = "C".to_owned() + &"T".repeat(length - 1);
+                format!("chr19:{pos}:{reference}:C:3:unknown:gene_unchecked")
+            })
+            .collect();
+        og_summary::collect::clinvar::neighbour_note_for_gene(entries.join("|").as_bytes(), None)
+            .unwrap()
+    };
+    let ask = |name: &str, v: &Value, open: &[Kind]| {
+        let g = genome(&format!("long-call-{name}"), v, SHOWN);
+        let (text, failed) = call(&server(&g, open), "og_findings", json!({}));
+        assert!(!failed, "{text}");
+        text
+    };
+    let act = &[Kind::Act][..];
+    let plain = ask("none", &with("", ""), act);
+    assert!(plain.contains("44903787"), "{plain}");
+    let before = (44_903_788, 3);
+    let kept = ask("before", &with("neighbour", &neighbour(&[before])), act);
+    assert!(kept.contains("chr19:44903788 CTT>C"), "{kept}");
+    for (name, closed) in [
+        // Its last base is the first one of the padded place.
+        ("edge", (44_903_789, 3)),
+        ("into-the-gene", (44_903_790, 2_003)),
+    ] {
+        let note = neighbour(&[closed]);
+        let one = ask(name, &with("neighbour", &note), act);
+        assert_eq!(one, plain, "{name}");
+        // The words of the call that stays are those it has alone.
+        let two = neighbour(&[before, closed]);
+        let both = ask(&format!("{name}-two"), &with("neighbour", &two), act);
+        assert_eq!(both, kept, "{name}");
+        let opened = ask(
+            &format!("{name}-open"),
+            &with("neighbour", &note),
+            &[Kind::Act, Kind::Sensitive],
+        );
+        assert!(opened.contains(&format!("chr19:{}", closed.0)), "{opened}");
+    }
+    let part = format!(
+        "part of a combined allele: chr19:44903787 A{}>G",
+        "T".repeat(4)
+    );
+    assert_eq!(
+        ask("part", &with("combined_allele", &part), act),
+        ask("no-part", &with("combined_allele", "."), act)
+    );
+}
+
 /// A finding of an open gene stays when a hidden row names that gene beside
 /// a closed one: taking it away would tell of the hidden row. The hidden row
 /// is a small variant, or a deletion that spans the open finding.
