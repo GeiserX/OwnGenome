@@ -282,6 +282,15 @@ jobs:
           OG: ${{ github.workspace }}/rust/target/release/og
         run: bash tests/test_nf_clinvar_norm_resume.sh
 
+      - name: Step 06 and CLINVAR_SCREEN honour the GENCODE gene boundary
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
+        env:
+          OG: ${{ github.workspace }}/rust/target/release/og
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bcftools samtools tabix
+          bash tests/nf/clinvar-genes.sh
+
       # The oldest release the manifest accepts, read from the manifest, so the two
       # cannot drift apart. nextflow.config names it again for releases that compile
       # main.nf before they read the manifest. Before the all-tools run below, whose

@@ -230,25 +230,7 @@ pub fn zygosity(gt: &str, chrom: &str, sex: Option<&str>, in_par: bool) -> Optio
 /// multiallelic (`ALT` contains `,`), `POS` and `USED_ALT_IDX` are positive
 /// whole numbers, and all five fields are non-empty.
 fn split_origin(info: &str) -> Option<(String, String)> {
-    let raw = info_get(info, "PGP_SPLIT_FROM")?;
-    let mut parts = raw.split('|');
-    let chrom = parts.next()?;
-    let pos = parts.next()?;
-    let ref_ = parts.next()?;
-    let alt = parts.next()?;
-    let idx = parts.next()?;
-    if parts.next().is_some()
-        || chrom.is_empty()
-        || ref_.is_empty()
-        || !is_digits(pos)
-        || pos.bytes().all(|b| b == b'0')
-        || !alt.contains(',')
-        || !is_digits(idx)
-        || idx.bytes().all(|b| b == b'0')
-    {
-        return None;
-    }
-    Some((format!("{chrom}|{pos}|{ref_}|{alt}"), idx.to_owned()))
+    og_clinvar::parse_split_origin(info_get(info, "PGP_SPLIT_FROM")?)
 }
 
 fn half_call(gt: &str) -> bool {
@@ -289,7 +271,13 @@ fn low_text(h: &Hit) -> String {
     let vals: Vec<String> = [("GQ", h.gq), ("DP", h.dp)]
         .iter()
         .filter_map(|(k, v)| v.map(|v| format!("{k} {v}")))
-        .chain(h.call_doubt.clone())
+        // A part's place in a gene that a sample can have withheld is not
+        // another gene's to give.
+        .chain(h.call_doubt.as_deref().map(|why| {
+            og_summary::collect::clinvar::part_doubt_where(why, |chrom, first, last| {
+                !og_summary::secondary_findings::hides_region(chrom, first, last)
+            })
+        }))
         .collect();
     format!("low-confidence call ({}): check the reads", vals.join(", "))
 }
@@ -345,6 +333,47 @@ fn cyp21a2_q318x(hit: &Hit) -> bool {
     static SITE: LazyLock<(String, og_cn::catalog::PsvSite)> =
         LazyLock::new(|| cyp21a2_site("PSV_Q318X"));
     at_site(hit, &SITE)
+}
+
+/// How near a gene that a sample can have withheld a hit gets no estimate.
+/// Step 06 names calls up to 10 bases from a hit, and a call this long can
+/// reach such a gene from there. A longer one is not used at all: the hit
+/// reads as it does without that call.
+const WITHHELD_MARGIN_BP: u64 = 2_000;
+/// Said of every hit that near, whatever was called beside it: what is not
+/// shown there must not be told from the estimate.
+const NEAR_WITHHELD: &str = "; no genotype estimate: the hit lies beside a gene that a sample can have withheld, and this screen does not say what was called there";
+/// Said of a hit of such a gene itself, for a called neighbour whose place is
+/// not given. The gene's own rows leave a report that withholds it.
+const PLACE_NOT_GIVEN: &str = "; another called variant lies nearby and may affect how the ClinVar result is interpreted (see this person's own ClinVar results)";
+
+/// Whether the INFO tag names an allele. Without `all`, one whose REF touches a
+/// gene that a sample can have withheld does not count.
+fn names_allele(info: &str, tag: &str, all: bool) -> bool {
+    info_get(info, tag).is_some_and(|value| {
+        value.split('|').any(|key| {
+            let mut f = key.split(':');
+            let (Some(chrom), Some(pos), Some(reference)) = (f.next(), f.next(), f.next()) else {
+                return true;
+            };
+            all || pos.parse().map_or(true, |first: u64| {
+                let last = first.saturating_add((reference.len() as u64).saturating_sub(1));
+                !og_summary::secondary_findings::hides_region(chrom, first, last)
+            })
+        })
+    })
+}
+
+/// Whether the hit is near a gene that a sample can have withheld.
+fn near_withheld(h: &Hit) -> bool {
+    u64::try_from(h.pos).is_ok_and(|first| {
+        let last = first + h.reference.len() as u64;
+        og_summary::secondary_findings::hides_region(
+            &h.chrom,
+            first.saturating_sub(WITHHELD_MARGIN_BP),
+            last + WITHHELD_MARGIN_BP,
+        )
+    })
 }
 
 /// Step 06's hits of one person.
@@ -485,6 +514,30 @@ pub fn clinvar(
             if h.call_evidence.is_some() && !matches!(verdict, Verdict::Held(_)) {
                 held_genes.insert(gene.name.as_str());
             }
+            // Step 06's PGP_NEIGHBOUR scoped to this gene: build before any
+            // early return so Q318X, held calls, hypomorphs and known alleles
+            // keep the note and never fit a genotype model.
+            let near_note = h.neighbour_for_gene(g);
+            // The screen lists this gene for everyone, but a place in a gene
+            // that a sample can have withheld is not given here, not even
+            // for a hit of that gene: no partner's choice is known.
+            let shown = near_note
+                .as_deref()
+                .and_then(og_summary::secondary_findings::shown_neighbour);
+            let own_withheld = og_summary::secondary_findings::hides(g);
+            let mut near = shown
+                .as_ref()
+                .map_or_else(String::new, |n| format!("; {n}"));
+            if own_withheld && shown != near_note {
+                near.push_str(PLACE_NOT_GIVEN);
+            }
+            // The place of the hit alone decides: a call in such a gene changes
+            // neither the words nor the estimate, however long it is.
+            let held = !own_withheld && near_withheld(&h);
+            let linked = if own_withheld { &near_note } else { &shown }.is_some()
+                || ["PGP_PART_OF", "PGP_ONE_ALLELE"]
+                    .iter()
+                    .any(|tag| names_allele(r[7], tag, own_withheld));
             // A ClinVar classification describes the sequence change. Short
             // reads cannot place it on the sole CYP21A2 copy of a chromosome.
             if g == "CYP21A2" && cyp21a2_q318x(&h) {
@@ -497,6 +550,7 @@ pub fn clinvar(
                     note.push_str(reason);
                 }
                 note.push_str(cdna);
+                note.push_str(&near);
                 out.aside.push(note);
                 continue;
             }
@@ -506,23 +560,26 @@ pub fn clinvar(
                     Verdict::Counts(_) => String::new(),
                 };
                 out.aside.push(format!(
-                    "{variant} {} in {g}: {place}{reason}{cdna}",
+                    "{variant} {} in {g}: {place}{reason}{cdna}{near}",
                     z.word()
                 ));
                 continue;
             }
             if let Some(sev) = gene.alleles.get(&h.key()) {
                 let kind = sev.kind.as_deref().unwrap_or("");
-                // A hypomorph's finding below carries the flag itself.
+                // A hypomorph's finding below carries the flag itself. The
+                // neighbour note stays here too: a gene with no second hit
+                // prints only this line.
                 out.aside.push(format!(
-                    "{variant} {} in {g}: {}, a {kind} allele{}",
+                    "{variant} {} in {g}: {}, a {kind} allele{}{}",
                     z.word(),
                     sev.name,
-                    if kind == "hypomorph" { "" } else { cdna }
+                    if kind == "hypomorph" { "" } else { cdna },
+                    near
                 ));
                 if kind == "hypomorph" {
                     let mut text = format!(
-                        "{variant} {}, {}, a hypomorph allele{low}",
+                        "{variant} {}, {}, a hypomorph allele{low}{near}",
                         z.word(),
                         sev.name
                     );
@@ -542,7 +599,7 @@ pub fn clinvar(
                 Verdict::Counts(note) => note,
                 Verdict::Held(note) => {
                     out.aside
-                        .push(format!("{variant} {} in {g}: {note}{cdna}", z.word()));
+                        .push(format!("{variant} {} in {g}: {note}{cdna}{near}", z.word()));
                     continue;
                 }
             };
@@ -573,7 +630,7 @@ pub fn clinvar(
                 format!(", {names}")
             };
             let mut text = format!(
-                "{variant} {words}, {}, {}{ident}{cond}{low}",
+                "{variant} {words}, {}, {}{ident}{cond}{low}{near}",
                 h.significance,
                 stars_text(h.stars)
             );
@@ -584,6 +641,9 @@ pub fn clinvar(
             if let Some(note) = shared {
                 text.push_str("; ");
                 text.push_str(&note);
+            }
+            if held {
+                text.push_str(NEAR_WITHHELD);
             }
             let mut f = Finding::new(g, text, z.copies());
             f.low = h.low_confidence || flagged;
@@ -598,8 +658,10 @@ pub fn clinvar(
                 && h.dp.is_some()
                 && matches!(r[6], "PASS" | ".")
                 && sample_field("FT").is_none_or(|ft| matches!(ft, "" | "PASS" | "."))
-                && info_get(r[7], "PGP_PART_OF").is_none()
-                && info_get(r[7], "PGP_ONE_ALLELE").is_none()
+                // A linked or neighbouring call may change the allele the
+                // record classifies.
+                && !linked
+                && !held
                 // The joined row does not verify that its parts are in cis.
                 && info_get(r[7], "PGP_JOINED_FROM").is_none();
             f.call_eligible = call_eligible;

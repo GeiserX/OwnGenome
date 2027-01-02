@@ -15976,3 +15976,367 @@ fn a_hit_held_for_a_gene_leaves_its_deletion_a_carrier_finding() {
         );
     }
 }
+
+/// Step 06's neighbour note on the synthetic hit chr22:30000210 C>T
+/// (SYNTH2) with a called C>G one base away in the same gene; the same
+/// hit and neighbour as the og-clinvar, og-render and og-live regressions.
+const NEIGHBOUR: &str = "a called variant chr22:30000211 C>G sits 1 bp away (phase unknown, in the hit's gene); the screen matched the individual change; it is not known whether the nearby change sits on the same copy of the gene, and if it does, it may affect how the ClinVar result is interpreted";
+
+#[test]
+fn a_called_neighbour_lowers_the_clinvar_fact_to_medium_and_says_why() {
+    let record = |extra: &str| {
+        format!(
+            r#"{{"stars":1,"chrom":"chr22","pos":30000210,"ref":"C","alt":"T","genotype":"het",
+            "gene":"SYNTH2","significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false{extra}}}"#
+        )
+    };
+    // A read count: the run had reads, so a call over the floor is high.
+    let sections = |r: String| {
+        format!(
+            r#""read_count":{{"state":"ok","data":{{}}}},"clinvar":{{"state":"ok","data":{{"hits":[{r}]}}}}"#
+        )
+    };
+    let synth2 = |b: &Built| -> Value {
+        facts(b)
+            .iter()
+            .find(|f| st(f, &["gene"]) == "SYNTH2")
+            .cloned()
+            .unwrap_or_else(|| panic!("{:?}", facts(b)))
+    };
+    let (plain, _) = run("neighbour-none", &sections(record("")));
+    let plain = synth2(&plain);
+    assert_eq!(st(&plain, &["confidence", "level"]), "high", "{plain:?}");
+    let (b, _) = run(
+        "neighbour",
+        &sections(record(&format!(
+            r#","combined_allele":".","neighbour":"{NEIGHBOUR}""#
+        ))),
+    );
+    let f = synth2(&b);
+    assert_eq!(st(&f, &["confidence", "level"]), "medium", "{f:?}");
+    let basis = st(&f, &["confidence", "basis"]);
+    assert!(basis.starts_with("GQ 60, DP 35; "), "{basis}");
+    assert!(
+        basis.contains("chr22:30000211 C>G")
+            && basis.contains("may affect how the ClinVar result is interpreted"),
+        "{basis}"
+    );
+}
+
+/// 20+ nearby calls on a paralog gene (PMS2) must never crowd out
+/// the paralog warning or the neighbour qualification inside the 2,000-char
+/// confidence.basis limit, for both single facts and paired trans facts.
+#[test]
+fn many_neighbours_on_paralog_gene_stay_under_basis_cap_and_keep_warnings() {
+    use og_summary::collect::sections::{Callability, CatalogRow, Data};
+
+    let catalog = [CatalogRow {
+        gene: "PMS2".into(),
+        hgnc_id: "HGNC:9122".into(),
+        chrom: "chr7".into(),
+        start: "5970924".into(),
+        reasons: "segdup".into(),
+        owner: "parascopy".into(),
+        table: None,
+    }];
+    let dir = folder("paralog-many-neighbours-table", &full_sections());
+    let table = dir.join("callability.tsv");
+    std::fs::write(
+        &table,
+        "#chrom\tstart\tend\tregion\t10X\nchr7\t5970924\t6009130\tPMS2\t30947\n",
+    )
+    .unwrap();
+    let collected = Callability::read(&catalog, table.to_str().unwrap()).unwrap();
+    let callability = Data::Callability(collected).to_json();
+    let data = pycompat::json::dumps(&callability, &pycompat::json::Dump::default()).unwrap();
+
+    // 25 unphased unchecked neighbours -> >2,800 characters raw.
+    let entries: Vec<String> = (1..=25)
+        .map(|i| {
+            format!(
+                "a called variant chr7:{} A>G sits {i} bp away (phase unknown; whether it lies in the hit's gene was not checked)",
+                5_990_000 + i
+            )
+        })
+        .collect();
+    let huge = format!(
+        "{}; the screen matched the individual change; it is not known whether the nearby change sits on the same copy, and if it does, it may affect how the ClinVar result is interpreted",
+        entries.join("; ")
+    );
+    assert!(
+        huge.len() > 2500,
+        "fixture should exceed 2,000 chars: {}",
+        huge.len()
+    );
+
+    let brca2 = hit("chr13", 32_320_000, "BRCA2", "het", "Pathogenic", 2, None);
+    let pms2 = hit("chr7", 5_990_000, "PMS2", "het", "Pathogenic", 2, None).replacen(
+        '{',
+        &format!(r#"{{"neighbour":"{huge}","#),
+        1,
+    );
+    let sections = swap(
+        "callability",
+        &format!(r#""callability":{{"state":"ok","data":{data}}}"#),
+    )
+    .replacen(&brca2, &format!("{brca2},{pms2}"), 1);
+    let (b, _) = run("paralog-many-neighbours", &sections);
+    let f = facts(&b)
+        .iter()
+        .find(|f| st(f, &["gene"]) == "PMS2")
+        .expect("a PMS2 fact");
+    let basis = st(f, &["confidence", "basis"]);
+    assert!(
+        basis.len() <= 2000,
+        "basis exceeded 2000 chars: {}",
+        basis.len()
+    );
+    assert!(
+        basis.contains("PMS2 has a near-identical copy elsewhere"),
+        "{basis}"
+    );
+    assert!(
+        basis.contains("may affect how the ClinVar result is interpreted"),
+        "neighbour qualification was cut off: {basis}"
+    );
+    assert!(
+        basis.contains("chr7:5990001 A>G"),
+        "first locus missing: {basis}"
+    );
+    assert!(
+        basis.contains("; and ") && basis.contains(" more"),
+        "truncation count missing: {basis}"
+    );
+
+    // Trans pair where BOTH variants carry >2,500 chars of neighbours on a paralog gene.
+    let sites = [5_990_000, 5_990_400];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr7:{pos} {reference}>{alternate}")
+    });
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"PMS2","variant":"{key}","genotype":"het",
+        "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let hits = sites
+        .iter()
+        .map(|&pos| {
+            hit("chr7", pos, "PMS2", "het", "Pathogenic", 2, None).replacen(
+                '{',
+                &format!(r#"{{"neighbour":"{huge}","#),
+                1,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let (pair_b, _) = run(
+        "paralog-pair-many-neighbours",
+        &format!(
+            r#""callability":{{"state":"ok","data":{data}}},
+            "clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"hom_or_hemizygous":[{rows}]}}}}"#
+        ),
+    );
+    let pair = fact(&pair_b, "monogenic_pathogenic", "PMS2");
+    assert_eq!(pair.len(), 1);
+    let pair_basis = st(pair[0], &["confidence", "basis"]);
+    assert!(
+        pair_basis.len() <= 2000,
+        "pair basis exceeded 2000 chars: {}",
+        pair_basis.len()
+    );
+    assert!(
+        pair_basis.contains("PMS2 has a near-identical copy elsewhere"),
+        "{pair_basis}"
+    );
+    assert!(
+        pair_basis.contains("Variant 1: the screen matched the individual change"),
+        "{pair_basis}"
+    );
+    assert!(
+        pair_basis.contains("Variant 2: the screen matched the individual change"),
+        "{pair_basis}"
+    );
+    assert!(
+        pair_basis.contains("; and ") && pair_basis.contains(" more"),
+        "{pair_basis}"
+    );
+}
+
+#[test]
+fn a_trans_pair_keeps_each_called_neighbour() {
+    let sites = [117_300_000, 117_300_400];
+    let notes = [1, 2].map(|i| {
+        og_summary::collect::clinvar::neighbour_note_for_gene(
+            format!("chr7:{}:A:G:{i}:unknown:same_gene", 117_300_500 + i).as_bytes(),
+            None,
+        )
+        .unwrap()
+    });
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr7:{pos} {reference}>{alternate}")
+    });
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"CFTR","variant":"{key}","genotype":"het",
+        "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    for mask in 0..4 {
+        let hits = sites
+            .iter()
+            .enumerate()
+            .map(|(i, &pos)| {
+                let mut h = hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None);
+                if mask & (1 << i) != 0 {
+                    h = h.replacen('{', &format!(r#"{{"neighbour":"{}","#, notes[i]), 1);
+                }
+                h
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let (b, _) = run(
+            &format!("pair-neighbour-{mask}"),
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "carrier":{{"state":"ok","data":{{"hom_or_hemizygous":[{rows}]}}}}"#
+            ),
+        );
+        let calls = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(arr(calls[0], "variants").len(), 2);
+        let Some(Value::Str(basis)) = get(calls[0], &["confidence", "basis"]) else {
+            panic!()
+        };
+        assert!(basis.contains("supports the phase"));
+        for i in 0..2 {
+            assert_eq!(
+                basis.contains(&format!("chr7:{} A>G", 117_300_501 + i)),
+                mask & (1 << i) != 0
+            );
+        }
+    }
+}
+
+/// One ClinVar hit with reads, and its fact's confidence.
+fn neighbour_confidence(name: &str, record: &str, gene: &str) -> (String, String) {
+    let (b, _) = run(
+        name,
+        &format!(
+            r#""read_count":{{"state":"ok","data":{{}}}},{}"#,
+            clinvar(record)
+        ),
+    );
+    let f = facts(&b)
+        .iter()
+        .find(|f| st(f, &["gene"]) == gene)
+        .unwrap_or_else(|| panic!("{:?}", facts(&b)));
+    (
+        st(f, &["confidence", "level"]).to_owned(),
+        st(f, &["confidence", "basis"]).to_owned(),
+    )
+}
+
+/// A hit in two genes whose called neighbour lies in one of them only, with
+/// no carrier row to give the note of a gene.
+#[test]
+fn a_neighbour_in_another_gene_of_the_hit_does_not_lower_the_confidence() {
+    let record = |gene: &str| {
+        let note = og_summary::collect::clinvar::neighbour_note_for_gene(
+            format!("chr22:30000211:C:G:1:unknown:in+{gene}").as_bytes(),
+            None,
+        )
+        .unwrap();
+        hit(
+            "chr22",
+            30_000_210,
+            "SYNTH1,SYNTH2",
+            "het",
+            "Pathogenic",
+            1,
+            None,
+        )
+        .replacen('{', &format!(r#"{{"neighbour":"{note}","#), 1)
+    };
+    let (level, basis) = neighbour_confidence("near-other-gene", &record("SYNTH2"), "SYNTH1");
+    assert_eq!(level, "high", "{basis}");
+    assert!(!basis.contains("30000211"), "{basis}");
+    let (level, basis) = neighbour_confidence("near-own-gene", &record("SYNTH1"), "SYNTH1");
+    assert_eq!(level, "medium", "{basis}");
+    assert!(
+        basis.contains("chr22:30000211 C>G sits 1 bp away (phase unknown, in SYNTH1)"),
+        "{basis}"
+    );
+}
+
+/// The same for the parts of a combined allele, in its note and in the reason
+/// for its doubt.
+#[test]
+fn a_combined_part_inside_a_sensitive_gene_is_not_named_in_another_genes_fact() {
+    let record = hit("chr3", 46_884_180, "PTH1R", "het", "Pathogenic", 1, None).replacen(
+        '{',
+        r#"{"joined":true,"phase_unresolved":true,
+            "combined_allele":"combined allele of chr3:46884178 GTT>G + chr3:46884188 G>A; unphased, so the parts may sit on different haplotypes",
+            "call_doubt":"chr3:46884178 GTT>G: few reads","#,
+        1,
+    );
+    let (_, basis) = neighbour_confidence("combined-near-sensitive", &record, "PTH1R");
+    assert!(
+        !basis.contains("46884178") && basis.contains("chr3:46884188 G>A"),
+        "{basis}"
+    );
+    assert!(basis.contains("few reads"), "{basis}");
+}
+
+/// PTH1R overlaps MYL3, a gene OwnHealth treats as sensitive: a fact of PTH1R
+/// gives no position in it, nor in the 2,000 bases beside it that count as it.
+#[test]
+fn a_neighbour_inside_a_sensitive_gene_is_not_named_in_another_genes_fact() {
+    let note = |tag: &str| {
+        og_summary::collect::clinvar::neighbour_note_for_gene(tag.as_bytes(), None).unwrap()
+    };
+    let record = |gene: &str, pos: u64, tag: &str| {
+        hit("chr3", pos, gene, "het", "Pathogenic", 1, None).replacen(
+            '{',
+            &format!(r#"{{"neighbour":"{}","#, note(tag)),
+            1,
+        )
+    };
+    let inside = "chr3:46884175:G:A:7:unknown:same_gene";
+    let outside = "chr3:46884188:G:A:6:unknown:same_gene";
+    let (_, basis) = neighbour_confidence(
+        "near-sensitive",
+        &record("PTH1R", 46_884_182, &format!("{inside}|{outside}")),
+        "PTH1R",
+    );
+    assert!(
+        !basis.contains("46884175") && basis.contains("chr3:46884188 G>A"),
+        "{basis}"
+    );
+    let (_, basis) = neighbour_confidence(
+        "near-sensitive-only",
+        &record("PTH1R", 46_884_182, inside),
+        "PTH1R",
+    );
+    assert!(!basis.contains("called variant"), "{basis}");
+    // The gene's own fact keeps it.
+    let (_, basis) = neighbour_confidence(
+        "near-own-sensitive",
+        &record("MYL3", 46_884_170, inside),
+        "MYL3",
+    );
+    assert!(basis.contains("chr3:46884175 G>A"), "{basis}");
+}

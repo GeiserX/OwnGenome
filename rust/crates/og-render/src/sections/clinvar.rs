@@ -120,13 +120,26 @@ pub fn locus_text(v: &D<'_>) -> Result<String, Malformed> {
 
 // --- the hits -------------------------------------------------------------------------
 
-/// A hit's combined-allele note (step 06), `""` when it has none.
+/// A hit's combined-allele and nearby-call notes (step 06), `""` when it has
+/// neither. Joins both once so joined and part hits keep a third nearby call
+/// without embedding it inside `combined_allele`.
 pub fn combined_cell(h: &D<'_>) -> Result<String, Malformed> {
-    match h.get("combined_allele")? {
-        None => Ok(String::new()),
-        Some(n) if n.is(".") || n.is("") => Ok(String::new()),
-        Some(n) => n.text(),
-    }
+    let field = |k| -> Result<String, Malformed> {
+        match h.get(k)? {
+            None => Ok(String::new()),
+            Some(n) if n.is(".") || n.is("") => Ok(String::new()),
+            Some(n) => n.text(),
+        }
+    };
+    let combined = field("combined_allele")?;
+    let neighbour = field("neighbour")?;
+    Ok(match (combined.is_empty(), neighbour.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => combined,
+        (true, false) => neighbour,
+        (false, false) if combined.contains(&neighbour) => combined,
+        (false, false) => format!("{combined}; {neighbour}"),
+    })
 }
 
 /// The line under a hit list cut at [`HITS_SHOWN`]: how many hits it left

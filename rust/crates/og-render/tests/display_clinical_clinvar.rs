@@ -759,3 +759,65 @@ fn a_cftr_5t_hit_shows_its_tg_repeat_note_in_both_reports() {
         assert!(!report.contains("variable-penetrance"), "{report}");
     }
 }
+
+/// Step 06's neighbour note on the synthetic hit chr22:30000210 C>T
+/// (SYNTH2) with a called C>G one base away in the same gene; the same
+/// hit and neighbour as the og-clinvar, og-facts and og-live regressions.
+const NEIGHBOUR: &str = "a called variant chr22:30000211 C>G sits 1 bp away (phase unknown, in the hit's gene); the screen matched the individual change; it is not known whether the nearby change sits on the same copy of the gene, and if it does, it may affect how the ClinVar result is interpreted";
+
+#[test]
+fn a_called_neighbour_qualifies_the_hit_in_both_reports() {
+    // Plain hit: combined_allele is ".", so the static tables must read `neighbour`.
+    let [text, html] = reports(&format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 1, "by_stars": {{"4": 0, "3": 0, "2": 0, "1": 1, "0": 0}},
+            "hits": [{{"chrom": "chr22", "pos": 30000210, "ref": "C", "alt": "T", "genotype": "het",
+              "gene": "SYNTH2", "significance": "Pathogenic",
+              "review_status": "criteria provided, single submitter", "stars": 1,
+              "combined_allele": ".", "neighbour": "{NEIGHBOUR}"}}]}}}}"#
+    ));
+    assert_eq!(text.matches(NEIGHBOUR).count(), 1, "{text}");
+    let escaped = NEIGHBOUR.replace('>', "&gt;").replace('\'', "&#x27;");
+    assert_eq!(
+        html.matches(&format!("<td>{escaped}</td>")).count(),
+        1,
+        "{html}"
+    );
+}
+
+#[test]
+fn joined_and_part_hits_show_combined_allele_and_third_neighbour_once() {
+    let joined_note = "combined allele of chr22:30000401 C>T + chr22:30000403 G>C; unphased, so the parts may sit on different haplotypes";
+    let part_note = "part of a combined allele: chr22:30000401 CAG>TAC; unphased, so the parts may sit on different haplotypes";
+    let [text, html] = reports(&format!(
+        r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+            "count": 2, "by_stars": {{"4": 0, "3": 0, "2": 0, "1": 2, "0": 0}},
+            "hits": [
+              {{"chrom": "chr22", "pos": 30000401, "ref": "CAG", "alt": "TAC", "genotype": "het",
+                "gene": "SYNTH2", "significance": "Pathogenic",
+                "review_status": "criteria provided, single submitter", "stars": 1,
+                "combined_allele": "{joined_note}", "neighbour": "{NEIGHBOUR}"}},
+              {{"chrom": "chr22", "pos": 30000401, "ref": "C", "alt": "T", "genotype": "het",
+                "gene": "SYNTH2", "significance": "Pathogenic",
+                "review_status": "criteria provided, single submitter", "stars": 1,
+                "combined_allele": "{part_note}", "neighbour": "{NEIGHBOUR}"}}
+            ]}}}}"#
+    ));
+    assert!(
+        text.contains(&format!("{joined_note}; {NEIGHBOUR}")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("{part_note}; {NEIGHBOUR}")),
+        "{text}"
+    );
+    let esc = |s: &str| s.replace('>', "&gt;").replace('\'', "&#x27;");
+    assert!(
+        html.contains(&esc(&format!("{joined_note}; {NEIGHBOUR}"))),
+        "{html}"
+    );
+    assert!(
+        html.contains(&esc(&format!("{part_note}; {NEIGHBOUR}"))),
+        "{html}"
+    );
+}

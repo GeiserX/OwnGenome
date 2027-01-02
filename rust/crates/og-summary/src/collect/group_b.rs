@@ -437,12 +437,27 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         }) = &mut hits
     {
         // ClinVar can leave GENEINFO out, so the place counts too.
-        records.retain(|row| {
-            let cell = |i: usize| row.get(i).map_or("", String::as_str);
-            let info = super::text::info_map(cell(7));
-            let genes = info.get("GENEINFO").copied().unwrap_or_default();
-            !crate::secondary_findings::hides_variant(genes, cell(0), cell(1), cell(3))
+        let kept: Vec<bool> = records
+            .iter()
+            .map(|row| {
+                let cell = |i: usize| row.get(i).map_or("", String::as_str);
+                let info = super::text::info_map(cell(7));
+                let genes = info.get("GENEINFO").copied().unwrap_or_default();
+                !crate::secondary_findings::hides_variant(genes, cell(0), cell(1), cell(3))
+            })
+            .collect();
+        // A hit that stays is worded by the hits beside it: only by those
+        // that stay too.
+        let infos = og_clinvar::relink::relink(records, &kept, &|chrom, first, last| {
+            !crate::secondary_findings::hides_region(chrom, first, last)
         });
+        let mut keep = kept.into_iter();
+        records.retain(|_| keep.next().unwrap_or(false));
+        for (row, info) in records.iter_mut().zip(infos) {
+            if let Some(cell) = row.get_mut(7) {
+                *cell = info;
+            }
+        }
     }
     if hits.is_some() {
         let sample_vcf = format!("clinvar/{s}_pass.vcf.gz");

@@ -456,6 +456,39 @@ fn gene_span(id: &str, gene: &str) -> Closable {
     }
 }
 
+/// What is closed before any row is read: the genes and their padded places.
+fn closed_spans(lists: &Lists, sensitive_closed: bool, sf: Sf) -> Vec<Closable> {
+    let mut base = Vec::new();
+    if sf != Sf::Shown {
+        base.extend(lists.acmg.iter().map(|g| gene_span("sf", g)));
+        base.extend(lists.acmg_spans.iter().map(|(g, c, a, b)| Closable {
+            id: "sf".into(),
+            gene: Some(g.clone()),
+            locus: Some((c.clone(), *a, *b)),
+        }));
+        base.extend(
+            lists
+                .sensitive
+                .iter()
+                .filter(|s| s.4.starts_with("acmg_sf"))
+                .map(|(g, c, a, b, _)| Closable {
+                    id: "sf".into(),
+                    gene: Some(g.clone()),
+                    locus: Some((c.clone(), *a, *b)),
+                }),
+        );
+    }
+    if sensitive_closed {
+        base.extend(lists.sensitive.iter().map(|(g, c, a, b, _)| Closable {
+            id: "sensitive".into(),
+            gene: Some(g.clone()),
+            locus: Some((c.clone(), *a, *b)),
+        }));
+        base.push(gene_span("sensitive", APOE_SCORE));
+    }
+    base
+}
+
 impl Ctx {
     /// `open` is what the config opens for this sample; `child` says the
     /// sample is a child, or that who is a child cannot be told.
@@ -468,34 +501,7 @@ impl Ctx {
     ) -> Ctx {
         let act_closed = child || !open.contains(&Kind::Act);
         let sensitive_closed = child || !open.contains(&Kind::Sensitive);
-        let mut base = Vec::new();
-        if sf != Sf::Shown {
-            base.extend(lists.acmg.iter().map(|g| gene_span("sf", g)));
-            base.extend(lists.acmg_spans.iter().map(|(g, c, a, b)| Closable {
-                id: "sf".into(),
-                gene: Some(g.clone()),
-                locus: Some((c.clone(), *a, *b)),
-            }));
-            base.extend(
-                lists
-                    .sensitive
-                    .iter()
-                    .filter(|s| s.4.starts_with("acmg_sf"))
-                    .map(|(g, c, a, b, _)| Closable {
-                        id: "sf".into(),
-                        gene: Some(g.clone()),
-                        locus: Some((c.clone(), *a, *b)),
-                    }),
-            );
-        }
-        if sensitive_closed {
-            base.extend(lists.sensitive.iter().map(|(g, c, a, b, _)| Closable {
-                id: "sensitive".into(),
-                gene: Some(g.clone()),
-                locus: Some((c.clone(), *a, *b)),
-            }));
-            base.push(gene_span("sensitive", APOE_SCORE));
-        }
+        let base = closed_spans(lists, sensitive_closed, sf);
         // Rule 4: a hidden row closes its own variant or event, and no gene.
         let events = rows
             .iter()
@@ -511,6 +517,28 @@ impl Ctx {
             spans: base,
             events,
         }
+    }
+
+    /// Takes out of a saved summary the calls beside a ClinVar hit whose whole
+    /// REF touches a closed place. A note names a long REF by its first base
+    /// and its length, so the rule for a row's text would read the first base
+    /// alone. The findings are built from what is left, prose and counts too.
+    pub fn close_linked_calls(
+        lists: &Lists,
+        open: &BTreeSet<Kind>,
+        child: bool,
+        sf: Sf,
+        summary: &mut Value,
+    ) {
+        let spans = closed_spans(lists, child || !open.contains(&Kind::Sensitive), sf);
+        let plain = |chrom: &str| chrom.trim_start_matches("chr").to_ascii_uppercase();
+        og_summary::secondary_findings::hide_linked_calls(summary, &|chrom, first, last| {
+            let (first, last) = (i128::from(first), i128::from(last));
+            !spans
+                .iter()
+                .filter_map(|c| c.locus.as_ref())
+                .any(|(c, a, b)| plain(c) == plain(chrom) && first <= *b && *a <= last)
+        });
     }
 
     /// The summary without the rows of a hidden row's variant or event. The

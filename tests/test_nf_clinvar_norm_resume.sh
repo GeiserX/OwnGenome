@@ -25,7 +25,9 @@
 #   6. the same for a replacement while the task runs (og cache verify
 #      --unchanged);
 #   7. A, then B, then A again under -resume publishes A's hits again
-#      (publishDir overwrite: true), not B's.
+#      (publishDir overwrite: true), not B's;
+#   8. the GENCODE gene file of CLINVAR_SCREEN replaced at the same path, size
+#      and time runs that task again, and only that one.
 #
 # Without nextflow it skips, unless NF_RESUME_REQUIRE=1 (the Nextflow CI job
 # sets it).
@@ -221,7 +223,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 case "$1 ${2:-}" in
   "cache "*) exec "${here}/og-real" "$@" ;;
   "clinvar ref-check") ;;
-  "clinvar join-adjacent") if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
+  "clinvar join-adjacent") if [ "$4" = tag ]; then cat "${@: -1}"; else cat; fi ;;
   "clinvar conflicting-hits") case " $* " in *" --skip "*) ;; *) cat > /dev/null ;; esac; printf 'chrom\tpos\n' ;;
   "clinvar deep-intronic") printf 'chrom\tpos\tref\talt\tgenotype\tid\tgene\tcall\n' ;;
   "clinvar hits") : ;;
@@ -251,7 +253,8 @@ workflow {
         Channel.value([[], []]),
         Channel.value(file(params.reference)),
         Channel.value(file("${params.reference}.fai")),
-        Channel.value(file(params.sites))
+        Channel.value(file(params.sites)),
+        Channel.value(file(params.genes)).map { f -> content_id(f) }
     )
 }
 NF
@@ -270,6 +273,7 @@ printf 'chr1\t4\t6\t4\t5\n' > data/ref.fa.fai
 printf 'chr1\t1\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n' > data/s1.vcf.gz
 : > data/s1.vcf.gz.tbi
 printf 'chrom\tpos\tref\talt\tgene\tid\tnote\n' > data/sites.tsv
+printf 'gene spans A\n' > data/genes.gtf
 cp -p data/clinvar.vcf.gz release-a.vcf.gz
 printf 'clinvar release B\n' > release-b.vcf.gz
 HITS="${REAL}/out/S1/clinvar/S1_clinvar_hits.vcf"
@@ -281,7 +285,7 @@ real() {
   shift
   RC=0
   nextflow -q run main.nf -c real.config "$@" --clinvar data/clinvar.vcf.gz --reference data/ref.fa \
-    --vcf data/s1.vcf.gz --sites data/sites.tsv -with-trace "trace-${name}.txt" > "run-${name}.log" 2>&1 || RC=$?
+    --vcf data/s1.vcf.gz --sites data/sites.tsv --genes data/genes.gtf -with-trace "trace-${name}.txt" > "run-${name}.log" 2>&1 || RC=$?
   ST=$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
     $c["name"] ~ /^CLINVAR_(NORM|SCREEN)/ { sub(/ .*/, "", $c["name"]); print $c["name"] "=" $c["status"] }' \
     "trace-${name}.txt" 2>/dev/null | sort | paste -sd' ' -)
@@ -352,6 +356,18 @@ else
   fail "A again under -resume: exit ${RC}, ${ST} (want both CACHED, or the case below proves nothing)"
 fi
 hits_of A "A, then B, then A again publishes A's hits, not B's"
+
+# 8. The gene file decides which called neighbours a hit's tag names.
+same_time data/genes.gtf 'gene spans B'
+real new-genes -resume
+if [ "$RC" -eq 0 ] && [ "$ST" = "CLINVAR_NORM=CACHED CLINVAR_SCREEN=COMPLETED" ]; then
+  pass "a gene file replaced at the same path, size and time runs CLINVAR_SCREEN again"
+else
+  fail "a gene file replaced at the same path, size and time: exit ${RC}, ${ST}"
+fi
+real same-genes -resume
+[ "$ST" = "CLINVAR_NORM=CACHED CLINVAR_SCREEN=CACHED" ] \
+  || fail "an unchanged resume after it ran a task again: ${ST}"
 cd "$WORK"
 
 echo ""

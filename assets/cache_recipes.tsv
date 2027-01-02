@@ -3,7 +3,7 @@
 # counts. og dev reuse check derives it from the step scripts and fails when it
 # differs; rewrite it with og dev reuse check --write-baseline.
 step	cache_recipe
-06	2
+06	3
 07	3
 25	2
 27	3
