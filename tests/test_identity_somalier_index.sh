@@ -41,6 +41,7 @@ FX="${REPO}/tests/fixtures/identity-index"
 OG=${OG:-${REPO}/bin/og}
 # Each case runs in its own folder, so a relative path is made absolute.
 case "$OG" in /*) ;; */*) OG="${PWD}/${OG}" ;; esac
+case "${SOMALIER:-}" in /*) ;; */*) SOMALIER="${PWD}/${SOMALIER}" ;; esac
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
