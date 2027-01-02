@@ -44,6 +44,10 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/og-dev/src/install_manifest/compare.rs", 2),
     ("crates/og-dev/src/install_manifest/digest.rs", 1),
     ("crates/og-facts/src/build/mod.rs", 2),
+    // Its unit test, which writes stand-in files. The code works out which
+    // index htslib would take for an input and hashes that file. It never
+    // opens a VCF through it.
+    ("crates/og-identity/src/evidence.rs", 9),
     // The URL name of the .tbi the viewer builds in memory from a VCF
     // (Served::name). It opens no index. (The probe for a BAM's .csi is
     // gone: the viewer builds the reads' index too.)
