@@ -1393,6 +1393,71 @@ fn atxn10_names_its_reduced_penetrance_range_and_the_lower_bound() {
     assert!(note.contains("lower bound"), "{note}");
     assert!(note.contains("280–850"), "{note}");
 
+    // The larger allele sets the grade: 800 and more is the disease range,
+    // beside a normal allele and beside one of reduced penetrance. An interval
+    // that crosses 800 resolves neither range.
+    for (tag, cn, ci, status, alleles) in [
+        (
+            "both",
+            "400/900",
+            "400-400/900-900",
+            "action",
+            "review/action",
+        ),
+        (
+            "one",
+            "14/900",
+            "14-14/900-900",
+            "action",
+            "unclassified/action",
+        ),
+        (
+            "limit",
+            "14/800",
+            "14-14/800-800",
+            "action",
+            "unclassified/action",
+        ),
+        (
+            "below",
+            "14/799",
+            "14-14/799-799",
+            "review",
+            "unclassified/review",
+        ),
+        (
+            "crosses",
+            "14/850",
+            "14-14/700-1000",
+            "uncertain",
+            "unclassified/uncertain",
+        ),
+    ] {
+        let call = atxn10(
+            "SPANNING/SPANNING",
+            cn,
+            ci,
+            ["12/6", "0/0", "0/0"],
+            "full_mutation",
+        );
+        let ls = loci(&format!("atxn10-high-{tag}"), &call);
+        let row = locus(&ls, "ATXN10");
+        assert_eq!(text(at(row, &["clinical_status"])), status, "{tag}");
+        assert_eq!(text(at(row, &["clinical_allele_status"])), alleles, "{tag}");
+        let note = text(at(row, &["clinical_note"]));
+        assert_eq!(
+            note.contains("800 or more"),
+            status == "action",
+            "{tag}: {note}"
+        );
+        // A result that may be in the disease range closes with the act results.
+        assert_eq!(
+            get(row, "clinical_may_act").is_some(),
+            tag != "below",
+            "{tag}"
+        );
+    }
+
     let normal = atxn10(
         "SPANNING/SPANNING",
         "14/30",

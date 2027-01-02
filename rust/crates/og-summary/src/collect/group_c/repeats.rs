@@ -637,6 +637,13 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             "This is in the full-penetrance size range for spinocerebellar ataxia type 3 (Machado-Joseph disease) and needs a clinical test to confirm it.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1196/",
         ),
+        // GeneReviews' ranges overlap: 800 and more is the disease range, and
+        // reduced penetrance is reported up to 850.
+        "ATXN10" => (
+            800,
+            "This is in the range of 800 or more ATTCT repeats, which is associated with spinocerebellar ataxia type 10. Reduced penetrance is reported up to 850 repeats. ATCCT or ATTCC interruptions, which change the risk, are not assessed. Confirm the size and the repeat sequence with a clinical test.",
+            ATXN10_CITATION,
+        ),
         "ATXN7" => (
             37,
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 7. Confirm the repeat size clinically.",
