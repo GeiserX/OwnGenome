@@ -488,6 +488,7 @@
       request?.abort();
       clearTimeout(timer);
       tour=flight=null;
+      status.setAttribute('aria-busy','false');
       cancelAnimationFrame(frame);
       frame=0;
       observer?.disconnect();
