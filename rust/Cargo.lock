@@ -996,6 +996,7 @@ name = "og-couple"
 version = "1.0.1"
 dependencies = [
  "indexmap",
+ "og-clinvar",
  "og-cn",
  "og-io",
  "og-pedigree",

@@ -171,6 +171,21 @@ pub fn with_shown_note(r: &Value) -> Cow<'_, Value> {
     }
 }
 
+/// The note on called variants near a ClinVar hit.
+const NEIGHBOUR: &str = "neighbour";
+
+/// The row without its [`NEIGHBOUR`] note, which has a line of its own.
+fn without_neighbour(r: &Value) -> Cow<'_, Value> {
+    match r {
+        Value::Object(o) if o.contains_key(NEIGHBOUR) => {
+            let mut o = o.clone();
+            o.shift_remove(NEIGHBOUR);
+            Cow::Owned(Value::Object(o))
+        }
+        _ => Cow::Borrowed(r),
+    }
+}
+
 /// Every dict in `obj` that names one of `genes` or `rsids`: the first dict
 /// on each branch that names it, not the dicts inside it. An APOE site also
 /// brings the APOE line, which its own row tells the reader to read.
@@ -480,7 +495,7 @@ pub fn lines(
         for h in hits.iter().take(20) {
             if let Some(check) = cdna_line(h) {
                 out.push(format!("    - {check}"));
-                out.push(format!("      {}", flat(h, 300)));
+                out.push(format!("      {}", flat(&without_neighbour(h), 300)));
             } else {
                 // The APOE line whole: its limits stand after its numbers.
                 let limit = if apoe_pair(h).is_some() {
@@ -488,7 +503,14 @@ pub fn lines(
                 } else {
                     300
                 };
-                out.push(format!("    - {}", flat(&with_shown_note(h), limit)));
+                let row = with_shown_note(h);
+                out.push(format!("    - {}", flat(&without_neighbour(&row), limit)));
+            }
+            // Whole, on its own line: a cut would take the sentence that says
+            // what the nearby calls mean.
+            let near = text_field(h, NEIGHBOUR);
+            if !near.is_empty() {
+                out.push(format!("      {NEIGHBOUR}={near}"));
             }
         }
         if hits.len() > 20 {
@@ -657,6 +679,31 @@ mod tests {
             genea(&Ok(Value::Object(top)))[0],
             "  ClinVar (step 06) (In part from an earlier run: F (D), step 06 was failed):"
         );
+    }
+
+    /// A hit with many called neighbours: the end of the note says what they
+    /// mean, so the note is shown whole, with and without a flagged check.
+    #[test]
+    fn a_long_neighbour_note_is_shown_whole() {
+        let tag: Vec<String> = (1..=9)
+            .map(|i| format!("chr7:{}:C:T:{i}:unknown:same_gene", 250 + i))
+            .collect();
+        let note =
+            og_summary::collect::clinvar::neighbour_note_for_gene(tag.join("|").as_bytes(), None)
+                .unwrap();
+        assert!(note.len() > 700);
+        for cdna in [
+            r#"{"check": "clear"}"#,
+            r#"{"check": "flagged", "note": "", "construct": "a vector"}"#,
+        ] {
+            let out = genea(&clinvar_hit(cdna, &format!(r#", "neighbour": "{note}""#)));
+            assert_eq!(
+                out.iter().filter(|l| l.contains(&note)).collect::<Vec<_>>(),
+                [&format!("      neighbour={note}")],
+                "{out:?}"
+            );
+            assert_eq!(out.join("\n").matches("neighbour").count(), 1, "{out:?}");
+        }
     }
 
     #[test]

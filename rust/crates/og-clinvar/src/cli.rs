@@ -1,7 +1,7 @@
 //! The command lines of `og clinvar`.
 //!
 //! ```text
-//! og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
+//! og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--calls VCF [--genes GTF]] [--window N] [VCF]
 //! og clinvar hits [--with-call-evidence | --table] [HITS_VCF]
 //! og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] [--contigs FILE] SITES VCF_CALLS GVCF_CALLS
 //! og clinvar conflicting-subset [CLINVAR_VCF]
@@ -23,7 +23,7 @@ use og_intervals::fasta::Indexed;
 use crate::join::{self, Mode, WINDOW};
 use crate::{CallFloor, conflicting, hits, refcheck, sites};
 
-const USAGE: &str = "usage: og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--window N] [VCF]
+const USAGE: &str = "usage: og clinvar join-adjacent --mode prepare|finish|tag|build [--fasta REF] [--calls VCF [--genes GTF]] [--window N] [VCF]
        og clinvar hits [--with-call-evidence | --table] [HITS_VCF]
        og clinvar deep-intronic [--no-gvcf] [--min-gq N] [--min-dp N] [--contigs FILE] SITES VCF_CALLS GVCF_CALLS
        og clinvar conflicting-subset [CLINVAR_VCF]
@@ -37,14 +37,16 @@ fn help() -> String {
 
   --mode M      join-adjacent: prepare, finish, tag or build
   --fasta REF   join-adjacent --mode build: the reference FASTA (indexed)
+  --calls VCF   join-adjacent --mode tag: the sample's split calls; a hit with a called neighbour within the window gets PGP_NEIGHBOUR
+  --genes GTF   join-adjacent --mode tag --calls: GENCODE gene lines; a neighbour outside the hit's gene is left out, and without it each neighbour is marked gene_unchecked
   --window N    join-adjacent: join two records when the second starts at most N bases after the first ends (default {WINDOW})
   --min-gq N    deep-intronic: the call floor, the lowest GQ of a plain reference call, never below 20; conflicting-hits: a call with a lower GQ is low confidence (default 30)
   --min-dp N    deep-intronic: the depth floor, the lowest DP of a plain reference call; conflicting-hits: a call with a lower DP is low confidence (default 10)
   --skip WHY    conflicting-hits: the subset was not checked; write '# not checked: WHY' and the header, no row
-  --with-call-evidence  hits: append the clinical confirmation reason as column 14
+  --with-call-evidence  hits: append the clinical confirmation reason and the nearby-call note as columns 14 and 15
   --table       hits: write step 06's hits table instead: a header, the record's chrom, pos, ref, alt, genotype (GT),
                 clinvar_id, geneinfo, clnsig and clnrevstat, then zygosity, combined_allele, dp, gq,
-                low_confidence, confirmation and clndn
+                low_confidence, confirmation, clndn, part_of and neighbour
   --no-gvcf     deep-intronic: there is no gVCF, so a site with no record is a no call
   --contigs FILE deep-intronic: the contigs the input's headers declare, one a line; a site on another contig is not assessed (not in the input), not an uncalled site
   --log FILE    ref-check: the standard error of bcftools norm -c w -f REF over the ClinVar file
@@ -142,23 +144,28 @@ fn input(path: Option<&str>) -> io::Result<Box<dyn BufRead>> {
 
 /// Runs `og clinvar <verb> ...` and returns the exit code.
 pub fn main(args: &[String]) -> u8 {
+    let stdout = io::stdout();
+    let mut out = BufWriter::with_capacity(1 << 16, stdout.lock());
+    run_to(args, &mut out)
+}
+
+/// Runs `og clinvar <verb> ...`, writing standard output to `out`.
+pub fn run_to(args: &[String], out: &mut impl Write) -> u8 {
     // A help word after `--` is an argument, as in og's own help rule.
     if args
         .iter()
         .take_while(|a| *a != "--")
         .any(|a| a == "-h" || a == "--help")
     {
-        print!("{}", help());
+        let _ = write!(out, "{}", help());
         return 0;
     }
     let Some(verb) = args.first() else {
         return refuse("the following arguments are required: verb");
     };
     let rest = &args[1..];
-    let stdout = io::stdout();
-    let mut out = BufWriter::with_capacity(1 << 16, stdout.lock());
     let code = match verb.as_str() {
-        "join-adjacent" => join_adjacent(rest, &mut out),
+        "join-adjacent" => join_adjacent(rest, out),
         "hits" => match Line::parse(rest, &[], &["--with-call-evidence", "--table"]) {
             Err(e) => return refuse(&e),
             Ok(l) if l.files.len() > 1 => return refuse("og clinvar hits reads one hits VCF"),
@@ -168,13 +175,13 @@ pub fn main(args: &[String]) -> u8 {
             Ok(l) => match input(l.files.first().map(String::as_str)) {
                 Err(e) => fail("hits", &e),
                 Ok(i) if l.flags.contains(&"--table") => {
-                    hits::write_table(i, &mut out).map_or_else(|e| fail("hits", &e), |()| 0)
+                    hits::write_table(i, out).map_or_else(|e| fail("hits", &e), |()| 0)
                 }
-                Ok(i) => hits::write_hits(i, &mut out, l.flags.contains(&"--with-call-evidence"))
+                Ok(i) => hits::write_hits(i, out, l.flags.contains(&"--with-call-evidence"))
                     .map_or_else(|e| fail("hits", &e), |()| 0),
             },
         },
-        "deep-intronic" => deep_intronic(rest, &mut out),
+        "deep-intronic" => deep_intronic(rest, out),
         "conflicting-subset" => match Line::parse(rest, &[], &[]) {
             Err(e) => return refuse(&e),
             Ok(l) if l.files.len() > 1 => {
@@ -182,12 +189,12 @@ pub fn main(args: &[String]) -> u8 {
             }
             Ok(l) => match input(l.files.first().map(String::as_str)) {
                 Err(e) => fail("conflicting-subset", &e),
-                Ok(i) => conflicting::subset(i, &mut out)
+                Ok(i) => conflicting::subset(i, out)
                     .map_or_else(|e| fail("conflicting-subset", &e), |()| 0),
             },
         },
-        "conflicting-hits" => conflicting_hits(rest, &mut out),
-        "ref-check" => ref_check(rest, &mut out),
+        "conflicting-hits" => conflicting_hits(rest, out),
+        "ref-check" => ref_check(rest, out),
         other => return refuse(&format!("unknown clinvar verb '{other}'")),
     };
     match out.flush() {
@@ -197,7 +204,11 @@ pub fn main(args: &[String]) -> u8 {
 }
 
 fn join_adjacent(args: &[String], out: &mut impl Write) -> u8 {
-    let l = match Line::parse(args, &["--mode", "--fasta", "--window"], &[]) {
+    let l = match Line::parse(
+        args,
+        &["--mode", "--fasta", "--calls", "--genes", "--window"],
+        &[],
+    ) {
         Ok(l) => l,
         Err(e) => return refuse(&e),
     };
@@ -222,6 +233,12 @@ fn join_adjacent(args: &[String], out: &mut impl Write) -> u8 {
         }
         _ => {}
     }
+    if l.get("--calls").is_some() && mode != Some("tag") {
+        return refuse("--calls goes with --mode tag only");
+    }
+    if l.get("--genes").is_some() && l.get("--calls").is_none() {
+        return refuse("--genes goes with --mode tag --calls only");
+    }
     let what = "join-adjacent";
     let input = match input(l.files.first().map(String::as_str)) {
         Ok(i) => i,
@@ -232,7 +249,22 @@ fn join_adjacent(args: &[String], out: &mut impl Write) -> u8 {
             join::join(Mode::Prepare, window, input, out).map_err(|e| e.to_string())
         }
         (Some("finish"), _) => join::finish(input, out).map_err(|e| e.to_string()),
-        (Some("tag"), _) => join::tag(input, window, out).map_err(|e| e.to_string()),
+        (Some("tag"), _) => {
+            let genes = l.get("--genes").map(|g| {
+                og_io::open(g)
+                    .and_then(join::Genes::read)
+                    .map_err(|e| format!("{g}: {e}"))
+            });
+            match (
+                l.get("--calls").map(og_io::open).transpose(),
+                genes.transpose(),
+            ) {
+                (Ok(calls), Ok(genes)) => join::tag_near(input, window, calls, genes.as_ref(), out)
+                    .map_err(|e| e.to_string()),
+                (Err(e), _) => Err(format!("{}: {e}", l.get("--calls").unwrap_or_default())),
+                (_, Err(e)) => Err(e),
+            }
+        }
         (Some("build"), Some(fasta)) => match Indexed::open(fasta) {
             Ok(mut ix) => {
                 join::join(Mode::Build(&mut ix), window, input, out).map_err(|e| e.to_string())

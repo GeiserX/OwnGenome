@@ -13,6 +13,7 @@ use og_summary::collect::{
         matches_condition, names_only_own_condition, pair_stays_carrier, pairs_on_list,
         panel_condition, unphased_combined,
     },
+    clinvar::{linked_note_where, neighbour_note_scoped, neighbour_note_where, part_doubt_where},
     genes::{self, CarrierEligibility, OneCopy},
     phase,
 };
@@ -250,11 +251,13 @@ struct PairedVariant {
     construct_note: Option<String>,
     caveats: og_caveat::Caveats,
     origin: Option<String>,
+    neighbour: Option<String>,
 }
 
 /// Combine two distinct, export-checked variants from a saved trans witness.
 /// `notes` are the construct-site notes of the two hits, kept in the basis.
 /// `origins` say of each hit whether it can come from a blood clone.
+#[allow(clippy::too_many_arguments)]
 fn trans_fact(
     gene: &str,
     left: &Value,
@@ -262,6 +265,7 @@ fn trans_fact(
     notes: [Option<&str>; 2],
     caveats: [&og_caveat::Caveats; 2],
     origins: [Option<&str>; 2],
+    neighbours: [Option<&str>; 2],
     paralog_gene: bool,
 ) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
@@ -352,6 +356,17 @@ fn trans_fact(
                 note.to_owned()
             };
             basis = format!("{basis} Variant {} is at {bounded}.", index + 1);
+        }
+    }
+    let neighbour_count = neighbours.iter().filter(|n| n.is_some()).count();
+    if neighbour_count > 0 {
+        let room = 1980usize.saturating_sub(basis.len());
+        let each = (room / neighbour_count).saturating_sub(14).clamp(200, 600);
+        for (index, note) in neighbours.into_iter().enumerate() {
+            if let Some(note) = note {
+                let bounded = og_summary::collect::clinvar::neighbour_fact_note(note, each);
+                basis.push_str(&format!(" Variant {}: {bounded}.", index + 1));
+            }
         }
     }
     put(
@@ -731,6 +746,15 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         } else {
             None
         };
+        // OwnHealth asks before it shows a sensitive gene: a fact of another
+        // gene does not give a place in one.
+        let show_place = |chrom: &str, first: u64, last: u64| {
+            let own = ctx.panels.sensitive.iter().any(|(span, _)| {
+                span.gene == gene && span.holds(chrom, first) && span.holds(chrom, last)
+            });
+            let withheld = hide && secondary_findings::hides_region(chrom, first, last);
+            !withheld && (own || !ctx.panels.overlaps_sensitive_span(chrom, first, last))
+        };
         // What puts the call itself in doubt decides before the category: a
         // call to confirm first is not exported as a carrier or as a counted
         // secondary finding. A failed genotype filter or a skewed share of
@@ -740,10 +764,16 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let low_dp = dp.filter(|&d| d < floor_dp);
         let below = low_gq.is_some() || low_dp.is_some();
         let marked = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
-        let doubt = text(h, &["call_doubt"]).filter(|why| !why.is_empty());
+        let doubt = text(h, &["call_doubt"])
+            .filter(|why| !why.is_empty())
+            .map(|why| part_doubt_where(why, show_place));
+        let doubt = doubt.as_deref();
         // Nothing shows that one copy of the gene holds a combined allele
         // whose parts are not phased.
-        let combined = text(h, &["combined_allele"]).filter(|note| !note.is_empty());
+        let combined = text(h, &["combined_allele"])
+            .filter(|note| !note.is_empty())
+            .map(|note| linked_note_where(note, show_place));
+        let combined = combined.as_deref();
         let unphased = if get(h, &["phase_unresolved"]) == Some(&Value::Bool(true)) {
             Some(combined.unwrap_or("the parts of the combined allele are not phased"))
         } else {
@@ -861,6 +891,17 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let no_count = joined_only.then_some(
             "the allele is put together from separate calls, and no read count of its own supports it",
         );
+        // A called neighbour on the hit's allele (step 06's PGP_NEIGHBOUR):
+        // the note of the fact's own gene, from its carrier row when it has
+        // one, so a multi-gene hit does not carry another gene's neighbour.
+        let of_hit = text(h, &["neighbour"]);
+        let neighbour = match carrier_row {
+            Some((_, row)) if genes.len() > 1 => text(row, &["neighbour"]).map(str::to_owned),
+            Some((_, row)) => text(row, &["neighbour"]).or(of_hit).map(str::to_owned),
+            None if genes.len() > 1 => of_hit.and_then(|n| neighbour_note_scoped(n, &gene)),
+            None => of_hit.map(str::to_owned),
+        };
+        let neighbour = neighbour.and_then(|note| neighbour_note_where(&note, show_place));
         let mut add_reason = |reason: &str| {
             basis.truncate(basis.trim_end_matches('.').len());
             basis.push_str("; ");
@@ -898,6 +939,19 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             if conf == "high" {
                 conf = "medium";
             }
+        }
+        // Put the neighbour note last and bound it so fixed-length export
+        // fields keep the paralog/construct warnings and the neighbour
+        // qualification intact before listing loci.
+        if let Some(note) = &neighbour {
+            if conf == "high" {
+                conf = "medium";
+            }
+            basis.truncate(basis.trim_end_matches('.').len());
+            let budget = 1980usize.saturating_sub(basis.len() + 2).max(200);
+            let bounded = og_summary::collect::clinvar::neighbour_fact_note(note, budget);
+            basis.push_str("; ");
+            basis.push_str(&bounded);
         }
         let mut genotype = obj([
             ("call_state", s("alt")),
@@ -1218,6 +1272,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     construct_note,
                     caveats: fact_caveats,
                     origin: origin_note,
+                    neighbour,
                 },
             );
             witnesses.insert(keys);
@@ -1253,6 +1308,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     [first, second].map(|v| v.construct_note.as_deref()),
                     [&first.caveats, &second.caveats],
                     [first, second].map(|v| v.origin.as_deref()),
+                    [first, second].map(|v| v.neighbour.as_deref()),
                     paralog.contains(gene)
                         || text(left, &["gene"]).is_some_and(|g| paralog.contains(g)),
                 )
@@ -1334,6 +1390,7 @@ mod trans_id_tests {
             [Some(long_a.as_str()), Some(long_b.as_str())],
             [&empty, &empty],
             [None, None],
+            [None, None],
             true,
         )
         .expect("trans_fact should produce a combined fact");
@@ -1377,6 +1434,7 @@ mod trans_id_tests {
                 &variant("ga4gh:VA.222"),
                 [None, None],
                 pair,
+                [None, None],
                 [None, None],
                 false,
             )

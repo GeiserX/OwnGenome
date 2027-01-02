@@ -348,7 +348,14 @@ fn has_hidden_gene(value: &Value) -> bool {
 pub(crate) fn prune_rows(value: &mut Value) {
     match value {
         Value::Object(fields) => {
-            fields.retain(|key, value| !hides(key) && !hides_row(value));
+            fields.retain(|key, value| {
+                // A row of an open gene can name a call just inside a closed
+                // one.
+                show_linked_calls(key, value, &|chrom, first, last| {
+                    !hides_region(chrom, first, last)
+                }) && !hides(key)
+                    && !hides_row(value)
+            });
             fields.values_mut().for_each(prune_rows);
         }
         Value::Array(rows) => {
@@ -357,6 +364,83 @@ pub(crate) fn prune_rows(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+/// Takes out of the field `key` of a ClinVar row the calls beside the hit
+/// whose place `(chrom, first, last)` `show` does not let through. False when
+/// nothing of the field is left.
+fn show_linked_calls(key: &str, value: &mut Value, show: &dyn Fn(&str, u64, u64) -> bool) -> bool {
+    let Value::Str(note) = value else {
+        return true;
+    };
+    match key {
+        "neighbour" => match og_clinvar::neighbour_note_where(note, show) {
+            Some(shown) => *note = shown,
+            None => return false,
+        },
+        "combined_allele" => *note = og_clinvar::linked_note_where(note, show),
+        "call_doubt" => *note = og_clinvar::part_doubt_where(note, show),
+        _ => {}
+    }
+    true
+}
+
+/// `value`, a saved summary or a part of one, without the calls beside a
+/// ClinVar hit whose place `(chrom, first, last)` `show` does not let through,
+/// for a reader that closes other places than this module does. The notes and
+/// what is counted from them read as if those calls were not there.
+pub fn hide_linked_calls(value: &mut Value, show: &dyn Fn(&str, u64, u64) -> bool) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, value| show_linked_calls(key, value, show));
+            fields
+                .values_mut()
+                .for_each(|value| hide_linked_calls(value, show));
+        }
+        Value::Array(rows) => rows
+            .iter_mut()
+            .for_each(|value| hide_linked_calls(value, show)),
+        _ => {}
+    }
+}
+
+/// `value`, a saved summary or a part of one, without the calls that the note
+/// of a ClinVar hit names beside it and that are `gone`, by the call as written
+/// (`chr1:10 CT>C`) and the first and last base of its REF. What a row says of
+/// a combined allele it is, or is a part of, stays.
+pub fn drop_nearby_calls(value: &mut Value, gone: &dyn Fn(&str, u64, u64) -> bool) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, value| {
+                let Value::Str(note) = value else {
+                    return true;
+                };
+                match &key[..] {
+                    "neighbour" => match og_clinvar::neighbour_note_without(note, gone) {
+                        Some(kept) => *note = kept,
+                        None => return false,
+                    },
+                    "combined_allele" => *note = og_clinvar::possible_link_without(note, gone),
+                    _ => {}
+                }
+                true
+            });
+            fields
+                .values_mut()
+                .for_each(|value| drop_nearby_calls(value, gone));
+        }
+        Value::Array(rows) => rows
+            .iter_mut()
+            .for_each(|value| drop_nearby_calls(value, gone)),
+        _ => {}
+    }
+}
+
+/// A ClinVar hit's note on its called neighbours without those that touch the
+/// span of a secondary-only gene, whatever other gene is there; `None` when
+/// none is left.
+pub fn shown_neighbour(note: &str) -> Option<String> {
+    og_clinvar::neighbour_note_where(note, |chrom, first, last| !hides_region(chrom, first, last))
 }
 
 /// The data of the section `key` of a saved summary, for a reader that shows

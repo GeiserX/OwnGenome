@@ -268,7 +268,14 @@ fn item(row: &FindingView, shown: &[FindingView]) -> Item {
     for (label, value) in &row.evidence {
         let entry = Evidence {
             label: clean(label),
-            value: clean(value),
+            // Cut short, a list of called neighbours would lose the last ones
+            // and the sentence that says what they mean. The budget below
+            // still holds, and counts a line it leaves out.
+            value: if label == og_live::results::NEARBY_CALL {
+                value.chars().filter(|c| !c.is_control()).collect()
+            } else {
+                clean(value)
+            },
         };
         let size = part_size(&entry) + 2;
         if size > budget {
@@ -605,14 +612,14 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     og_live::results::hide_older_names(&mut value, &[&folder, &sample], &alias);
     let sf = sf_of(env, &folder);
     let unreadable = |_| read_error(ReadError::Unreadable);
-    let rows = og_live::results::findings(&value).map_err(unreadable)?;
-    let ctx = Ctx::new(
-        lists,
-        &opened(env, &alias),
-        is_child(env, &folder),
-        sf,
-        &rows,
-    );
+    let (open, child) = (opened(env, &alias), is_child(env, &folder));
+    Ctx::close_linked_calls(lists, &open, child, sf, &mut value);
+    let mut rows = og_live::results::findings(&value).map_err(unreadable)?;
+    let mut ctx = Ctx::new(lists, &open, child, sf, &rows);
+    while ctx.close_hidden_calls(&mut value) {
+        rows = og_live::results::findings(&value).map_err(unreadable)?;
+        ctx = Ctx::new(lists, &open, child, sf, &rows);
+    }
     let hidden: BTreeSet<&str> = rows
         .iter()
         .filter(|r| !visible(r, &ctx))
@@ -912,6 +919,83 @@ mod tests {
         for key in ["truncated", "left_out", "too_large"] {
             assert!(fits.get(key).is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn og_findings_keeps_nearby_call_and_unphased_combined_caveat() {
+        let neighbour = "a called variant chr22:30000405 A>G sits 2 bp away (phase unknown, in the hit's gene); the screen matched the individual change; it is not known whether the nearby change sits on the same copy of the gene, and if it does, it may affect how the ClinVar result is interpreted";
+        let joined_note = "combined allele of chr22:30000401 C>T + chr22:30000403 G>C; unphased, so the parts may sit on different haplotypes";
+        let summary = pycompat::json::loads(&format!(
+            r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{"count":1,"hits":[{{
+                "chrom":"chr22","pos":30000401,"ref":"CAG","alt":"TAC","genotype":"het",
+                "gene":"SYNTH2","significance":"Pathogenic","stars":1,"dp":35,"gq":60,
+                "low_confidence":false,"joined":true,
+                "combined_allele":"{joined_note}","neighbour":"{neighbour}"}}]}}}}}}}}"#
+        ))
+        .unwrap();
+        let views = og_live::results::findings(&summary).unwrap();
+        let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Off, &views);
+        let out = answer(&views, &ctx, 0, 10);
+        assert_eq!(out.items.len(), 1);
+        let finding = &out.items[0];
+        assert!(
+            finding
+                .text
+                .contains("We do not know whether both changes are on the same copy of the gene."),
+            "{finding:?}"
+        );
+        assert!(
+            finding
+                .evidence
+                .iter()
+                .any(|e| e.label == "Nearby call" && e.value == neighbour),
+            "{finding:?}"
+        );
+        let call_ev = finding
+            .evidence
+            .iter()
+            .find(|e| e.label == "Call")
+            .expect("expected Call evidence on joined finding");
+        assert!(
+            call_ev
+                .value
+                .contains("unphased, so the parts may sit on different haplotypes"),
+            "Call evidence lost unphased combined note: {call_ev:?}"
+        );
+        assert!(
+            !call_ev.value.contains(neighbour),
+            "Call evidence must not duplicate Nearby call: {call_ev:?}"
+        );
+    }
+
+    /// The sentence that says what the nearby calls mean is the last one.
+    #[test]
+    fn og_findings_gives_a_long_nearby_call_note_whole() {
+        let tag: Vec<String> = (1..=9)
+            .map(|i| format!("chr22:{}:C:T:{i}:unknown:same_gene", 30_000_210 + i))
+            .collect();
+        let note =
+            og_summary::collect::clinvar::neighbour_note_for_gene(tag.join("|").as_bytes(), None)
+                .unwrap();
+        assert!(note.len() > 700);
+        let summary = pycompat::json::loads(&format!(
+            r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{"count":1,"hits":[{{
+                "chrom":"chr22","pos":30000210,"ref":"C","alt":"T","genotype":"het",
+                "gene":"SYNTH2","significance":"Pathogenic","stars":1,"dp":35,"gq":60,
+                "low_confidence":false,"neighbour":"{note}"}}]}}}}}}}}"#
+        ))
+        .unwrap();
+        let views = og_live::results::findings(&summary).unwrap();
+        let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Off, &views);
+        let out = answer(&views, &ctx, 0, 10);
+        assert!(
+            out.items[0]
+                .evidence
+                .iter()
+                .any(|e| e.label == "Nearby call" && e.value == note),
+            "{:?}",
+            out.items[0]
+        );
     }
 
     #[test]

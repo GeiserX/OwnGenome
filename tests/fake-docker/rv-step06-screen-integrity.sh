@@ -187,7 +187,7 @@ printf '%s\n' "og $*" >> "$FAKE_TOOL_LOG"
 case "$1 $2" in
   "clinvar ref-check") echo "ClinVar build check: passed (fake)" ;;
   "clinvar join-adjacent")
-    if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
+    if [ "$4" = tag ]; then cat "${@: -1}"; else cat; fi ;;
   "clinvar hits")
     # FAKE_RESULT tells the hits of two runs apart.
     printf 'chrom\tpos\tref\talt\tgenotype%s\n' "${FAKE_RESULT:+ ${FAKE_RESULT}}" ;;
