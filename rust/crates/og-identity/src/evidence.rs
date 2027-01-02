@@ -188,8 +188,8 @@ fn index_type(input: &Path) -> &'static str {
 }
 
 /// The index htslib opens for `input`, and the form of its name: htslib's
-/// `hts_idx_check_local` (hts.c), which `sam_index_load` and
-/// `tbx_index_load` call. It is the first of these that exists:
+/// `hts_idx_check_local` (hts.c), which its loaders for BAM, CRAM and VCF
+/// call. It is the first of these that exists:
 /// `INPUT.csi` (`+.csi`); the input's name with its last `.` suffix
 /// replaced by `.csi` (`~.csi`, the bare stem: `s.vcf.gz` -> `s.vcf.csi`);
 /// then the same two for the input's own type (`index_type`). htslib
