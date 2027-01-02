@@ -67,8 +67,13 @@ export FAKE_DOCKER_LOG=$d/args.log
     # shellcheck source=../../scripts/ci/fake-docker/lib.sh
     . "$root/scripts/ci/fake-docker/lib.sh"
     use_output_hook
-    PATH="$root/scripts/ci/fake-docker:$PATH" TOOLS=clinvar bash "$root/scripts/run-all.sh" X male >plan.log
-)
+    PATH="$root/scripts/ci/fake-docker:$PATH" TOOLS=clinvar bash "$root/scripts/run-all.sh" X male >plan.log 2>&1
+) || true # Only the launcher's call counts here: the report steps after it need bin/.og.
+grep -q '^nextflow ::.* --hla_genes ' args.log || {
+    echo 'FAIL run-all.sh did not start Nextflow with the gene table'
+    tail -n 20 plan.log
+    exit 1
+}
 arg=$(awk '/^nextflow ::/ {for(i=1;i<NF;i++) if($i=="--hla_genes") print $(i+1)}' args.log)
 cat >check.nf <<NF
 include { CLINVAR_SCREEN } from '$root/modules/local/clinvar_screen/main'

@@ -367,7 +367,7 @@ fn names_allele(info: &str, tag: &str, all: bool) -> bool {
 /// Whether the hit is near a gene that a sample can have withheld.
 fn near_withheld(h: &Hit) -> bool {
     u64::try_from(h.pos).is_ok_and(|first| {
-        let last = first + h.reference.len() as u64;
+        let last = first + (h.reference.len() as u64).saturating_sub(1);
         og_summary::secondary_findings::hides_region(
             &h.chrom,
             first.saturating_sub(WITHHELD_MARGIN_BP),

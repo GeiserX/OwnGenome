@@ -32,6 +32,7 @@ use og_live::results::{FindingView, VariantKey};
 use og_render::index::{Closable, loci_and_ends, veil_of};
 use og_runlog::files::RunStatus;
 use pycompat::json::Value;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -376,10 +377,11 @@ fn alleles(span: &(String, i128, i128), after: &str) -> Vec<VariantKey> {
                 .bytes()
                 .all(|b| matches!(b.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T' | b'N'))
     };
-    let alts: Vec<&str> = rest[..end]
-        .trim_end_matches([',', '.'])
-        .split(',')
-        .collect();
+    // One mark can end the phrase. More dots cut a long allele short
+    // (`GAAAAAAAAAAA...(61bp)`): what is left of it is not the allele.
+    let listed = &rest[..end];
+    let listed = listed.strip_suffix([',', '.']).unwrap_or(listed);
+    let alts: Vec<&str> = listed.split(',').collect();
     if !plain(reference) || !alts.iter().all(|alt| plain(alt)) {
         return Vec::new();
     }
@@ -541,6 +543,35 @@ impl Ctx {
         });
     }
 
+    /// Takes out of a saved summary the calls beside a ClinVar hit that are the
+    /// variant of a hidden row. The note of an open finding would name that
+    /// variant, and [`visible`] would hide the finding with it. So the rule is
+    /// the one of [`visible`], and also a long change that a hidden structural
+    /// variant gives base for base. A note shortens an allele of more than 20
+    /// bases: then the first base decides. True when a note lost a call: the
+    /// rows are then read again.
+    pub fn close_hidden_calls(&self, summary: &mut Value) -> bool {
+        let took = Cell::new(false);
+        og_summary::secondary_findings::drop_nearby_calls(summary, &|variant, first, last| {
+            let here = places([variant]);
+            let (first, last) = (i128::from(first), i128::from(last));
+            // A deletion's REF starts at the base before it.
+            let whole = |hidden: &Place| {
+                let (chrom, a, b) = &hidden.span;
+                here.iter().any(|place| place.span.0 == *chrom)
+                    && b - a + 1 >= SMALL_VARIANT_BP
+                    && (*a == first || *a == first + 1)
+                    && *b == last
+            };
+            let gone = self.events.iter().any(|event| {
+                event.is_of(&here, &BTreeSet::new()) || event.places.iter().any(whole)
+            });
+            took.set(took.get() || gone);
+            gone
+        });
+        took.get()
+    }
+
     /// The summary without the rows of a hidden row's variant or event. The
     /// report words some findings by what else it found ("More than one
     /// variant of this gene"), so the shown ones are built from this.
@@ -658,6 +689,51 @@ pub(crate) mod tests {
                 ("APOE", "chr19", 44_905_791, 44_909_393, "apoe"),
             ],
         )
+    }
+
+    /// A hidden structural variant takes the same change out of a note, and no
+    /// other one inside it.
+    #[test]
+    fn a_hidden_structural_variant_closes_its_own_call_alone() {
+        let note = |reference: &str, pos: u32| {
+            let tag = format!("chr1:{pos}:{reference}:C:5:unknown:same_gene");
+            og_summary::collect::clinvar::neighbour_note_for_gene(tag.as_bytes(), None).unwrap()
+        };
+        let long = "C".to_owned() + &"A".repeat(54);
+        for (hidden, reference, gone) in [
+            ("chr1:45331941-45331994", &long[..], true),
+            ("chr1:45331940-45331994", &long[..], true),
+            // 50 bases, the shortest change that counts as long here.
+            ("chr1:45331941-45331990", &long[..51], true),
+            ("chr2:45331941-45331994", &long[..], false),
+            ("chr1:45331941-45400000", &long[..], false),
+            ("chr1:45300000-45400000", &long[..], false),
+            ("chr1:45300000-45400000", "CA", false),
+        ] {
+            let ctx = Ctx {
+                act_closed: true,
+                sensitive_closed: false,
+                sf: Sf::Shown,
+                spans: Vec::new(),
+                events: vec![Event {
+                    places: places([hidden]),
+                    genes: BTreeSet::new(),
+                }],
+            };
+            let saved = pycompat::json::loads(&format!(
+                r#"{{"hits": [{{"neighbour": "{}"}}]}}"#,
+                note(reference, 45_331_940)
+            ))
+            .unwrap();
+            let mut left = saved.clone();
+            assert_eq!(
+                ctx.close_hidden_calls(&mut left),
+                gone,
+                "{hidden} {reference}"
+            );
+            assert_eq!(left == saved, !gone, "{hidden} {reference}");
+            assert!(!ctx.close_hidden_calls(&mut left), "{hidden} {reference}");
+        }
     }
 
     fn status(cmd: &str) -> RunStatus {

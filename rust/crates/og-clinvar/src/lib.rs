@@ -418,6 +418,8 @@ struct NoteEntry<'a> {
     head: &'a str,
     /// The gene check: `, in A, B`, `; whether it lies in C was not checked`.
     clause: &'a str,
+    /// The call as written: `chr1:10 CT>C`.
+    variant: &'a str,
     chrom: &'a str,
     first: u64,
     last: u64,
@@ -435,6 +437,7 @@ impl<'a> NoteEntry<'a> {
         Some(NoteEntry {
             head: &entry[..entry.len() - clause.len() - 1],
             clause,
+            variant: place,
             chrom,
             first,
             last,
@@ -493,11 +496,42 @@ pub fn neighbour_note_scoped(note: &str, gene: &str) -> Option<String> {
 /// was taken out: that, beside the hit's own position, would give the place.
 /// An entry that cannot be read is taken out too.
 pub fn neighbour_note_where(note: &str, show: impl Fn(&str, u64, u64) -> bool) -> Option<String> {
+    neighbours_kept(note, |e| show(e.chrom, e.first, e.last))
+}
+
+fn neighbours_kept(note: &str, keep: impl Fn(&NoteEntry) -> bool) -> Option<String> {
     let kept: Vec<String> = note_entries(note)?
         .into_iter()
-        .filter(|e| NoteEntry::read(e).is_some_and(|e| show(e.chrom, e.first, e.last)))
+        .filter(|e| NoteEntry::read(e).is_some_and(|e| keep(&e)))
         .collect();
     worded_neighbours(&kept)
+}
+
+/// As [`neighbour_note_where`], without the entries that are `gone` by the call
+/// as written (`chr1:10 CT>C`) and the first and last base of its REF.
+pub fn neighbour_note_without(note: &str, gone: impl Fn(&str, u64, u64) -> bool) -> Option<String> {
+    neighbours_kept(note, |e| !gone(e.variant, e.first, e.last))
+}
+
+/// A saved [`combined_note`] of a hit that may be one allele with other hits,
+/// without those that are `gone`, as in [`neighbour_note_without`]; `.` when
+/// none is left. The note of a combined record and the one of its part stay:
+/// that allele holds the other call.
+pub fn possible_link_without(note: &str, gone: impl Fn(&str, u64, u64) -> bool) -> String {
+    for (lead, tail) in [MAY_BE_ONE, POSSIBLY_ONE] {
+        if let Some(list) = note.strip_prefix(lead).and_then(|n| n.strip_suffix(tail)) {
+            let kept: Vec<&str> = list
+                .split(", ")
+                .filter(|v| place_of(v).is_some_and(|(_, first, last)| !gone(v, first, last)))
+                .collect();
+            return if kept.is_empty() {
+                ".".to_owned()
+            } else {
+                format!("{lead}{}{tail}", kept.join(", "))
+            };
+        }
+    }
+    note.to_owned()
 }
 
 /// A saved [`combined_note`] with only the alleles whose place `(chrom, first,
