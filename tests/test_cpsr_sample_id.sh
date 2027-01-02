@@ -24,6 +24,8 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OG_BIN=${OG:-${REPO}/bin/og}
+# Each task runs in its own folder, so a relative path is made absolute.
+case "$OG_BIN" in /*) ;; */*) OG_BIN="${PWD}/${OG_BIN}" ;; esac
 if ! "$OG_BIN" --tree-hash >/dev/null 2>&1; then
   if [ -n "${OG_REQUIRED:-}" ]; then
     echo "FAIL: og is not built (scripts/setup.sh --og), and OG_REQUIRED is set"

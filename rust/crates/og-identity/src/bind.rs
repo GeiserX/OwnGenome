@@ -962,9 +962,11 @@ pub fn bind(req: &Request, ev: &Evidence) -> Result<Outcome, IdentityError> {
     let role = req.role.as_str();
     // The newer file of a role replaces the anchor only when it was
     // compared with it and is the same person; it then becomes the anchor.
+    // A pairing with another sample left unchecked does not keep the old
+    // one: its label would stay held, and every run would pair on it again.
     let replaces_anchor = same_as_anchor
         && !overridden
-        && kept.is_empty()
+        && kept.iter().all(|u| u.with.is_some())
         && ev.sketch.is_some()
         && binding.anchor_input().is_some_and(|a| a.role == role);
     let keeps = ev

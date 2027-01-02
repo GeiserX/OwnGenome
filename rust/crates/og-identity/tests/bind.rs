@@ -2168,6 +2168,45 @@ fn a_reheadered_file_replaces_its_anchor_and_drops_the_old_label() {
 }
 
 #[test]
+fn a_reheadered_file_replaces_its_anchor_with_another_sample_left_unchecked() {
+    // A and B both came labelled KIT, and B's VCF shares too few called
+    // sites with A's to tell. A gives its file again, reheadered to A.
+    let g = Genome::new("reheader-thin-other");
+    anchor(&g, "B", "KIT");
+    let h = vcf_header("KIT");
+    let f = g.input("a.vcf", &format!("{h}A"));
+    let o = bind_now(
+        &req(&g, "A", Role::Vcf, &f, &h),
+        &ev(Some(g.sketch("a1.somalier")), &[("B", "thin.pairs.tsv")]),
+    )
+    .unwrap();
+    assert_eq!(o.status, Status::NotChecked);
+    let h = vcf_header("A");
+    let f = g.input("a-reheadered.vcf", &format!("{h}A again"));
+    let r = req(&g, "A", Role::Vcf, &f, &h);
+    let o = bind_now(
+        &r,
+        &ev(
+            Some(g.sketch("a2.somalier")),
+            &[("A", "same.pairs.tsv"), ("B", "thin.pairs.tsv")],
+        ),
+    )
+    .unwrap();
+    // The pairing with B is still named as not checked.
+    assert_eq!(o.status, Status::NotChecked);
+    let b = Binding::load(&g.dir, "A").unwrap();
+    assert_eq!(b.inputs.len(), 1, "{b:?}");
+    let a = b.anchor_input().unwrap();
+    assert_eq!(a.path, f.display().to_string());
+    assert_eq!(a.unchecked.len(), 1, "{b:?}");
+    assert_eq!(a.unchecked[0].with.as_deref(), Some("B"));
+    // The old label is no longer A's, so nothing pairs on it again.
+    assert!(!evidence::labels(&b).observed.contains("KIT"), "{b:?}");
+    let p = bind::plan(&r).unwrap();
+    assert!(p.compare.is_empty(), "{p:?}");
+}
+
+#[test]
 fn a_newer_file_that_is_not_shown_to_be_the_person_keeps_the_anchor() {
     // A newer VCF compared on too few called sites is not checked, so it
     // does not replace the anchor, and the old label stays held.
