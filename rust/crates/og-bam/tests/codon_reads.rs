@@ -442,3 +442,39 @@ fn codon_genotype_phase_wording_and_contradictory_reads() {
         Table::Unavailable("no Codons, Protein_position in the CSQ".to_owned())
     );
 }
+
+#[test]
+fn skip_reason_rejects_dot_and_blank_but_accepts_descriptive_reason() {
+    let s = Scratch::new("skip-validation");
+    let vcf = write_vcf(
+        &s,
+        "in.vcf",
+        concat!(
+            "chr1\t101\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|G1|ENSG1|ENST1|NM_1|YES|10|Cgt/Tgt|0.001\tGT:PS\t0|1:100\n",
+            "chr1\t103\t.\tT\tA\t50\tPASS\tCSQ=A|synonymous_variant|G1|ENSG1|ENST1|NM_1|YES|10|cgT/cgA|0.001\tGT:PS\t0|1:100\n",
+        ),
+    );
+
+    for bad in [".", " . ", "", "   ", "no\tBAM", "no\nBAM"] {
+        let (code, _out, err, text) = run_cli(&s, &vcf, &["--skip", bad]);
+        assert_eq!(code, 2, "expected --skip {bad:?} to be refused; err={err}");
+        assert!(
+            err.contains("--skip"),
+            "expected clear --skip message for {bad:?}; err={err}"
+        );
+        assert!(
+            text.is_none(),
+            "refused --skip {bad:?} must not write an output file"
+        );
+    }
+
+    let reason = "no BAM for this sample in the samplesheet";
+    let (code, _out, err, text) = run_cli(&s, &vcf, &["--skip", reason]);
+    assert_eq!(code, 0, "stderr: {err}");
+    let Table::Rows(rows) = parse_written(&text.expect("codon table written")) else {
+        panic!("expected rows");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].read_counts, ".");
+    assert_eq!(rows[0].reads_note, reason);
+}

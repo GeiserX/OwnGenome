@@ -117,6 +117,19 @@ fn read_cells(
     }
 }
 
+fn validate_skip(reason: &str) -> Result<(), &'static str> {
+    if reason.trim().is_empty() {
+        return Err("--skip reason must not be empty or blank");
+    }
+    if reason.chars().any(char::is_control) {
+        return Err("--skip must not contain control characters");
+    }
+    if reason.trim() == "." {
+        return Err("--skip reason must not be '.'");
+    }
+    Ok(())
+}
+
 /// Build all rows for `scan` using `reads` (or `skip`), tagged with `sample`.
 pub fn build_rows(
     s: &Scan,
@@ -124,6 +137,9 @@ pub fn build_rows(
     mut reads: Option<&mut Reads>,
     skip: Option<&str>,
 ) -> Result<Vec<CodonRow>, String> {
+    if let Some(why) = skip {
+        validate_skip(why).map_err(str::to_owned)?;
+    }
     let mut out = Vec::new();
     for g in &s.groups {
         let in_file = g.in_file_note(&s.snvs).to_owned();
@@ -271,16 +287,16 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         (Ok(v), Ok(o), Ok(s)) => (v, o, s),
         (Err(e), ..) | (_, Err(e), _) | (.., Err(e)) => return refuse(err, &e),
     };
-    let given = |k: &str| a.get(k).filter(|s| !s.is_empty());
-    let (bam, skip) = (given("--bam"), given("--skip"));
+    let bam = a.get("--bam").filter(|s| !s.is_empty());
+    let skip = a.get("--skip");
     if bam.is_some() == skip.is_some() {
         return refuse(err, "give --bam or --skip REASON");
     }
     if sample.trim().is_empty() || sample.chars().any(char::is_control) {
         return refuse(err, "--evidence-sample must not contain control characters");
     }
-    if skip.is_some_and(|s| s.chars().any(char::is_control)) {
-        return refuse(err, "--skip must not contain control characters");
+    if let Err(e) = skip.map_or(Ok(()), validate_skip) {
+        return refuse(err, e);
     }
     let run = || -> Result<Result<Vec<CodonRow>, String>, String> {
         let input = og_io::open(vcf).map_err(|e| format!("{vcf}: {e}"))?;

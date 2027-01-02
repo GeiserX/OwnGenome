@@ -137,7 +137,8 @@ fn builtin_import(rel: &str, line: &str, start: usize, end: usize) -> bool {
     ["'", "\""].iter().any(|quote| {
         before
             .strip_suffix(quote)
-            .is_some_and(|s| s.trim_end().ends_with("require("))
+            .and_then(|s| s.trim_end().strip_suffix("require("))
+            .is_some_and(|s| !s.ends_with(|c: char| c.is_alphanumeric() || "_$.".contains(c)))
             && after
                 .strip_prefix(quote)
                 .is_some_and(|s| s.trim_start().starts_with(')'))
@@ -410,7 +411,9 @@ mod tests {
         let source = r#"const test = require('node:test');
 const path = require("node:path");
 docker.run("node:22");
-docker.run("node:test");"#;
+docker.run("node:test");
+prerequire("node:test");
+container.require("node:test");"#;
         assert!(scan_file(
             "tests/plot.cjs",
             source,
@@ -419,9 +422,11 @@ docker.run("node:test");"#;
             &mut out,
         ));
         let report = String::from_utf8(out).unwrap();
-        assert_eq!(report.lines().count(), 2, "{report}");
+        assert_eq!(report.lines().count(), 4, "{report}");
         assert!(report.contains(":3 names the image node:22"));
         assert!(report.contains(":4 names the image node:test"));
+        assert!(report.contains(":5 names the image node:test"));
+        assert!(report.contains(":6 names the image node:test"));
     }
 
     #[test]

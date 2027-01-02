@@ -106,6 +106,13 @@ case "$args" in
         '{"genes":{"DPYD":{"geneSymbol":"DPYD","callSource":"MATCHER","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}},"drugs":{}}'
     fi
     put "$(opt -o)$(opt -bf).report.html" '<html><body>\n<h1>DPYD</h1>\n</body></html>\n' ;;
+  "bcftools view "*" -o "*"/.input-check."*)
+    # A step's checked copy keeps the supplied file's header, as bcftools
+    # writes it: the array warning reads that copy, not the supplied VCF.
+    "${CASE_WORK}/hook-outputs" "$@"
+    src=$(host_path "${@: -1}") out=$(host_path "$(opt -o)")
+    if [ -s "$src" ]; then cp "$src" "$out"; fi
+    exit 0 ;;
   *"/pgp-bin/og pgx html-warning "*)
     # The real marker, on the host's copies of the VCF and the HTML report.
     exec "${OG:-${REPO_ROOT}/bin/og}" pgx html-warning --vcf "$(host_path "$(opt --vcf)")" \
@@ -226,8 +233,9 @@ for src in OwnGenome-chip-to-vcf DeepVariant; do
   printf "##fileformat=VCFv4.2\n##source=%s\n${VCF_HEAD}" "$src" > "$V"
   : > "$FAKE_DOCKER_LOG"
   run_expect 0 "pharmcat-html-${src}" "${SCRIPTS}/07-pharmacogenomics.sh" sample1
-  grep -q -- '/pgp-bin/og pgx html-warning --vcf /data/sample1\.vcf\.gz --html /data/sample1\.report\.html' \
-    "$FAKE_DOCKER_LOG" || fail "step 07 did not run og pgx html-warning on the sample's VCF and HTML report"
+  # The container gets step 07's checked copy, never the supplied VCF.
+  grep -qE -- '/pgp-bin/og pgx html-warning --vcf /genome/sample1/vcf/\.input-check\.[^ ]*/sample1\.vcf\.gz --html /data/sample1\.report\.html' \
+    "$FAKE_DOCKER_LOG" || fail "step 07 did not run og pgx html-warning on its checked copy of the VCF and the HTML report"
   case "$src" in
     OwnGenome-chip-to-vcf)
       grep -q '<body><div id="og-call-source-warning" role="alert"[^>]*>WARNING: The input VCF holds genotyping array (chip) calls\.' "$HTML" \

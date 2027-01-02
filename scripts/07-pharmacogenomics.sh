@@ -194,15 +194,14 @@ run_in \
     -reporterHtml
 
 # PharmCAT's own HTML report shows the same diplotypes and drug
-# recommendations as step 27. When the file PharmCAT read (the companion gVCF
-# when there is one, whose header can differ from the VCF's) holds genotyping
-# array calls (chip-to-vcf.sh), or its header cannot be read, og pgx
-# html-warning puts step 27's warning at the top of the report.
-SOURCE_VCF=$VCF
-if [ -n "$CHECKED_GVCF" ]; then SOURCE_VCF=$GVCF; fi
+# recommendations as step 27. When the file PharmCAT's calls come from (the
+# checked copy of the companion gVCF when there is one, whose header can differ
+# from the VCF's) holds genotyping array calls (chip-to-vcf.sh), or its header
+# cannot be read, og pgx html-warning puts step 27's warning at the top of the
+# report.
 run_in --cpus 1 --memory 1g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
   "${PHARMCAT_IMAGE}" \
-  /pgp-bin/og pgx html-warning --vcf "/data/${SOURCE_VCF##*/}" --html "/data/${SAMPLE}.report.html"
+  /pgp-bin/og pgx html-warning --vcf "$PGX_SOURCE" --html "/data/${SAMPLE}.report.html"
 
 rm -f "${OUTPUT_DIR}/${SAMPLE}.pharmcat_input.vcf" "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz" \
   "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz.tbi" "$MERGED"
