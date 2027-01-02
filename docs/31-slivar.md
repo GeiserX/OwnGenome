@@ -98,7 +98,7 @@ VEP annotates each record alone, against the reference codon. When two SNVs of o
 | `stop_loss_removed` | The natural stop is kept, though one SNV alone removes it |
 | `other_amino_acid` | An amino acid neither SNV gives alone |
 | `amino_acid_restored` | The reference amino acid, though one SNV alone changes it |
-| `as_alone` | What one of the SNVs gives alone, or, in trans, no shared codon at all |
+| `as_alone` | What one of the SNVs gives alone (`CALLER_PHASE` gives the phase separately) |
 
 For example, `CGT` (Arg) with `C>T` in its first base reads as Cys and with `T>A` in its third base as Arg still; with both it is `TGA`, a stop. A stop ends the protein there and cuts it short, so a new one often breaks that copy of the gene. In gnomAD 2.1 about 60% of the SNV pairs within one codon gave a protein change that neither SNV gives alone, and a person had on average 55 altered codons, 4.4 stops that were none and 0.06 new stops (Wang et al., Nat Commun 2020, PMID 32461613).
 

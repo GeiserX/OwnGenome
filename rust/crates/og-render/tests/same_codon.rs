@@ -3,6 +3,7 @@
 //! counts, absence of `[ACMG list]`, missing-table line when step 31 ran, and
 //! nothing shown when step 31 did not run.
 
+use og_render::escape::e;
 use og_render::model::Summary;
 use og_render::notes::SAME_CODON_NOTE;
 use og_render::sections::comphet::{SAME_CODON_INTRO, SAME_CODON_MISSING};
@@ -66,6 +67,13 @@ fn report_and_live_codon_wording_counts_and_no_clinical_inflation() {
     assert!(!t.contains("p.Arg141Ter"));
     assert!(!t.contains("every copy"));
 
+    let escaped_note = e(SAME_CODON_NOTE);
+    assert_ne!(
+        escaped_note.as_ref(),
+        SAME_CODON_NOTE,
+        "SAME_CODON_NOTE must require HTML escaping so escaped checks stay meaningful"
+    );
+
     let h = html::report(&s).unwrap();
     for expected in [
         SAME_CODON_INTRO,
@@ -81,6 +89,7 @@ fn report_and_live_codon_wording_counts_and_no_clinical_inflation() {
         "0/0/0/0 (0 qualifying fragments)",
         "3 more in the codon table.",
         "chr13:32316450-32316452",
+        escaped_note.as_ref(),
     ] {
         assert!(h.contains(expected), "missing {expected:?} in HTML");
     }
@@ -95,7 +104,7 @@ fn report_and_live_codon_wording_counts_and_no_clinical_inflation() {
     assert!(t_miss.contains(SAME_CODON_MISSING));
     assert!(h_miss.contains(SAME_CODON_MISSING));
     assert!(!t_miss.contains(SAME_CODON_NOTE));
-    assert!(!h_miss.contains(SAME_CODON_NOTE));
+    assert!(!h_miss.contains(escaped_note.as_ref()));
 
     // Step 31 did not run: show nothing about same-codon table.
     let s_not_run = summary_with_state("missing", "");
@@ -103,6 +112,8 @@ fn report_and_live_codon_wording_counts_and_no_clinical_inflation() {
     let h_nr = html::report(&s_not_run).unwrap();
     assert!(!t_nr.contains(SAME_CODON_MISSING));
     assert!(!h_nr.contains(SAME_CODON_MISSING));
+    assert!(!t_nr.contains(SAME_CODON_NOTE));
+    assert!(!h_nr.contains(escaped_note.as_ref()));
 
     // Unavailable table: prints reason and omits SAME_CODON_NOTE.
     let s_unavail = summary_with_state(
@@ -114,5 +125,5 @@ fn report_and_live_codon_wording_counts_and_no_clinical_inflation() {
     assert!(t_un.contains("Codons with two or more changes: not available (no Codons in the CSQ)"));
     assert!(h_un.contains("not available (no Codons in the CSQ)"));
     assert!(!t_un.contains(SAME_CODON_NOTE));
-    assert!(!h_un.contains(SAME_CODON_NOTE));
+    assert!(!h_un.contains(escaped_note.as_ref()));
 }

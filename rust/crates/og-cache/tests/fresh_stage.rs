@@ -3,14 +3,23 @@ use og_cache::{Action, Hit, Refused, Sealed, receipt_path};
 use std::fs;
 use std::path::PathBuf;
 
-fn fixture(name: &str) -> (PathBuf, Action) {
+/// A test's own folder, removed when the test ends.
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture(name: &str) -> (Dir, PathBuf, Action) {
     let root = std::env::temp_dir().join(format!("fresh-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir(&root).unwrap();
     let out = root.join("SENTINEL");
     fs::write(&out, b"published").unwrap();
     let a = Action::new("01", "1").output("result", &out);
-    (out, a)
+    (Dir(root), out, a)
 }
 
 fn untouched(out: &std::path::Path) {
@@ -20,7 +29,7 @@ fn untouched(out: &std::path::Path) {
 
 #[test]
 fn in_place_publication_cannot_be_sealed_as_fresh() {
-    let (out, a) = fixture("in-place");
+    let (_dir, out, a) = fixture("in-place");
     let t = a.token().unwrap();
     assert_eq!(
         a.seal(&t, false),
@@ -33,7 +42,7 @@ fn in_place_publication_cannot_be_sealed_as_fresh() {
 
 #[test]
 fn an_existing_directory_is_neither_published_nor_removed() {
-    let (out, a) = fixture("existing");
+    let (_dir, out, a) = fixture("existing");
     let from = Action::staged(&out, "existing");
     fs::create_dir(from.parent().unwrap()).unwrap();
     fs::write(&from, b"earlier run").unwrap();
@@ -50,7 +59,7 @@ fn an_existing_directory_is_neither_published_nor_removed() {
 
 #[test]
 fn a_second_token_cannot_reuse_a_crashed_runs_staging() {
-    let (out, a) = fixture("interrupted");
+    let (_dir, out, a) = fixture("interrupted");
     let staged = a.stage(Some("work"));
     let _lost = staged.token().unwrap();
     let from = Action::staged(&out, "work");
@@ -63,7 +72,7 @@ fn a_second_token_cannot_reuse_a_crashed_runs_staging() {
 
 #[test]
 fn a_fresh_stage_can_publish_and_hit() {
-    let (out, a) = fixture("valid");
+    let (_dir, out, a) = fixture("valid");
     let staged = a.stage(Some("work"));
     let t = staged.token().unwrap();
     let from = Action::staged(&out, "work");
@@ -80,7 +89,7 @@ fn a_fresh_stage_can_publish_and_hit() {
 
 #[test]
 fn adoption_stays_in_place_and_legacy() {
-    let (out, a) = fixture("legacy");
+    let (_dir, out, a) = fixture("legacy");
     assert_eq!(a.seal(&a.token().unwrap(), true), Ok(Sealed::Sealed));
     assert_eq!(fs::read(out).unwrap(), b"published");
     assert!(a.hit_detail().unwrap().2);
@@ -88,7 +97,7 @@ fn adoption_stays_in_place_and_legacy() {
 
 #[test]
 fn substituted_staging_and_aliases_leave_published_files_alone() {
-    let (out, a) = fixture("substitution");
+    let (_dir, out, a) = fixture("substitution");
     let root = out.parent().unwrap();
     for name in ["", ".", "..", "./work", "/work", "SENTINEL"] {
         assert!(a.clone().stage(Some(name)).token().is_err());
@@ -109,7 +118,7 @@ fn substituted_staging_and_aliases_leave_published_files_alone() {
 
 #[test]
 fn a_stage_cannot_link_back_to_the_published_output() {
-    let (out, a) = fixture("linked-output");
+    let (_dir, out, a) = fixture("linked-output");
     let run = a.stage(Some("work"));
     let token = run.token().unwrap();
     std::os::unix::fs::symlink(&out, Action::staged(&out, "work")).unwrap();
@@ -119,7 +128,7 @@ fn a_stage_cannot_link_back_to_the_published_output() {
 
 #[test]
 fn a_partial_stage_failure_rolls_back_only_new_directories() {
-    let (out, a) = fixture("rollback");
+    let (_dir, out, a) = fixture("rollback");
     let root = out.parent().unwrap();
     let other = root.join("z/out");
     let existing = Action::staged(&other, "work");
@@ -134,7 +143,7 @@ fn a_partial_stage_failure_rolls_back_only_new_directories() {
 
 #[test]
 fn a_hit_token_on_a_miss_prepares_staging_for_the_tool() {
-    let (out, a) = fixture("hit-token");
+    let (_dir, out, a) = fixture("hit-token");
     let run = a.stage(Some("work"));
     let (hit, token) = run.hit_token().unwrap();
     assert!(matches!(hit, Hit::Miss(_)));
@@ -146,7 +155,7 @@ fn a_hit_token_on_a_miss_prepares_staging_for_the_tool() {
 
 #[test]
 fn a_copied_marker_cannot_authorize_a_recreated_directory() {
-    let (out, a) = fixture("copied-marker");
+    let (_dir, out, a) = fixture("copied-marker");
     let root = out.parent().unwrap();
     let run = a.stage(Some("work"));
     let token = run.token().unwrap();
@@ -167,7 +176,7 @@ fn a_copied_marker_cannot_authorize_a_recreated_directory() {
 
 #[test]
 fn a_valid_stage_from_another_run_cannot_replace_the_original() {
-    let (out, a) = fixture("other-stage");
+    let (_dir, out, a) = fixture("other-stage");
     let root = out.parent().unwrap();
     let first = a.clone().stage(Some("first"));
     let token = first.token().unwrap();
@@ -186,7 +195,7 @@ fn a_valid_stage_from_another_run_cannot_replace_the_original() {
 
 #[test]
 fn a_publication_cannot_be_inside_another_outputs_stage() {
-    let (out, a) = fixture("nested-publication");
+    let (_dir, out, a) = fixture("nested-publication");
     let nested = out.parent().unwrap().join("work/other");
     let run = a.output("other", &nested).stage(Some("work"));
     assert!(run.token().is_err());

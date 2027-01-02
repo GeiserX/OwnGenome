@@ -17,7 +17,7 @@ async function flush() {
   for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
 }
 
-function createHarness({ fetchImpl, snapshot = 'a'.repeat(64) }) {
+function createHarness({ fetchImpl, snapshot = 'a'.repeat(64), reducedMotion = true }) {
   const listenersByNode = new WeakMap();
   const docListeners = new Map();
   const doc = {
@@ -204,7 +204,7 @@ function createHarness({ fetchImpl, snapshot = 'a'.repeat(64) }) {
       return dl;
     }
   };
-  const matchMedia = () => ({ matches: true });
+  const matchMedia = () => ({ matches: reducedMotion });
   const window = {
     PGPUI,
     PGPExplorerData: explorerData,
@@ -330,6 +330,21 @@ test('flight canvas keydown ignores shortcuts when Ctrl, Alt, or Meta is held', 
   }
   const shiftPlus = canvas.dispatchEvent({ type: 'keydown', key: '+', shiftKey: true });
   assert.equal(shiftPlus.defaultPrevented, true, 'Shift++ should still zoom');
+  close();
+});
+
+test('closing Explore 3D during a flight clears the busy state', async () => {
+  const { dialog, close } = createHarness({ fetchImpl: async () => ({ ok: false }), reducedMotion: false });
+  dialog.querySelector('.gx-flight').click();
+  await flush();
+  const space = dialog.querySelector('.gx-space');
+  const busy = () => space.findAll(n => n.getAttribute?.('aria-busy') === 'true').length;
+  const stop = space.findAll(n => n.tagName === 'BUTTON' && !n.disabled && n.getAttribute('aria-pressed') === 'false')[0];
+  assert.ok(stop);
+  stop.click();
+  assert.equal(busy(), 1, 'the flight should mark its status busy');
+  space.findAll(n => n.tagName === 'BUTTON' && n.textContent === 'Findings')[0].click();
+  assert.equal(busy(), 0, 'closing should clear the busy state');
   close();
 });
 

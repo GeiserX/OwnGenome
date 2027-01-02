@@ -422,8 +422,8 @@ rm -f "${CLINVAR_UNRANKED:?}"
 echo ""
 echo "  Merging filter tiers into prioritized VCF..."
 # Stage all step-31 outputs as .part files first. On any failure before the
-# final swap, remove only .part files so prior outputs and any recovery copy
-# (<sample>_same_codon.tsv.prev) stay intact.
+# final swap, remove only .part files so prior outputs and any recovery
+# directory (<sample>_slivar.prev*) stay intact.
 PRIORITIZED_VCF="${OUTDIR}/${SAMPLE}_prioritized.vcf.gz"
 PRIORITIZED_PART="${OUTDIR}/${SAMPLE}_prioritized.part.vcf.gz"
 COMPHET_VCF="${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz"
@@ -431,9 +431,12 @@ COMPHET_VCF_PART="${OUTDIR}/${SAMPLE}_compound_hets.part.vcf.gz"
 COMPHET_TSV="${OUTDIR}/${SAMPLE}_compound_hets.tsv"
 COMPHET_PAIRS_TSV="${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv"
 CODON_TSV="${OUTDIR}/${SAMPLE}_same_codon.tsv"
-CODON_PREV="${OUTDIR}/${SAMPLE}_same_codon.tsv.prev"
-CODON_REPLACED="${OUTDIR}/${SAMPLE}_same_codon.tsv.replaced"
 SUMMARY_TSV="${OUTDIR}/${SAMPLE}_slivar_summary.tsv"
+PREV_DIR="${OUTDIR}/${SAMPLE}_slivar.prev"
+STEP31_OUTPUTS=(
+  "$SUMMARY_TSV" "$PRIORITIZED_VCF" "${PRIORITIZED_VCF}.tbi"
+  "$COMPHET_VCF" "$COMPHET_PAIRS_TSV" "$COMPHET_TSV" "$CODON_TSV"
+)
 COMPHET_PED="${OUTDIR}/${SAMPLE}.ped"
 
 _cleanup_stage_parts() {
@@ -666,27 +669,70 @@ else
   mv "${SUMMARY_TSV}.raw" "${SUMMARY_TSV}.part"
 fi
 
-# Publish staged outputs: set aside the previous codon table out of reader
-# view before renaming other outputs (into .prev if no recovery copy exists,
-# else into .replaced so an existing .prev recovery copy is never clobbered),
-# rename main's outputs in main's order, rename the new codon table last, and
-# only then remove the recovery copies.
-if [ -f "$CODON_TSV" ]; then
-  if [ ! -e "$CODON_PREV" ]; then
-    mv "$CODON_TSV" "$CODON_PREV"
-  else
-    mv "$CODON_TSV" "$CODON_REPLACED"
-  fi
-fi
-mv "$PRIORITIZED_PART" "$PRIORITIZED_VCF"
+# Move every prior step-31 output out of reader view into a new recovery
+# directory (<sample>_slivar.prev, or .prev.<n> when earlier copies exist) so
+# no recovery copy is ever overwritten and old files never sit beside new ones.
+_set_aside_outputs() {
+  local any=0 f slot n rc
+  for f in "${STEP31_OUTPUTS[@]}"; do
+    if [ -d "$f" ]; then
+      echo "ERROR: cannot publish step 31 output; path is a directory: ${f}" >&2
+      return 1
+    fi
+    if [ -f "$f" ] || [ -L "$f" ]; then any=1; fi
+  done
+  [ "$any" -eq 1 ] || return 0
+  slot="$PREV_DIR"
+  n=1
+  while ! mkdir "$slot" 2>/dev/null; do
+    if [ ! -e "$slot" ] && [ ! -L "$slot" ]; then
+      echo "ERROR: cannot create recovery directory ${slot}" >&2
+      return 1
+    fi
+    slot="${PREV_DIR}.${n}"
+    n=$((n + 1))
+  done
+  for f in "${STEP31_OUTPUTS[@]}"; do
+    if [ -f "$f" ] || [ -L "$f" ]; then
+      mv "$f" "${slot}/" || {
+        rc=$?
+        echo "ERROR: failed while moving prior outputs into ${slot}; prior files not yet moved are still in ${OUTDIR}." >&2
+        return "$rc"
+      }
+    fi
+  done
+}
+
+_cleanup_prev_dirs() {
+  local d f base suffix
+  for d in "$PREV_DIR" "${PREV_DIR}".*; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    if [ "$d" != "$PREV_DIR" ]; then
+      suffix="${d#"${PREV_DIR}."}"
+      case "$suffix" in ""|*[!0-9]*) continue ;; esac
+    fi
+    for f in "${STEP31_OUTPUTS[@]}"; do
+      base="${f##*/}"
+      if [ -f "${d}/${base}" ] || [ -L "${d}/${base}" ]; then rm -f "${d}/${base}"; fi
+    done
+    rmdir "$d" 2>/dev/null || true
+  done
+}
+
+# Publish staged outputs: withdraw all prior outputs first, then publish
+# companion files before the summary so report readers never see a partial new
+# set as complete, publish the prioritized VCF last, and remove recovery copies
+# only after every rename succeeds.
+_set_aside_outputs
 mv "${PRIORITIZED_PART}.tbi" "${PRIORITIZED_VCF}.tbi"
 mv "$COMPHET_VCF_PART" "$COMPHET_VCF"
-mv "${COMPHET_PAIRS_TSV}.part" "$COMPHET_PAIRS_TSV"
 mv "${COMPHET_TSV}.part" "$COMPHET_TSV"
 rm -f "${COMPHET_TSV}.unphased"
-mv "${SUMMARY_TSV}.part" "$SUMMARY_TSV"
 mv "${CODON_TSV}.part" "$CODON_TSV"
-rm -f "$CODON_PREV" "$CODON_REPLACED"
+mv "${COMPHET_PAIRS_TSV}.part" "$COMPHET_PAIRS_TSV"
+mv "${SUMMARY_TSV}.part" "$SUMMARY_TSV"
+mv "$PRIORITIZED_PART" "$PRIORITIZED_VCF"
+_cleanup_prev_dirs
 
 PHASE_TRANS=$(awk -F'\t' 'NR > 1 && $10 == "trans"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
 PHASE_CIS=$(awk -F'\t' 'NR > 1 && $10 == "cis"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')

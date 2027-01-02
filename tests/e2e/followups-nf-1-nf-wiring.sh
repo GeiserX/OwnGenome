@@ -129,6 +129,7 @@ staged_in() {  # staged_in WORK PROCESS PATTERN: tasks of PROCESS in WORK that s
 for n in stub stub-nowire; do
   rm -rf "${CASE_TMP:?}/${n}"; mkdir -p "${CASE_TMP}/${n}"
   git -C "$REPO" ls-files -z | (cd "$REPO" && tar --null -T - -cf -) | tar -xf - -C "${CASE_TMP}/${n}"
+  cp -R "${REPO}/bin/.og" "${CASE_TMP}/${n}/bin/"  # untracked; CPSR's stub calls og
 done
 W1='BAM_ANALYSIS.out.cn_dosage.map'; W2='BAM_ANALYSIS.out.cyp21a2.map'
 W3='SV[.]out[.]cnvpytor_vcf, BAM_ANALYSIS[.]out[.]cyp21a2(,|$)'; W4='.join(ch_gvcf.map { meta, gvcf, idx'
