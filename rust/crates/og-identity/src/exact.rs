@@ -285,7 +285,13 @@ pub fn exact_sketch(
     let content = record::hex(&hash.take().finalize());
     let marked = marked_prefix(prefix, &content, &query);
     if let Some(rest) = s.name.strip_prefix(prefix) {
-        s.name = format!("{marked}{rest}");
+        // The stored name's length is one byte, and the mark is longer than
+        // the plan's prefix: a long label is cut at its end, never the mark.
+        let mut end = rest.len().min(usize::from(u8::MAX) - marked.len());
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.name = format!("{marked}{}", &rest[..end]);
     } else if !s.name.starts_with(&marked) {
         return Err(bad("the sketch was made under another plan or mask"));
     }
@@ -384,7 +390,31 @@ mod tests {
                 format!("{marked}{label}")
             );
         }
+        // A label that fills the raw name: the longer mark stays whole, and
+        // the label is cut between two characters.
+        let prefix = format!("og-{}-", "0".repeat(32));
+        let marked = marked_prefix(
+            &prefix,
+            &record::file_sha256(&d.join("in.vcf")).unwrap(),
+            &record::query_digest(&d.join("sites.vcf")).unwrap(),
+        );
+        for (label, kept) in [
+            ("x".repeat(213), "x".repeat(213)),
+            ("x".repeat(219), "x".repeat(213)),
+            ("é".repeat(109), "é".repeat(106)),
+        ] {
+            let raw = format!("{prefix}{label}");
+            fs::write(&k, sketch_bytes(&raw, [3, 1, 0], &counts)).unwrap();
+            for _ in 0..2 {
+                exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, &prefix).unwrap();
+                assert_eq!(
+                    read(&fs::read(&k).unwrap()).unwrap().name,
+                    format!("{marked}{kept}")
+                );
+            }
+        }
         // Another plan's sketch, or another layout, is refused.
+        fs::write(&k, sketch_bytes("og-p-S", [3, 1, 0], &counts)).unwrap();
         assert!(exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-q-").is_err());
         fs::write(&k, sketch_bytes("og-p-S", [4, 0, 0], &counts)).unwrap();
         assert!(exact_sketch(&d.join("in.vcf"), &d.join("sites.vcf"), &k, "og-p-").is_err());

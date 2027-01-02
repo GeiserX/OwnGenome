@@ -62,6 +62,8 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OG_BIN=${OG:-${REPO}/bin/og}
+# Some calls run in another folder, so a relative path is made absolute.
+case "$OG_BIN" in /*) ;; */*) OG_BIN="${PWD}/${OG_BIN}" ;; esac
 if ! "$OG_BIN" --tree-hash >/dev/null 2>&1; then
   if [ -n "${OG_REQUIRED:-}" ]; then
     echo "FAIL: og is not built (scripts/setup.sh --og), and OG_REQUIRED is set"
@@ -78,7 +80,9 @@ fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 pass() { echo "ok:   $*"; }
 
 mkdir -p "${WORK}/bin"
-ln -s "$OG_BIN" "${WORK}/bin/og"
+# Not a link: bin/og finds its binary beside the path it is called by.
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$OG_BIN" > "${WORK}/bin/og"
+chmod +x "${WORK}/bin/og"
 cat > "${WORK}/bin/somalier" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail

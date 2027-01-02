@@ -54,6 +54,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 . "${REPO}/versions.env"
 OG=${OG:-${REPO}/bin/og}
 case "$OG" in /*) ;; */*) OG="${PWD}/${OG}" ;; esac
+case "${SOMALIER:-}" in /*) ;; */*) SOMALIER="${PWD}/${SOMALIER}" ;; esac
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 

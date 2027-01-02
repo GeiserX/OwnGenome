@@ -179,7 +179,7 @@ fn detect_in(
 ) -> Result<(Format, String), IdentityError> {
     if m == Magic::Cram {
         let mut f = io::BufReader::new(raw);
-        return Ok((Format::Cram, cram(&mut f).map_err(fail)?));
+        return Ok((Format::Cram, cram(&mut f, MAX_HEADER).map_err(fail)?));
     }
     let mut r = og_io::reader(raw).map_err(fail)?;
     if m == Magic::Bam {
@@ -187,7 +187,7 @@ fn detect_in(
     }
     let head = r.fill_buf().map_err(fail)?;
     if head.starts_with(b"#") {
-        let text = vcf(&mut r).map_err(fail)?;
+        let text = vcf(&mut r, MAX_HEADER).map_err(fail)?;
         let f = if reference_blocks(&mut r).map_err(fail)? {
             Format::Gvcf
         } else {
@@ -330,8 +330,9 @@ fn ltf8(r: &mut dyn Read) -> io::Result<()> {
 
 /// The SAM header text of a CRAM 2 or 3 file: the first block of its first
 /// container, of content type FILE_HEADER, raw or gzip, holding a 32-bit
-/// length and the text (CRAM specification 3.1, sections 6 to 8).
-fn cram(r: &mut dyn Read) -> io::Result<String> {
+/// length and the text (CRAM specification 3.1, sections 6 to 8). The sizes
+/// the block declares and the bytes it unpacks to are each at most `max`.
+fn cram(r: &mut dyn Read, max: usize) -> io::Result<String> {
     let mut def = [0u8; 26];
     r.read_exact(&mut def)?;
     let major = def[4];
@@ -365,7 +366,7 @@ fn cram(r: &mut dyn Read) -> io::Result<String> {
     itf8(r)?;
     let size = itf8(r)? as usize;
     let raw = itf8(r)? as usize;
-    if size > MAX_HEADER || raw > MAX_HEADER {
+    if size > max || raw > max {
         return Err(bad("the header is too long"));
     }
     let mut data = vec![0u8; size];
@@ -374,7 +375,12 @@ fn cram(r: &mut dyn Read) -> io::Result<String> {
         0 => data,
         1 => {
             let mut out = Vec::with_capacity(raw);
-            og_io::reader(io::Cursor::new(data))?.read_to_end(&mut out)?;
+            og_io::reader(io::Cursor::new(data))?
+                .take(max as u64 + 1)
+                .read_to_end(&mut out)?;
+            if out.len() > max {
+                return Err(bad("the header is too long"));
+            }
             out
         }
         _ => {
@@ -395,20 +401,22 @@ fn cram(r: &mut dyn Read) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&text[..end]).into_owned())
 }
 
-/// Every line up to and including `#CHROM`.
-fn vcf(r: &mut dyn BufRead) -> io::Result<String> {
+/// Every line up to and including `#CHROM`, at most `max` bytes: no line is
+/// read past that.
+fn vcf(r: &mut dyn BufRead, max: usize) -> io::Result<String> {
     let mut out = Vec::new();
     let mut line = Vec::new();
     loop {
         line.clear();
-        if r.read_until(b'\n', &mut line)? == 0 {
+        let left = (max - out.len()) as u64 + 1;
+        if (&mut *r).take(left).read_until(b'\n', &mut line)? == 0 {
             return Err(bad("no #CHROM header line"));
         }
         if !line.starts_with(b"#") {
             return Err(bad("a record before the #CHROM header line"));
         }
         out.extend_from_slice(&line);
-        if out.len() > MAX_HEADER {
+        if out.len() > max {
             return Err(bad("the header is too long"));
         }
         if line.starts_with(b"#CHROM") {
@@ -536,11 +544,41 @@ mod tests {
         let _ = std::fs::remove_file(p);
     }
 
+    /// No read goes past the limit, whatever the file holds or declares.
+    #[test]
+    fn a_header_past_the_limit_is_refused_before_it_is_read_whole() {
+        let refused = |r: io::Result<String>| {
+            let e = r.unwrap_err();
+            let why = e.get_ref().unwrap().to_string();
+            assert!(why.contains("the header is too long"), "{why}");
+        };
+        // A header line with no end: only a bounded read ever returns.
+        refused(vcf(&mut io::BufReader::new(io::repeat(b'#')), 1000));
+        // The limit itself passes, one byte less does not.
+        let text = "##fileformat=VCFv4.2\n#CHROM\tPOS\n";
+        assert_eq!(vcf(&mut text.as_bytes(), text.len()).unwrap(), text);
+        refused(vcf(&mut text.as_bytes(), text.len() - 1));
+        // A gzip block that unpacks to more than it declares.
+        let sam = "@HD\tVN:1.6\n".repeat(500);
+        let mut text = (sam.len() as u32).to_le_bytes().to_vec();
+        text.extend_from_slice(sam.as_bytes());
+        let c = cram_block(1, &gz(&text), 16);
+        refused(cram(&mut &c[..], 1000));
+        assert_eq!(cram(&mut &c[..], text.len()).unwrap(), sam);
+        refused(cram(&mut &c[..], text.len() - 1));
+    }
+
     /// A CRAM 3.0 file definition and a header container whose one block
     /// holds `sam` raw (the CRCs are not read).
     fn cram_bytes(sam: &str) -> Vec<u8> {
         let mut block = (sam.len() as u32).to_le_bytes().to_vec();
         block.extend_from_slice(sam.as_bytes());
+        cram_block(0, &block, block.len())
+    }
+
+    /// The same around `block`, packed with `method`, which declares that
+    /// it unpacks to `raw` bytes.
+    fn cram_block(method: u8, block: &[u8], raw: usize) -> Vec<u8> {
         let itf8 = |n: usize| -> Vec<u8> {
             assert!(n < 0x4000);
             if n < 0x80 {
@@ -554,10 +592,10 @@ mod tests {
         b.extend_from_slice(&0u32.to_le_bytes());
         b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 1, 0]);
         b.extend_from_slice(&[0u8; 4]);
-        b.extend_from_slice(&[0, 0, 0]);
+        b.extend_from_slice(&[method, 0, 0]);
         b.extend(itf8(block.len()));
-        b.extend(itf8(block.len()));
-        b.extend_from_slice(&block);
+        b.extend(itf8(raw));
+        b.extend_from_slice(block);
         b.extend_from_slice(&[0u8; 4]);
         b
     }
