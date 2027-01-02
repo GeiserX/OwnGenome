@@ -38,7 +38,7 @@ fn stars(h: &Value, empty: &str) -> Read<String> {
     })
 }
 
-fn call(h: &D<'_>) -> Read<String> {
+fn call(h: &D<'_>, include_neighbour: bool) -> Read<String> {
     let mut parts = Vec::new();
     let call = clinvar::call_text(h)?;
     if !call.is_empty() {
@@ -51,7 +51,15 @@ fn call(h: &D<'_>) -> Read<String> {
     if !origin.is_empty() {
         parts.push(origin);
     }
-    let combined = clinvar::combined_cell(h)?;
+    let combined = if include_neighbour {
+        clinvar::combined_cell(h)?
+    } else {
+        match h.get("combined_allele")? {
+            None => String::new(),
+            Some(n) if n.is(".") || n.is("") => String::new(),
+            Some(n) => n.text()?,
+        }
+    };
     if !combined.is_empty() {
         parts.push(combined);
     }
@@ -132,7 +140,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
             cell(val(h, "significance")),
             stars(h, "0")?,
             frequency(&hit)?,
-            call(&hit)?,
+            call(&hit, true)?,
         ]);
         viewer.push(locus(h));
         let note = clinvar::allele_note(&hit)?;
@@ -248,6 +256,17 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             if let Value::Str(note) = val(h, "gene_note") {
                 detail.push_str(&format!(" ClinVar also names another gene: {note}."));
             }
+            // Step 06's PGP_NEIGHBOUR: a called variant that may share the
+            // hit's copy, so the single record may not describe the allele.
+            let neighbour = val(h, "neighbour");
+            let detail = if str_val(neighbour).is_empty() {
+                detail
+            } else {
+                format!(
+                    "{detail} {}",
+                    og_summary::collect::clinvar::neighbour_plain_sentence(str_val(neighbour))
+                )
+            };
             let mut finding = Finding::new(
                 Level::Review,
                 "clinvar",
@@ -270,7 +289,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             .evidence("Genotype", genotype)
             .evidence("ClinVar condition", val(h, "clinvar_condition"))
             .evidence("Frequency", &s(&frequency(&d)?))
-            .evidence("Call", &s(&call(&d)?))
+            .evidence("Call", &s(&call(&d, false)?))
             .evidence(
                 "Read check",
                 &s(if has_read_check(h) {
@@ -279,6 +298,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     cdna::NOT_CHECKED
                 }),
             )
+            .evidence("Nearby call", neighbour)
             .viewer(locus(h))
             .caveats(clinvar_caveats(h));
             finding.af = val(h, "af").clone();

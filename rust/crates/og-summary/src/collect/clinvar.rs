@@ -22,6 +22,10 @@ use og_clinvar::{
     ReviewStatus, SHARED_COPY, combined_note, phase_unresolved, record_doubt, unverified_call,
     zygosity,
 };
+pub use og_clinvar::{
+    linked_note_where, neighbour_fact_note, neighbour_note_beyond, neighbour_note_for_gene,
+    neighbour_note_scoped, neighbour_note_where, neighbour_plain_sentence, part_doubt_where,
+};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -264,6 +268,13 @@ pub struct Hit {
     pub combined_allele: String,
     /// REF,ALT depths for a single allele, never pooled across alternatives.
     pub ad: Option<String>,
+    /// Step 06's `PGP_NEIGHBOUR` in words ([`neighbour_note_for_gene`]): a called
+    /// variant a few bases away that may share the hit's allele, so the
+    /// single record's classification may not describe it. `None` when the
+    /// hit has no such neighbour.
+    pub neighbour: Option<String>,
+    /// Raw `PGP_NEIGHBOUR` INFO value for per-gene filtering in carrier, ACMG and couple readers.
+    pub neighbour_raw: Option<String>,
     pub dp: Option<i128>,
     pub gq: Option<i128>,
     pub low_confidence: bool,
@@ -505,6 +516,9 @@ impl Hit {
             } else {
                 fmt.get("AD").map(|v| (*v).to_owned())
             },
+            neighbour: neighbour_note_for_gene(get("PGP_NEIGHBOUR").as_bytes(), None),
+            neighbour_raw: (!get("PGP_NEIGHBOUR").is_empty())
+                .then(|| get("PGP_NEIGHBOUR").to_owned()),
             dp,
             gq,
             low_confidence: call_evidence.is_some()
@@ -527,6 +541,16 @@ impl Hit {
             allele_note: (symbols.contains(&"CFTR") && r[2].split(';').any(|id| id == CFTR_5T_ID))
                 .then_some(CFTR_5T_NOTE),
         })
+    }
+
+    /// Neighbour note scoped to a single gene `gene` (for per-gene rows in
+    /// carrier, ACMG and couple outputs), returning `None` when the neighbour
+    /// only lay in another gene of a multi-gene `GENEINFO`.
+    pub fn neighbour_for_gene(&self, gene: &str) -> Option<String> {
+        match &self.neighbour_raw {
+            Some(raw) => neighbour_note_for_gene(raw.as_bytes(), Some(gene)),
+            None => self.neighbour.clone(),
+        }
     }
 
     /// Why the call is held, as the ACMG and carrier cards show it: the
@@ -603,6 +627,9 @@ impl Hit {
             "combined_allele",
             Value::Str(self.combined_allele.clone()),
         );
+        if let Some(n) = &self.neighbour {
+            put(&mut m, "neighbour", Value::Str(n.clone()));
+        }
         put(&mut m, "dp", opt_int(self.dp));
         put(&mut m, "gq", opt_int(self.gq));
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));

@@ -2022,3 +2022,105 @@ fn a_gene_the_variant_is_not_in_says_nothing_of_the_other_genes_row() {
         assert_eq!(one_copy_gene(&old, &hits).map(|(g, _)| g), other);
     }
 }
+
+/// Step 06's `PGP_NEIGHBOUR` on a hit (a called variant one base away in
+/// the same gene, phase unknown) reaches the ACMG SF row and the carrier
+/// list in both reports, as it reaches the ClinVar table.
+#[test]
+fn a_called_neighbour_reaches_the_sf_row_and_the_carrier_list() {
+    let tag = |hit: String, near: &str| {
+        hit.replacen(
+            "\tGT:",
+            &format!(";PGP_NEIGHBOUR={near}:1:unknown:same_gene\tGT:"),
+            1,
+        )
+    };
+    let t = Dir::new("neighbour");
+    let d = sample(
+        &t,
+        "n",
+        &[
+            tag(
+                h("chr7", 117559590, "ATCT", "A", "CFTR", "0/1"),
+                "chr7:117559594:G:T",
+            ),
+            tag(
+                h("chr13", 32338000, "G", "A", "BRCA2", "0/1"),
+                "chr13:32338001:C:G",
+            ),
+        ],
+        None,
+    );
+    // The SF tier needs a clinical VCF; sf() writes an empty one.
+    let sf_hits = sf(&t, &d);
+    let summ = collect(&d);
+    let note = |v: &str| {
+        format!(
+            "a called variant {v} sits 1 bp away (phase unknown, in the hit's gene); the screen matched the individual change; it is not known whether the nearby change sits on the same copy of the gene, and if it does, it may affect how the ClinVar result is interpreted"
+        )
+    };
+    let (cftr, brca2) = (note("chr7:117559594 G>T"), note("chr13:32338001 C>G"));
+    let car = at(&summ, &["sections", "carrier", "data", "carriers"]);
+    assert!(
+        list(car)
+            .iter()
+            .any(|x| s(at(x, &["gene"])) == "CFTR" && s(at(x, &["neighbour"])) == cftr),
+        "{car:?}"
+    );
+    let sf_rows = at(&sf_hits, &["clinvar_hits"]);
+    assert!(
+        list(sf_rows)
+            .iter()
+            .any(|x| s(at(x, &["gene"])) == "BRCA2" && s(at(x, &["neighbour"])) == brca2),
+        "{sf_rows:?}"
+    );
+    let (text, html) = reports(&summ);
+    let esc = |n: &str| n.replace('>', "&gt;").replace('\'', "&#x27;");
+    for (gene, n) in [("CFTR", &cftr), ("BRCA2", &brca2)] {
+        // The ClinVar table names it once; the carrier list or SF card once more.
+        assert!(text.matches(n.as_str()).count() >= 2, "{gene}: {text}");
+        assert!(html.matches(&esc(n)).count() >= 2, "{gene}: {html}");
+    }
+    let sf_line = text
+        .lines()
+        .find(|l| l.contains("BRCA2") && l.contains("ClinVar Pathogenic"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(sf_line.contains(&brca2), "{sf_line}");
+
+    // an ACMG separate not_reported row (BRCA2 Fanconi anemia) also carries its neighbour in text and HTML.
+    let mut brca2_fa = h("chr13", 32338000, "G", "A", "BRCA2", "0/1");
+    brca2_fa = brca2_fa.replacen(
+        "CLNSIG=Pathogenic;",
+        "CLNSIG=Pathogenic;CLNDN=Fanconi_anemia_complementation_group_D1;CLNDISDB=OMIM:605724;",
+        1,
+    );
+    let d_fa = sample(&t, "n-fa", &[tag(brca2_fa, "chr13:32338001:C:G")], None);
+    let _ = sf(&t, &d_fa);
+    let summ_fa = collect(&d_fa);
+    let not_rep = at(&summ_fa, &["sections", "acmg_sf", "data", "not_reported"]);
+    assert!(
+        list(not_rep)
+            .iter()
+            .any(|x| s(at(x, &["gene"])) == "BRCA2" && s(at(x, &["neighbour"])) == brca2),
+        "not_reported must keep neighbour: {not_rep:?}"
+    );
+    let (fa_text, fa_html) = reports(&summ_fa);
+    let nr_line = fa_text
+        .lines()
+        .find(|l| l.contains("BRCA2") && l.contains("not reported"))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected BRCA2 not reported line:
+{fa_text}"
+            )
+        });
+    assert!(
+        nr_line.contains(&brca2),
+        "text not_reported line lost neighbour: {nr_line}"
+    );
+    assert!(
+        fa_html.contains("not reported") && fa_html.matches(&esc(&brca2)).count() >= 2,
+        "HTML not_reported line lost neighbour:
+{fa_html}"
+    );
+}

@@ -9,7 +9,7 @@
 //! the record as `bcftools query` prints them (the raw GT, `.` for a missing
 //! tag); the rest are this verb's own: the genotype in words, the
 //! combined-allele note, DP, GQ, low confidence, the confirmation reason,
-//! ClinVar's condition (CLNDN), and machine-readable `PGP_PART_OF` (`part_of`). A hit the reports mark low confidence, as an
+//! ClinVar's condition (CLNDN), machine-readable `PGP_PART_OF` (`part_of`), and nearby-call note (`neighbour`). A hit the reports mark low confidence, as an
 //! array call or one in a combined allele, is marked the same way here.
 //!
 //! - STARS from [`ReviewStatus`]; GENOTYPE from [`zygosity`]; GENE the
@@ -26,7 +26,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::hap::note_gt;
-use crate::text::{info_flag, is_digits, is_quality, nth, split, underscores_as_spaces};
+use crate::text::{info_flag, info_get, is_digits, is_quality, nth, split, underscores_as_spaces};
 use crate::{
     CallFloor, ReviewStatus, SHARED_COPY, array_source, combined_note, record_doubt,
     unverified_call, zygosity,
@@ -108,12 +108,24 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     if show_evidence {
         row.push(b'\t');
         row.extend_from_slice(evidence.unwrap_or(".").as_bytes());
+        row.push(b'\t');
+        row.extend_from_slice(&neighbour_cell(info_get(nth(&f, 8), b"PGP_NEIGHBOUR")));
     }
     row
 }
 
+/// The nearby-call note of a `PGP_NEIGHBOUR` value, `.` when there is none.
+fn neighbour_cell(tag: &[u8]) -> Vec<u8> {
+    let note = if tag == b"." {
+        Vec::new()
+    } else {
+        crate::neighbour_note(tag)
+    };
+    if note.is_empty() { b".".to_vec() } else { note }
+}
+
 /// The header of step 06's hits table (`--table`).
-pub const TABLE_COLUMNS: [&str; 17] = [
+pub const TABLE_COLUMNS: [&str; 18] = [
     "chrom",
     "pos",
     "ref",
@@ -131,6 +143,7 @@ pub const TABLE_COLUMNS: [&str; 17] = [
     "confirmation",
     "clndn",
     "part_of",
+    "neighbour",
 ];
 
 /// One line of the hits table: the record's own nine columns, then the
@@ -173,6 +186,7 @@ fn table_row(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
     }
     cells.push(info(b"CLNDN").to_vec());
     cells.push(info(b"PGP_PART_OF").to_vec());
+    cells.push(neighbour_cell(info(b"PGP_NEIGHBOUR")));
     cells.join(&b'\t')
 }
 
@@ -287,8 +301,20 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             write_hits(vcf.as_bytes(), &mut out, true).unwrap();
             let out = String::from_utf8(out).unwrap();
             let columns: Vec<_> = out.trim_end().split('\t').collect();
-            assert_eq!(columns.len(), 14);
-            assert_eq!(&columns[12..], &["yes", expected]);
+            assert_eq!(columns.len(), 15);
+            assert_eq!(&columns[12..], &["yes", expected, "."]);
+            // A nearby call has its own column: the 10th stays the
+            // combined-allele note, which other readers parse.
+            let near = vcf.replace(
+                "GENEINFO=A:1",
+                "GENEINFO=A:1;PGP_NEIGHBOUR=chr1:11:A:G:1:cis:same_gene",
+            );
+            let mut out = Vec::new();
+            write_hits(near.as_bytes(), &mut out, true).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            let columns: Vec<_> = out.trim_end().split('\t').collect();
+            assert_eq!(columns[9], ".");
+            assert!(columns[14].starts_with("a called variant chr1:11 A>G"));
         }
     }
 
@@ -346,7 +372,7 @@ chr1\t30\t.\tC\tG\t.\tPASS\t.\tGT\t1/.\n";
         // GQ 12 is under the call floor: low confidence, as in the reports.
         assert_eq!(
             lines[1][9..],
-            ["het", ".", "35", "12", "yes", ".", "Disease_A", "."]
+            ["het", ".", "35", "12", "yes", ".", "Disease_A", ".", "."]
         );
         assert_eq!(
             lines[2][10],
@@ -373,6 +399,7 @@ chr1\t30\t.\tC\tG\t.\tPASS\t.\tGT\t1/.\n";
                 ".",
                 "yes",
                 crate::MISSING_READ_QUALITY,
+                ".",
                 ".",
                 "."
             ]

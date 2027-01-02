@@ -27,6 +27,7 @@ pub mod hap;
 pub mod hits;
 pub mod join;
 pub mod refcheck;
+pub mod relink;
 pub mod sites;
 pub mod text;
 
@@ -161,12 +162,37 @@ pub fn phase_unresolved(joined: &[u8], shared_copy: bool, gt: &[u8]) -> bool {
     !joined.is_empty() && !shared_copy && open_phase(gt)
 }
 
+/// Trims shared suffix then prefix anchor bases from a VCF `(pos, ref_, alt)`
+/// allele, returning `(start, trimmed_ref, trimmed_alt)`. For a pure insertion,
+/// `trimmed_ref` is empty and the insertion sits between `start - 1` and `start`.
+pub fn trimmed_change<'a>(pos: i64, ref_: &'a [u8], alt: &'a [u8]) -> (i64, &'a [u8], &'a [u8]) {
+    let mut r = ref_;
+    let mut a = alt;
+    let mut start = pos;
+    // Trim leading shared anchor bases first (VCF records are left-aligned),
+    // then any trailing shared padding bases.
+    while !r.is_empty() && !a.is_empty() && r[0] == a[0] {
+        r = &r[1..];
+        a = &a[1..];
+        start += 1;
+    }
+    while !r.is_empty() && !a.is_empty() && r[r.len() - 1] == a[a.len() - 1] {
+        r = &r[..r.len() - 1];
+        a = &a[..a.len() - 1];
+    }
+    (start, r, a)
+}
+
 /// The note on a hit from step 06's combined-allele tags: a combined
-/// record, a part of one, or one that may be one allele with another hit;
-/// `.` when none. On an unphased het (`0/1`) the first two say the parts
-/// may sit on different haplotypes, and the third says the two hits may
+/// record, a part of one, or one that may be one allele with another hit; `.`
+/// when none. On an unphased het (`0/1`) the first two say the parts may
+/// sit on different haplotypes, and the third says the two hits may
 /// instead sit on the two copies of the gene. Neither is said of a record
 /// with `shared_copy` (its [`SHARED_COPY`] flag): the ALTs share a copy.
+///
+/// Called neighbours (`PGP_NEIGHBOUR`) are formatted separately by
+/// [`neighbour_note_for_gene`] so `combined_allele` stays parseable by
+/// [`unphased_combined`], `og-caveat`, and saved-note link readers.
 pub fn combined_note(
     joined: &[u8],
     part_of: &[u8],
@@ -183,30 +209,526 @@ pub fn combined_note(
     if !joined.is_empty() {
         [COMBINED_OF.as_bytes(), &variants(joined, b" + ")[..], phase].concat()
     } else if !part_of.is_empty() {
-        [
-            b"part of a combined allele: ",
-            &variants(part_of, b", ")[..],
-            phase,
-        ]
-        .concat()
+        [PART_OF.as_bytes(), &variants(part_of, b", ")[..], phase].concat()
     } else if !one.is_empty() && may_be_apart {
         [
-            b"unphased: may be one allele with ",
+            MAY_BE_ONE.0.as_bytes(),
             &variants(one, b", ")[..],
-            b" (check ClinVar for a combined record), or on the other copy of the gene \
-              (both copies hit); phasing from reads or parents settles it",
+            MAY_BE_ONE.1.as_bytes(),
         ]
         .concat()
     } else if !one.is_empty() {
         [
-            b"possibly one allele with ",
+            POSSIBLY_ONE.0.as_bytes(),
             &variants(one, b", ")[..],
-            b": check ClinVar for a combined record",
+            POSSIBLY_ONE.1.as_bytes(),
         ]
         .concat()
     } else {
         b".".to_vec()
     }
+}
+
+/// Gene-overlap scope carried in the 7th (`GENE`) field of `PGP_NEIGHBOUR`.
+///
+/// `PGP_NEIGHBOUR` joins entries with `|` and fields with `:`:
+/// `CHROM:POS:REF:ALT:DISTANCE:PHASE:GENE`.
+///
+/// The 7th (`GENE`) field uses VCF-INFO-safe separators (`+` between gene names,
+/// `/` between the matched and unchecked groups, avoiding `;`, `=`, `,`, `|`, `:`):
+/// - `same_gene`: single-gene hit whose gene span in the GTF overlapped the call
+///   (also accepted from older tags);
+/// - `gene_unchecked` or empty: no GTF was supplied, or none of the hit's genes
+///   was present in the GTF (also accepted from older tags);
+/// - `in+G1[+G2...]`: multi-gene hit where the call overlapped those genes only;
+/// - `unchecked+G1[+G2...]`: multi-gene hit where other genes were outside and
+///   those genes had no span in the GTF;
+/// - `in+G1[+...]/unchecked+G2[+...]`: multi-gene hit where `G1` overlapped and
+///   `G2` had no span in the GTF.
+enum GeneScope {
+    SameGene,
+    Unchecked,
+    PerGene {
+        matched: Vec<String>,
+        unchecked: Vec<String>,
+    },
+}
+
+fn parse_gene_scope(raw: &[u8]) -> GeneScope {
+    let s = std::str::from_utf8(raw).unwrap_or("");
+    if s == "same_gene" {
+        return GeneScope::SameGene;
+    }
+    if s.is_empty() || s == "gene_unchecked" {
+        return GeneScope::Unchecked;
+    }
+    let mut matched = Vec::new();
+    let mut unchecked = Vec::new();
+    for part in s.split('/') {
+        if let Some(rest) = part.strip_prefix("in+") {
+            matched.extend(rest.split('+').filter(|g| !g.is_empty()).map(str::to_owned));
+        } else if let Some(rest) = part.strip_prefix("unchecked+") {
+            unchecked.extend(rest.split('+').filter(|g| !g.is_empty()).map(str::to_owned));
+        }
+    }
+    if matched.is_empty() && unchecked.is_empty() {
+        GeneScope::Unchecked
+    } else {
+        GeneScope::PerGene { matched, unchecked }
+    }
+}
+
+/// Formats `PGP_NEIGHBOUR` into the single canonical technical note used by
+/// ClinVar tables, summary rows, carrier/ACMG lines, couple rows and evidence.
+///
+/// When `gene` is `Some(g)`, only entries that matched `g` or left `g`
+/// unchecked are included; an entry that only matched another gene of a
+/// multi-gene `GENEINFO` is dropped, returning `None` when none remain.
+/// When `gene` is `None`, all entries are included and multi-gene entries name
+/// the exact genes they matched or left unchecked.
+pub fn neighbour_note_for_gene(v: &[u8], gene: Option<&str>) -> Option<String> {
+    if v.is_empty() {
+        return None;
+    }
+    let mut entries = Vec::new();
+    for x in text::split(v, b'|') {
+        if x.is_empty() {
+            continue;
+        }
+        let f = text::split(x, b':');
+        let g = |k| text::nth(&f, k);
+        let scope = parse_gene_scope(g(7));
+        let gene_clause = match (gene, &scope) {
+            (Some(target), GeneScope::PerGene { matched, unchecked }) => {
+                match gene_clause(matched, unchecked, target) {
+                    Some(clause) => clause,
+                    None => continue,
+                }
+            }
+            (_, GeneScope::SameGene) => ", in the hit's gene".to_owned(),
+            (_, GeneScope::Unchecked) => {
+                "; whether it lies in the hit's gene was not checked".to_owned()
+            }
+            (None, GeneScope::PerGene { matched, unchecked }) => {
+                let mut parts = String::new();
+                if !matched.is_empty() {
+                    parts.push_str(", in ");
+                    parts.push_str(&matched.join(", "));
+                }
+                if !unchecked.is_empty() {
+                    parts.push_str("; whether it lies in ");
+                    parts.push_str(&unchecked.join(", "));
+                    parts.push_str(" was not checked");
+                }
+                parts
+            }
+        };
+        let phase = if g(6) == b"cis" {
+            "same haplotype"
+        } else {
+            "phase unknown"
+        };
+        let ref_disp = short_allele(g(3));
+        let alt_disp = short_allele(g(4));
+        entries.push(format!(
+            "{NEIGHBOUR_LEAD}{}:{} {}>{} sits {} bp away ({phase}{gene_clause})",
+            String::from_utf8_lossy(g(1)),
+            String::from_utf8_lossy(g(2)),
+            String::from_utf8_lossy(&ref_disp),
+            String::from_utf8_lossy(&alt_disp),
+            String::from_utf8_lossy(g(5)),
+        ));
+    }
+    worded_neighbours(&entries)
+}
+
+/// How each entry of a neighbour note starts.
+const NEIGHBOUR_LEAD: &str = "a called variant ";
+/// What follows the entries of a neighbour note, whatever their phase.
+const NEIGHBOUR_TAIL: &str = "; the screen matched the individual change";
+
+/// Where an entry stands against the gene `target`, in the words of a note
+/// scoped to it; `None` when the entry only concerns other genes.
+fn gene_clause(
+    matched: &[impl AsRef<str>],
+    unchecked: &[impl AsRef<str>],
+    target: &str,
+) -> Option<String> {
+    if matched
+        .iter()
+        .any(|g| g.as_ref().eq_ignore_ascii_case(target))
+    {
+        Some(format!(", in {target}"))
+    } else if unchecked
+        .iter()
+        .any(|g| g.as_ref().eq_ignore_ascii_case(target))
+    {
+        Some(format!("; whether it lies in {target} was not checked"))
+    } else {
+        None
+    }
+}
+
+/// The note of `entries`, with the sentence their phase and gene check allow.
+fn worded_neighbours(entries: &[String]) -> Option<String> {
+    if entries.is_empty() {
+        return None;
+    }
+    let cis = |e: &String| e.contains(" bp away (same haplotype");
+    let (any_cis, all_cis) = (entries.iter().any(cis), entries.iter().all(cis));
+    let any_unchecked = entries.iter().any(|e| e.ends_with(" was not checked)"));
+    let copy_scope = if any_unchecked { "" } else { " of the gene" };
+    let tail = if all_cis {
+        format!(
+            "; the screen matched the individual change, and this nearby change on the same copy{copy_scope} may affect how it is interpreted"
+        )
+    } else if any_cis {
+        format!(
+            "; the screen matched the individual change; a nearby change on the same copy{copy_scope} may affect how it is interpreted, and phase is not known for every nearby change"
+        )
+    } else {
+        format!(
+            "; the screen matched the individual change; it is not known whether the nearby change sits on the same copy{copy_scope}, and if it does, it may affect how the ClinVar result is interpreted"
+        )
+    };
+    let mut out = entries.join("; ");
+    out.push_str(&tail);
+    Some(out)
+}
+
+/// The chromosome and the first and last base of the REF of `chr1:10 CT>C`.
+fn place_of(variant: &str) -> Option<(&str, u64, u64)> {
+    let (locus, change) = variant.split_once(' ')?;
+    let (chrom, pos) = locus.rsplit_once(':')?;
+    let first: u64 = pos.parse().ok()?;
+    let (reference, _) = change.split_once('>')?;
+    // A long allele is written as its first bases and its length.
+    let length = match reference.split_once("...(") {
+        Some((_, cut)) => cut.strip_suffix("bp)")?.parse().ok()?,
+        None => reference.len() as u64,
+    };
+    let last = first.saturating_add(length.saturating_sub(1));
+    Some((chrom, first, last))
+}
+
+/// One called neighbour of a saved note, as [`neighbour_note_for_gene`]
+/// words it.
+struct NoteEntry<'a> {
+    /// The entry without the gene check and the closing parenthesis.
+    head: &'a str,
+    /// The gene check: `, in A, B`, `; whether it lies in C was not checked`.
+    clause: &'a str,
+    /// The call as written: `chr1:10 CT>C`.
+    variant: &'a str,
+    chrom: &'a str,
+    first: u64,
+    last: u64,
+}
+
+impl<'a> NoteEntry<'a> {
+    fn read(entry: &'a str) -> Option<NoteEntry<'a>> {
+        let (place, rest) = entry.strip_prefix(NEIGHBOUR_LEAD)?.split_once(" sits ")?;
+        let (chrom, first, last) = place_of(place)?;
+        let (_, how) = rest.split_once(" bp away (")?;
+        let how = how.strip_suffix(')')?;
+        let clause = ["same haplotype", "phase unknown"]
+            .iter()
+            .find_map(|phase| how.strip_prefix(phase))?;
+        Some(NoteEntry {
+            head: &entry[..entry.len() - clause.len() - 1],
+            clause,
+            variant: place,
+            chrom,
+            first,
+            last,
+        })
+    }
+
+    /// The entry as a note about `gene` alone gives it.
+    fn in_gene(&self, gene: &str) -> Option<String> {
+        if self.clause.contains("the hit's gene") {
+            return Some(format!("{}{})", self.head, self.clause));
+        }
+        let (matched, unchecked) = match self.clause.split_once("; whether it lies in ") {
+            Some((matched, rest)) => (matched, rest.strip_suffix(" was not checked")?),
+            None => (self.clause, ""),
+        };
+        let names = |list: &'a str| list.split(", ").collect::<Vec<&str>>();
+        let clause = gene_clause(
+            &names(matched.strip_prefix(", in ").unwrap_or("")),
+            &names(unchecked),
+            gene,
+        )?;
+        Some(format!("{}{clause})", self.head))
+    }
+}
+
+/// The entries of a saved note, each as written.
+fn note_entries(note: &str) -> Option<Vec<String>> {
+    let (entries, _) = note.split_once(NEIGHBOUR_TAIL)?;
+    let entries = entries.strip_prefix(NEIGHBOUR_LEAD)?;
+    Some(
+        entries
+            .split(&format!("; {NEIGHBOUR_LEAD}"))
+            .map(|e| format!("{NEIGHBOUR_LEAD}{e}"))
+            .collect(),
+    )
+}
+
+/// A saved note of a whole hit as it reads for `gene` alone
+/// ([`neighbour_note_for_gene`]), for a reader that has the note and not the
+/// tag. A note of another form is given back as it is.
+pub fn neighbour_note_scoped(note: &str, gene: &str) -> Option<String> {
+    let scoped: Option<Vec<Option<String>>> = note_entries(note).and_then(|entries| {
+        entries
+            .iter()
+            .map(|e| NoteEntry::read(e).map(|e| e.in_gene(gene)))
+            .collect()
+    });
+    match scoped {
+        Some(entries) => worded_neighbours(&entries.into_iter().flatten().collect::<Vec<_>>()),
+        None => Some(note.to_owned()),
+    }
+}
+
+/// A saved note with only the entries whose place `(chrom, first, last)`
+/// `show` lets through, `None` when none is left. Nothing says that an entry
+/// was taken out: that, beside the hit's own position, would give the place.
+/// An entry that cannot be read is taken out too.
+pub fn neighbour_note_where(note: &str, show: impl Fn(&str, u64, u64) -> bool) -> Option<String> {
+    neighbours_kept(note, |e| show(e.chrom, e.first, e.last))
+}
+
+fn neighbours_kept(note: &str, keep: impl Fn(&NoteEntry) -> bool) -> Option<String> {
+    let kept: Vec<String> = note_entries(note)?
+        .into_iter()
+        .filter(|e| NoteEntry::read(e).is_some_and(|e| keep(&e)))
+        .collect();
+    worded_neighbours(&kept)
+}
+
+/// As [`neighbour_note_where`], without the entries that are `gone` by the call
+/// as written (`chr1:10 CT>C`) and the first and last base of its REF.
+pub fn neighbour_note_without(note: &str, gone: impl Fn(&str, u64, u64) -> bool) -> Option<String> {
+    neighbours_kept(note, |e| !gone(e.variant, e.first, e.last))
+}
+
+/// A saved [`combined_note`] of a hit that may be one allele with other hits,
+/// without those that are `gone`, as in [`neighbour_note_without`]; `.` when
+/// none is left. The note of a combined record and the one of its part stay:
+/// that allele holds the other call.
+pub fn possible_link_without(note: &str, gone: impl Fn(&str, u64, u64) -> bool) -> String {
+    for (lead, tail) in [MAY_BE_ONE, POSSIBLY_ONE] {
+        if let Some(list) = note.strip_prefix(lead).and_then(|n| n.strip_suffix(tail)) {
+            let kept: Vec<&str> = list
+                .split(", ")
+                .filter(|v| place_of(v).is_some_and(|(_, first, last)| !gone(v, first, last)))
+                .collect();
+            return if kept.is_empty() {
+                ".".to_owned()
+            } else {
+                format!("{lead}{}{tail}", kept.join(", "))
+            };
+        }
+    }
+    note.to_owned()
+}
+
+/// A saved [`combined_note`] with only the alleles whose place `(chrom, first,
+/// last)` `show` lets through. A hit linked to none of those reads `.`, as one
+/// without a link. A combined record is one still: with none of its parts
+/// left it names no place. A note of another form reads `.` too, since its
+/// places cannot be checked.
+pub fn linked_note_where(note: &str, show: impl Fn(&str, u64, u64) -> bool) -> String {
+    if matches!(note, "" | ".") {
+        return note.to_owned();
+    }
+    let kept = |list: &str, separator: &str| {
+        list.split(separator)
+            .filter(|v| place_of(v).is_some_and(|(chrom, first, last)| show(chrom, first, last)))
+            .collect::<Vec<&str>>()
+            .join(separator)
+    };
+    let phased = |rest: &'_ str| match rest.strip_suffix(UNPHASED_PARTS) {
+        Some(list) => (list.to_owned(), UNPHASED_PARTS),
+        None => (rest.to_owned(), ""),
+    };
+    if let Some(rest) = note.strip_prefix(COMBINED_OF) {
+        let (list, phase) = phased(rest);
+        let mut parts = kept(&list, " + ");
+        if parts.is_empty() {
+            parts.push_str("nearby calls");
+        }
+        return format!("{COMBINED_OF}{parts}{phase}");
+    }
+    let (lead, others, tail) = if let Some(rest) = note.strip_prefix(PART_OF) {
+        let (list, phase) = phased(rest);
+        (PART_OF, kept(&list, ", "), phase)
+    } else {
+        let link = [MAY_BE_ONE, POSSIBLY_ONE].into_iter().find_map(|form| {
+            let list = note.strip_prefix(form.0)?.strip_suffix(form.1)?;
+            Some((form.0, kept(list, ", "), form.1))
+        });
+        match link {
+            Some(link) => link,
+            None => return ".".to_owned(),
+        }
+    };
+    if others.is_empty() {
+        ".".to_owned()
+    } else {
+        format!("{lead}{others}{tail}")
+    }
+}
+
+/// Why the call of a combined record is in doubt ([`record_doubt`]), without
+/// the place of a part that `show` does not let through: the reason stays.
+pub fn part_doubt_where(doubt: &str, show: impl Fn(&str, u64, u64) -> bool) -> String {
+    let reasons: Vec<String> = doubt
+        .split("; ")
+        .map(|reason| match reason.split_once(": ") {
+            Some((part, why))
+                if place_of(part).is_some_and(|(chrom, first, last)| !show(chrom, first, last)) =>
+            {
+                format!("a part of the combined allele: {why}")
+            }
+            _ => reason.to_owned(),
+        })
+        .collect();
+    reasons.join("; ")
+}
+
+/// The entries of `note` that `known`, another note on the same hit, does not
+/// have yet, as a note of their own; `None` when it has them all. Two notes
+/// can word one neighbour for different genes.
+pub fn neighbour_note_beyond(note: &str, known: &[&str]) -> Option<String> {
+    let change = |entry: &str| {
+        NoteEntry::read(entry).map(|e| e.head.split(" sits ").next().unwrap_or("").to_owned())
+    };
+    let told: Vec<String> = known
+        .iter()
+        .filter_map(|n| note_entries(n))
+        .flatten()
+        .filter_map(|e| change(&e))
+        .collect();
+    let Some(entries) = note_entries(note) else {
+        return (!known.contains(&note)).then(|| note.to_owned());
+    };
+    let new: Vec<String> = entries
+        .into_iter()
+        .filter(|e| change(e).is_none_or(|c| !told.contains(&c)))
+        .collect();
+    worded_neighbours(&new)
+}
+
+/// `PGP_NEIGHBOUR` in words for the whole hit (all genes). Thin wrapper over
+/// [`neighbour_note_for_gene`].
+pub fn neighbour_note(v: &[u8]) -> Vec<u8> {
+    neighbour_note_for_gene(v, None)
+        .map(String::into_bytes)
+        .unwrap_or_default()
+}
+
+/// Plain-language sentence for live findings, derived from a saved `neighbour`
+/// note so unknown phase never claims the two changes sit on the same copy and
+/// an unchecked gene never says "of the gene".
+pub fn neighbour_plain_sentence(note: &str) -> &'static str {
+    let has_cis = note.contains("same haplotype");
+    let unchecked = note.contains("was not checked");
+    match (has_cis, unchecked) {
+        (false, false) => {
+            "We found another change nearby. We do not know whether both changes are on the same copy of the gene. If they are, the ClinVar result may mean something different."
+        }
+        (false, true) => {
+            "We found another change nearby. We do not know whether both changes are on the same copy. If they are, the ClinVar result may mean something different."
+        }
+        (true, false) => {
+            "We found another change nearby on the same copy of the gene. That combined change may make the ClinVar result mean something different."
+        }
+        (true, true) => {
+            "We found another change nearby on the same copy. That combined change may make the ClinVar result mean something different."
+        }
+    }
+}
+
+/// Bounds a saved `neighbour` note for fixed-length export fields (such as
+/// OwnHealth's 2,000-character `confidence.basis`): puts the qualification
+/// first so it is never cut off, then appends as many loci as fit and
+/// `"; and N more"` when truncated.
+pub fn neighbour_fact_note(note: &str, max_len: usize) -> String {
+    let Some((entries_str, qual_rest)) = note.split_once(NEIGHBOUR_TAIL) else {
+        return note.chars().take(max_len).collect();
+    };
+    let qual = format!("the screen matched the individual change{qual_rest}");
+    let entries: Vec<&str> = entries_str.split("; a called variant ").collect();
+    if qual.len() >= max_len {
+        return qual.chars().take(max_len).collect();
+    }
+    let mut out = qual;
+    let total = entries.len();
+    for (idx, raw) in entries.iter().enumerate() {
+        let piece = if idx == 0 {
+            format!("; {raw}")
+        } else {
+            format!("; a called variant {raw}")
+        };
+        let remaining_after = total - idx - 1;
+        let reserve = if remaining_after > 0 {
+            format!("; and {remaining_after} more").len()
+        } else {
+            0
+        };
+        if out.len() + piece.len() + reserve > max_len {
+            let omitted = total - idx;
+            let suffix = format!("; and {omitted} more");
+            if out.len() + suffix.len() <= max_len {
+                out.push_str(&suffix);
+            }
+            break;
+        }
+        out.push_str(&piece);
+    }
+    out
+}
+
+/// Abbreviates alleles longer than 20 bases so a large indel does not crowd
+/// out phase and caveat text in fixed-length fields.
+fn short_allele(a: &[u8]) -> Vec<u8> {
+    if a.len() <= 20 {
+        return a.to_vec();
+    }
+    let mut out = Vec::with_capacity(28);
+    out.extend_from_slice(&a[..12]);
+    out.extend_from_slice(format!("...({}bp)", a.len()).as_bytes());
+    out
+}
+
+/// Original multiallelic record provenance written by step 06's
+/// `bcftools norm --old-rec-tag PGP_SPLIT_FROM` (`CHR|POS|REF|ALT|USED_ALT_IDX`).
+/// Returns `(origin_record, used_alt_idx)` only when the original record was
+/// multiallelic (`ALT` contains `,`), `POS` and `USED_ALT_IDX` are positive
+/// whole numbers, and all five fields are non-empty.
+pub fn parse_split_origin(raw: &str) -> Option<(String, String)> {
+    let mut parts = raw.split('|');
+    let chrom = parts.next()?;
+    let pos = parts.next()?;
+    let ref_ = parts.next()?;
+    let alt = parts.next()?;
+    let idx = parts.next()?;
+    if parts.next().is_some()
+        || chrom.is_empty()
+        || ref_.is_empty()
+        || pos.is_empty()
+        || !pos.bytes().all(|b| b.is_ascii_digit())
+        || pos.bytes().all(|b| b == b'0')
+        || !alt.contains(',')
+        || idx.is_empty()
+        || !idx.bytes().all(|b| b.is_ascii_digit())
+        || idx.bytes().all(|b| b == b'0')
+    {
+        return None;
+    }
+    Some((format!("{chrom}|{pos}|{ref_}|{alt}"), idx.to_owned()))
 }
 
 /// `chr1:10:C:T|chr1:15:G:A` as `chr1:10 C>T<sep>chr1:15 G>A`.
@@ -458,6 +980,20 @@ fn shares_doubt(gt: &Gt, called: &[usize], depths: &[u128], total: u128) -> Opti
 /// the parts are on an unphased het.
 const COMBINED_OF: &str = "combined allele of ";
 const UNPHASED_PARTS: &str = "; unphased, so the parts may sit on different haplotypes";
+/// How [`combined_note`] starts for a part of a combined record; it ends as
+/// that record's note does.
+const PART_OF: &str = "part of a combined allele: ";
+/// The text around the other hits in the [`combined_note`] of a hit that may
+/// be one allele with them: on an unphased het, and on any other call.
+const MAY_BE_ONE: (&str, &str) = (
+    "unphased: may be one allele with ",
+    " (check ClinVar for a combined record), or on the other copy of the gene \
+     (both copies hit); phasing from reads or parents settles it",
+);
+const POSSIBLY_ONE: (&str, &str) = (
+    "possibly one allele with ",
+    ": check ClinVar for a combined record",
+);
 
 /// Whether a [`combined_note`] is the one of a combined record: step 06 put
 /// the allele together from separate calls, so no read count of its own
@@ -911,6 +1447,47 @@ mod tests {
         assert_eq!(combined_note(b"", b"", b"", false, b"0/1"), b".");
     }
 
+    #[test]
+    fn a_closed_place_leaves_the_linked_notes_and_the_phase_stays() {
+        let text = |v: Vec<u8>| String::from_utf8(v).unwrap();
+        let (near, far) = ("chr1:10:CTT:C", "chr1:15:G:A");
+        let both = format!("{near}|{far}");
+        // Closes base 12, the last one of the first allele's REF.
+        let show =
+            |chrom: &str, first: u64, last: u64| !(chrom == "chr1" && first <= 12 && 12 <= last);
+        for gt in [&b"0/1"[..], b"0|1"] {
+            for kind in 0..3 {
+                let note = |keys: &str| {
+                    let tag = |k| if k == kind { keys.as_bytes() } else { b"" };
+                    text(combined_note(tag(0), tag(1), tag(2), false, gt))
+                };
+                assert_eq!(linked_note_where(&note(&both), show), note(far));
+                assert_eq!(linked_note_where(&note(&both), |_, _, _| true), note(&both));
+                let none = linked_note_where(&note(near), show);
+                if kind == 0 {
+                    assert!(joined_note(&none), "{none}");
+                    assert_eq!(unphased_combined(&none), gt == b"0/1", "{none}");
+                    assert!(!none.contains("chr1"), "{none}");
+                } else {
+                    assert_eq!(none, ".");
+                }
+            }
+        }
+        for plain in ["", "."] {
+            assert_eq!(linked_note_where(plain, show), plain);
+        }
+        assert_eq!(linked_note_where("near chr1:12", show), ".");
+        assert_eq!(
+            part_doubt_where(
+                "chr1:10 CTT>C: few reads; no depth; chr1:15 G>A: failed",
+                show
+            ),
+            "a part of the combined allele: few reads; no depth; chr1:15 G>A: failed"
+        );
+        let own = "the caller failed this genotype (FORMAT/FT LowGQ)";
+        assert_eq!(part_doubt_where(own, show), own);
+    }
+
     /// A hom alt part sits on every copy, so the ALTs of a hom alt + het pair
     /// share one: no note says they may be apart.
     #[test]
@@ -929,6 +1506,92 @@ mod tests {
             b"possibly one allele with chr1:15 G>A: check ClinVar for a combined record"
         );
         assert_eq!(combined_note(b"", b"", b"", true, b"0/1"), b".");
+    }
+
+    #[test]
+    fn a_called_neighbour_qualifies_the_single_record() {
+        let cis_checked = neighbour_note_for_gene(b"chr1:101:A:G:1:cis:same_gene", None).unwrap();
+        assert_eq!(
+            cis_checked,
+            "a called variant chr1:101 A>G sits 1 bp away (same haplotype, in the hit's gene); the screen matched the individual change, and this nearby change on the same copy of the gene may affect how it is interpreted"
+        );
+        let unk_checked =
+            neighbour_note_for_gene(b"chr1:101:A:G:1:unknown:same_gene", None).unwrap();
+        assert_eq!(
+            unk_checked,
+            "a called variant chr1:101 A>G sits 1 bp away (phase unknown, in the hit's gene); the screen matched the individual change; it is not known whether the nearby change sits on the same copy of the gene, and if it does, it may affect how the ClinVar result is interpreted"
+        );
+        let unk_unchecked =
+            neighbour_note_for_gene(b"chr1:101:A:G:1:unknown:gene_unchecked", None).unwrap();
+        assert_eq!(
+            unk_unchecked,
+            "a called variant chr1:101 A>G sits 1 bp away (phase unknown; whether it lies in the hit's gene was not checked); the screen matched the individual change; it is not known whether the nearby change sits on the same copy, and if it does, it may affect how the ClinVar result is interpreted"
+        );
+        assert_eq!(
+            neighbour_plain_sentence(&unk_checked),
+            "We found another change nearby. We do not know whether both changes are on the same copy of the gene. If they are, the ClinVar result may mean something different."
+        );
+        assert_eq!(
+            neighbour_plain_sentence(&unk_unchecked),
+            "We found another change nearby. We do not know whether both changes are on the same copy. If they are, the ClinVar result may mean something different."
+        );
+        assert_eq!(
+            neighbour_note_for_gene(b"chr1:101:A:G:1:unknown:in+B", Some("A")),
+            None
+        );
+        assert!(
+            neighbour_note_for_gene(b"chr1:101:A:G:1:unknown:in+B", Some("B"))
+                .unwrap()
+                .contains(", in B)")
+        );
+        assert!(
+            neighbour_note_for_gene(b"chr1:101:A:G:1:unknown:in+A/unchecked+B", Some("B"))
+                .unwrap()
+                .contains("whether it lies in B was not checked")
+        );
+    }
+
+    #[test]
+    fn a_saved_note_is_scoped_filtered_and_compared_by_its_entries() {
+        const TAG: &[u8] = b"chr1:101:A:G:1:unknown:in+A|chr1:103:AAAAAAAAAAAAAAAAAAAAAAAAA:G:3:cis:in+A+B/unchecked+C|chr1:90:T:C:10:cis:unchecked+C";
+        let whole = neighbour_note_for_gene(TAG, None).unwrap();
+        // The saved words give what the tag gives, for every gene.
+        for gene in ["A", "b", "C", "D"] {
+            assert_eq!(
+                neighbour_note_scoped(&whole, gene),
+                neighbour_note_for_gene(TAG, Some(gene)),
+                "{gene}"
+            );
+        }
+        for tag in [
+            &b"chr1:101:A:G:1:unknown:same_gene"[..],
+            b"chr1:101:A:G:1:cis:gene_unchecked",
+        ] {
+            let note = neighbour_note_for_gene(tag, None).unwrap();
+            assert_eq!(neighbour_note_scoped(&note, "A").as_ref(), Some(&note));
+        }
+        assert_eq!(
+            neighbour_note_scoped("another text", "A").as_deref(),
+            Some("another text")
+        );
+        // The 25-base reference allele reaches 127, past the shortened text.
+        let shown =
+            neighbour_note_where(&whole, |c, a, b| !(c == "chr1" && a <= 127 && 127 <= b)).unwrap();
+        assert!(
+            shown.contains("chr1:101 A>G")
+                && shown.contains("chr1:90 T>C")
+                && !shown.contains("chr1:103"),
+            "{shown}"
+        );
+        assert_eq!(neighbour_note_where(&whole, |_, _, _| false), None);
+        assert_eq!(neighbour_note_where("near chr1:101", |_, _, _| true), None);
+        let of_a = neighbour_note_for_gene(TAG, Some("B")).unwrap();
+        assert_eq!(neighbour_note_beyond(&of_a, &[&whole]), None);
+        let rest = neighbour_note_beyond(&whole, &[&of_a]).unwrap();
+        assert!(
+            rest.contains("chr1:101 A>G") && !rest.contains("chr1:103"),
+            "{rest}"
+        );
     }
 
     #[test]

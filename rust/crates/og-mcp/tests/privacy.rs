@@ -2182,6 +2182,212 @@ fn review_neighbour_query_is_identical_with_or_without_a_hidden_multi_gene_hit()
     }
 }
 
+/// APOE starts at chr19:44905791, and 2,000 bases beside it count as it. A call
+/// that a note names by its first base can reach in there: the answer is then the
+/// one of a sample without that call.
+#[test]
+fn a_long_call_beside_an_open_hit_tells_of_no_closed_place() {
+    let with = |key: &str, note: &str| {
+        let mut v = summary(&[], &[]);
+        let mut hit = synthetic_hit("TOMM40", "chr19", 44_903_787, ["A", "G"], "het");
+        if !key.is_empty() {
+            hit[key] = json!(note);
+        }
+        v["sections"]["clinvar"]["data"]["hits"] = json!([hit]);
+        v["sections"]["clinvar"]["data"]["count"] = json!(1);
+        v
+    };
+    let neighbour = |calls: &[(u64, usize)]| {
+        let entries: Vec<String> = calls
+            .iter()
+            .map(|(pos, length)| {
+                let reference = "C".to_owned() + &"T".repeat(length - 1);
+                format!("chr19:{pos}:{reference}:C:3:unknown:gene_unchecked")
+            })
+            .collect();
+        og_summary::collect::clinvar::neighbour_note_for_gene(entries.join("|").as_bytes(), None)
+            .unwrap()
+    };
+    let ask = |name: &str, v: &Value, open: &[Kind]| {
+        let g = genome(&format!("long-call-{name}"), v, SHOWN);
+        let (text, failed) = call(&server(&g, open), "og_findings", json!({}));
+        assert!(!failed, "{text}");
+        text
+    };
+    let act = &[Kind::Act][..];
+    let plain = ask("none", &with("", ""), act);
+    assert!(plain.contains("44903787"), "{plain}");
+    let before = (44_903_788, 3);
+    let kept = ask("before", &with("neighbour", &neighbour(&[before])), act);
+    assert!(kept.contains("chr19:44903788 CTT>C"), "{kept}");
+    for (name, closed) in [
+        // Its last base is the first one of the padded place.
+        ("edge", (44_903_789, 3)),
+        ("into-the-gene", (44_903_790, 2_003)),
+    ] {
+        let note = neighbour(&[closed]);
+        let one = ask(name, &with("neighbour", &note), act);
+        assert_eq!(one, plain, "{name}");
+        // The words of the call that stays are those it has alone.
+        let two = neighbour(&[before, closed]);
+        let both = ask(&format!("{name}-two"), &with("neighbour", &two), act);
+        assert_eq!(both, kept, "{name}");
+        let opened = ask(
+            &format!("{name}-open"),
+            &with("neighbour", &note),
+            &[Kind::Act, Kind::Sensitive],
+        );
+        assert!(opened.contains(&format!("chr19:{}", closed.0)), "{opened}");
+    }
+    let part = format!(
+        "part of a combined allele: chr19:44903787 A{}>G",
+        "T".repeat(4)
+    );
+    assert_eq!(
+        ask("part", &with("combined_allele", &part), act),
+        ask("no-part", &with("combined_allele", "."), act)
+    );
+}
+
+/// A closed result to act on can lie beside an open hit, and the note of the
+/// open hit names it. The answers are then those of a sample without the closed
+/// call, and the open finding stays with its other notes.
+#[test]
+fn a_closed_act_result_beside_an_open_hit_leaves_no_trace() {
+    let sensitive = [Kind::Sensitive];
+    let neighbour = |calls: &[&str]| {
+        let entries: Vec<String> = calls
+            .iter()
+            .map(|call| format!("chr1:{call}:3:unknown:gene_unchecked"))
+            .collect();
+        og_summary::collect::clinvar::neighbour_note_for_gene(entries.join("|").as_bytes(), None)
+            .unwrap()
+    };
+    let possible = |key: &str, calls: &[&str]| {
+        let named: Vec<String> = calls
+            .iter()
+            .map(|call| {
+                let f: Vec<&str> = call.split(':').collect();
+                format!("chr1:{} {}>{}", f[0], f[1], f[2])
+            })
+            .collect();
+        let named = named.join(", ");
+        if key == "possibly" {
+            format!("possibly one allele with {named}: check ClinVar for a combined record")
+        } else {
+            format!(
+                "unphased: may be one allele with {named} (check ClinVar for a combined record), or on the other copy of the gene (both copies hit); phasing from reads or parents settles it"
+            )
+        }
+    };
+    // An open hit in TOE1 whose note of the kind `key` names these calls, and
+    // with `closed` a MUTYH result to act on.
+    let sample = |key: &str, calls: &[&str], closed: Option<[&str; 2]>| {
+        let mut v = summary(&["CFTR", "GJB2"], &[]);
+        let mut open = synthetic_hit("TOE1", "chr1", 45_332_003, ["C", "T"], "het");
+        if !calls.is_empty() {
+            if key == "neighbour" {
+                open["neighbour"] = json!(neighbour(calls));
+            } else {
+                open["combined_allele"] = json!(possible(key, calls));
+            }
+        }
+        let mut hits = vec![open];
+        if let Some(alleles) = closed {
+            let mut hit = synthetic_hit("MUTYH", "chr1", 45_332_000, alleles, "hom");
+            hit["neighbour"] = json!(neighbour(&["45332003:C:T"]));
+            hits.push(hit);
+            let variant = format!("chr1:45332000 {}>{}", alleles[0], alleles[1]);
+            v["sections"]["clinical"] = json!({"state": "ok", "data": {"acmg_sf": {
+                "clinvar_hits": [{
+                    "gene": "MUTYH", "variant": variant, "genotype": "hom",
+                    "significance": "Pathogenic", "low_confidence": false,
+                    "clinical_assessment": {"version": 5, "outcome": "hom", "witness": [variant]}
+                }],
+                "high_impact": []
+            }}});
+        }
+        let data = &mut v["sections"]["clinvar"]["data"];
+        data["hits"].as_array_mut().unwrap().extend(hits);
+        data["count"] = json!(data["hits"].as_array().unwrap().len());
+        v
+    };
+    let long = "G".to_owned() + &"A".repeat(60);
+    for (name, key, closed, others) in [
+        // Another allele of the closed base and a deletion over it are other
+        // variants: they stay.
+        (
+            "small",
+            "neighbour",
+            ["G", "A"],
+            &["45332006:G:C", "45332000:G:T", "45331998:ATGC:A"][..],
+        ),
+        // The note shortens the long allele, in REF or in ALT.
+        ("long", "neighbour", [&long[..], "G"], &["45332006:G:C"][..]),
+        (
+            "longer",
+            "neighbour",
+            ["G", &long[..]],
+            &["45332006:G:C"][..],
+        ),
+        (
+            "link",
+            "possibly",
+            ["G", "A"],
+            &["45332006:G:C", "45332000:G:T"][..],
+        ),
+        (
+            "unphased",
+            "may be",
+            ["G", "A"],
+            &["45332006:G:C", "45332000:G:T"][..],
+        ),
+    ] {
+        let call = format!("45332000:{}:{}", closed[0], closed[1]);
+        let mut cases = vec![Vec::new()];
+        cases.extend(others.iter().map(|other| vec![*other]));
+        for (i, left) in cases.iter().enumerate() {
+            let name = format!("{name}-{i}");
+            let calls: Vec<&str> = [&call[..]]
+                .into_iter()
+                .chain(left.iter().copied())
+                .collect();
+            let without = genome(
+                &format!("near-act-no-{name}"),
+                &sample(key, left, None),
+                SHOWN,
+            );
+            let with = genome(
+                &format!("near-act-{name}"),
+                &sample(key, &calls, Some(closed)),
+                SHOWN,
+            );
+            let want = answers(&server(&without, &sensitive));
+            assert!(want[2].contains("45332003"), "{name}: {}", want[2]);
+            for other in left {
+                let f: Vec<&str> = other.split(':').collect();
+                let written = format!("chr1:{} {}>{}", f[0], f[1], f[2]);
+                assert!(want[2].contains(&written), "{name}: {}", want[2]);
+            }
+            assert_eq!(answers(&server(&with, &sensitive)), want, "{name}");
+            // The control: with act open the note names the call.
+            let (opened, _) = call_findings(&server(&with, &[Kind::Act, Kind::Sensitive]));
+            let lead = if key == "neighbour" {
+                "a called variant".to_owned()
+            } else {
+                format!("{key} one allele with")
+            };
+            let named = format!("{lead} chr1:45332000");
+            assert!(opened.contains(&named), "{named}: {opened}");
+            assert!(opened.contains("sf-mutyh"), "{opened}");
+        }
+    }
+}
+
+fn call_findings(s: &Server) -> (String, bool) {
+    call(s, "og_findings", json!({"limit": 50}))
+}
+
 /// A finding of an open gene stays when a hidden row names that gene beside
 /// a closed one: taking it away would tell of the hidden row. The hidden row
 /// is a small variant, or a deletion that spans the open finding.

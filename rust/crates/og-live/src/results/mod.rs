@@ -1233,10 +1233,32 @@ fn evidence_label_value(item: &Value) -> Option<(&str, &str)> {
     Some((str_val(pair.first()?), str_val(pair.get(1)?)))
 }
 
+/// The evidence line of step 06's note on called neighbours of a hit.
+pub const NEARBY_CALL: &str = "Nearby call";
+
 fn push_evidence_unique(target: &mut Vec<Value>, label: &str, value: &str) {
     if label.is_empty() || value.is_empty() || value == "." {
         return;
     }
+    // The ClinVar table words a neighbour for every gene of the hit, and the
+    // carrier list for its own gene: one call is told once.
+    let beyond;
+    let value = if label == NEARBY_CALL {
+        let told: Vec<&str> = target
+            .iter()
+            .filter_map(evidence_label_value)
+            .filter_map(|(k, v)| (k == NEARBY_CALL).then_some(v))
+            .collect();
+        match og_summary::collect::clinvar::neighbour_note_beyond(value, &told) {
+            Some(new) => {
+                beyond = new;
+                beyond.as_str()
+            }
+            None => return,
+        }
+    } else {
+        value
+    };
     let entry = strings([plain(label), plain(value)]);
     if !target.contains(&entry) {
         target.push(entry);
@@ -1319,7 +1341,7 @@ fn merge_secondary(winner: &mut Finding, mut other: Finding) {
             for item in &other.evidence {
                 if let Some((k, v)) = evidence_label_value(item) {
                     match k {
-                        "Second hit in the gene" => {
+                        "Second hit in the gene" | NEARBY_CALL => {
                             push_evidence_unique(&mut winner.evidence, k, v)
                         }
                         "Call" => push_evidence_unique(&mut winner.evidence, "Carrier call", v),
