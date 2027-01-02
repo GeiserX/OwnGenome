@@ -404,6 +404,38 @@ pub fn hide_linked_calls(value: &mut Value, show: &dyn Fn(&str, u64, u64) -> boo
     }
 }
 
+/// `value`, a saved summary or a part of one, without the calls that the note
+/// of a ClinVar hit names beside it and that are `gone`, by the call as written
+/// (`chr1:10 CT>C`) and the first and last base of its REF. What a row says of
+/// a combined allele it is, or is a part of, stays.
+pub fn drop_nearby_calls(value: &mut Value, gone: &dyn Fn(&str, u64, u64) -> bool) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, value| {
+                let Value::Str(note) = value else {
+                    return true;
+                };
+                match &key[..] {
+                    "neighbour" => match og_clinvar::neighbour_note_without(note, gone) {
+                        Some(kept) => *note = kept,
+                        None => return false,
+                    },
+                    "combined_allele" => *note = og_clinvar::possible_link_without(note, gone),
+                    _ => {}
+                }
+                true
+            });
+            fields
+                .values_mut()
+                .for_each(|value| drop_nearby_calls(value, gone));
+        }
+        Value::Array(rows) => rows
+            .iter_mut()
+            .for_each(|value| drop_nearby_calls(value, gone)),
+        _ => {}
+    }
+}
+
 /// A ClinVar hit's note on its called neighbours without those that touch the
 /// span of a secondary-only gene, whatever other gene is there; `None` when
 /// none is left.

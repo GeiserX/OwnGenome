@@ -1910,6 +1910,29 @@ fn a_call_in_a_withheld_gene_changes_no_estimate() {
     let rows = by_gene(&t.path("out/couple_A_B.tsv"));
     assert_eq!(cell(&rows, "ALG11", "genotype_model"), "ar_het_cross");
 
+    // The margin is 2,000 bases, counted from the hit's last base.
+    let (_, start, _) = og_summary::secondary_findings::listed_span("ATP7B").unwrap();
+    for (bases, model) in [(2_001, "ar_het_cross"), (2_000, ".")] {
+        let edge = alg11(start - bases);
+        screen(&edge, &edge);
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(cell(&rows, "ALG11", "genotype_model"), model, "{bases}");
+        // The same for a REF of three bases that ends there.
+        let edge = edge.replacen(
+            &format!("\t{}\t.\tC\tT", start - bases),
+            &format!("\t{}\t.\tCAA\tC", start - bases - 2),
+            1,
+        );
+        assert!(edge.contains("CAA"), "{edge}");
+        screen(&edge, &edge);
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(
+            cell(&rows, "ALG11", "genotype_model"),
+            model,
+            "{bases}, three bases"
+        );
+    }
+
     let near = alg11(52_012_202);
     let plain = screen(&near, &near);
     let rows = by_gene(&t.path("out/couple_A_B.tsv"));

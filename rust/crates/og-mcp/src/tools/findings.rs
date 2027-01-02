@@ -614,8 +614,12 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     let unreadable = |_| read_error(ReadError::Unreadable);
     let (open, child) = (opened(env, &alias), is_child(env, &folder));
     Ctx::close_linked_calls(lists, &open, child, sf, &mut value);
-    let rows = og_live::results::findings(&value).map_err(unreadable)?;
-    let ctx = Ctx::new(lists, &open, child, sf, &rows);
+    let mut rows = og_live::results::findings(&value).map_err(unreadable)?;
+    let mut ctx = Ctx::new(lists, &open, child, sf, &rows);
+    while ctx.close_hidden_calls(&mut value) {
+        rows = og_live::results::findings(&value).map_err(unreadable)?;
+        ctx = Ctx::new(lists, &open, child, sf, &rows);
+    }
     let hidden: BTreeSet<&str> = rows
         .iter()
         .filter(|r| !visible(r, &ctx))
